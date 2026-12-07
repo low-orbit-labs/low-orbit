@@ -5,7 +5,10 @@ description = "A terminal, chat bot and agent harness."
 authors = [{ name = "Dustin Enyeart (Low-Orbit Software)" }]
 requires-python = ">=3.14"
 
-dependencies = ["pyside6>=6.12.1"]
+dependencies = [
+    "anthropic>=2.18.0",
+    "pyside6>=6.12.1",
+]
 
 [dependency-groups]
 dev = [
@@ -23,7 +26,7 @@ build-backend = "uv_build"
 
 [tool.uv.build-backend]
 module-root = "source"
-module-name = ["gui", "terminal"]
+module-name = ["ai", "gui", "terminal"]
 namespace = true
 
 [tool.ruff]
