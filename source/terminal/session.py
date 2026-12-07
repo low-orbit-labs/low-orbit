@@ -1,6 +1,13 @@
 import PySide6.QtCore
 
+import ai.llm
 import gui.response_blocks
+import terminal.settings
+
+INSTRUCTIONS = (
+    "You turn a request into one shell command for zsh on Linux. "
+    "Reply with only the command: no explanation, no comments and no code fences."
+)
 
 
 class Session(PySide6.QtCore.QObject):
@@ -13,6 +20,10 @@ class Session(PySide6.QtCore.QObject):
         self._blocks = gui.response_blocks.ResponseBlocks(("command",), self)
         self._mode = ""
         self._original = None
+        key = terminal.settings.load().get("anthropic_api_key")
+        self._llm = ai.llm.LLM(key, INSTRUCTIONS, self)
+        self._llm.answered.connect(self._show_answer)
+        self._llm.failed.connect(self._show_failure)
 
     @PySide6.QtCore.Property(str, constant=True)
     def name(self):
@@ -28,6 +39,7 @@ class Session(PySide6.QtCore.QObject):
 
     @PySide6.QtCore.Slot()
     def toggle_mode(self):
+        self._llm.cancel()
         self._mode = "AI" if self._mode == "" else ""
         self.mode_changed.emit()
 
@@ -40,17 +52,17 @@ class Session(PySide6.QtCore.QObject):
         def run(command):
             self._blocks.append({"command": command})
 
-        def ask_ai(request):
-            return f"Cool response to '{request}'"
-
         text = text.strip()
         if not text:
             return
+        elif self._mode == "Thinking":
+            self.fill.emit(text)
         elif self._mode == "AI":
             self._original = text
-            self._mode = "Staged"
+            self._mode = "Thinking"
             self.mode_changed.emit()
-            self.fill.emit(ask_ai(text))
+            self.fill.emit(text)
+            self._llm.ask(text)
         elif self._mode == "Staged":
             self._mode = "AI"
             self.mode_changed.emit()
@@ -60,8 +72,20 @@ class Session(PySide6.QtCore.QObject):
 
     @PySide6.QtCore.Slot()
     def escape(self):
-        if self._mode != "Staged":
+        if self._mode not in ("Thinking", "Staged"):
             return
+        self._llm.cancel()
         self._mode = "AI"
         self.mode_changed.emit()
         self.fill.emit(self._original)
+
+    def _show_answer(self, suggestion):
+        self._mode = "Staged"
+        self.mode_changed.emit()
+        self.fill.emit(ai.llm.strip_fences(suggestion))
+
+    def _show_failure(self, message):
+        self._mode = "AI"
+        self.mode_changed.emit()
+        self.fill.emit(self._original)
+        self._blocks.append({"command": message})
