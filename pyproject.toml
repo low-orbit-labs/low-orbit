@@ -17,5 +17,15 @@ dev = [
     "patchelf>=0.17; sys_platform == 'linux'",
 ]
 
+[build-system]
+requires = ["uv_build>=0.13,<0.14"]
+build-backend = "uv_build"
+
+[tool.uv.build-backend]
+module-root = "source"
+module-name = ["gui", "terminal"]
+namespace = true
+
 [tool.ruff]
 line-length = 120
+src = ["source"]
