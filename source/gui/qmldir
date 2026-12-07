@@ -1,0 +1,6 @@
+module gui
+MainWindow MainWindow.qml
+Tab Tab.qml
+InputBox InputBox.qml
+Block Block.qml
+StatusBar StatusBar.qml
