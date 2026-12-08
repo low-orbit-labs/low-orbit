@@ -4,19 +4,34 @@ import QtQuick.Controls
 TextArea {
     id: input
     property string mode
+    readonly property color modeColor: mode === "" ? Theme.accent : mode === "Staged" ? Theme.accent3 : Theme.accent2
     signal submitted(string text)
     signal switchMode()
     signal escaped()
     placeholderText: "Your command"
-    leftPadding: padding + (modeLabel.visible ? modeLabel.width + 6 : 0)
+    padding: 12
 
+    background: Rectangle {
+        color: Theme.base
+        // Dimmed, so it shows the mode without drawing the eye.
+        border.color: Qt.rgba(input.modeColor.r, input.modeColor.g, input.modeColor.b, 0.5)
+        radius: 12
+    }
+
+    // Sits on the bottom border, cutting it like a legend, with its text aligned to the input's.
     Label {
         id: modeLabel
-        x: input.padding
-        y: input.topPadding
+        x: input.leftPadding - leftPadding
+        y: input.height - height / 2
+        leftPadding: 4
+        rightPadding: 4
         visible: input.mode !== ""
         text: input.mode
+        color: input.modeColor
         font.bold: true
+        background: Rectangle {
+            color: Theme.base
+        }
     }
 
     function fill(text) {

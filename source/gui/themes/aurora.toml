@@ -1,0 +1,12 @@
+# Aurora: Polar night: deep teal with aurora green and a violet second color. Calm, but with life in it.
+
+base = "#0a1917"
+chrome = "#071413"
+surface = "#10231f"
+border = "#1f3d36"
+text = "#dff5ee"
+muted = "#84a89e"
+accent = "#4de8b4"
+accent2 = "#b18cff"
+accent3 = "#e8d66b"
+ansi = ["#2a4640", "#ff7b8a", "#4de8b4", "#e8d66b", "#6cb6ff", "#b18cff", "#5ad7e8", "#dff5ee"]

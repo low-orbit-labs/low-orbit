@@ -1,0 +1,12 @@
+# Terraform: Moss, ochre and olive soil, like a greenhouse on Mars. Earthy and organic without turning brown.
+
+base = "#161811"
+chrome = "#12140e"
+surface = "#1e2118"
+border = "#33382a"
+text = "#e6e4cf"
+muted = "#9fa08a"
+accent = "#a7c957"
+accent2 = "#e3a74e"
+accent3 = "#7fbfa8"
+ansi = ["#41463a", "#ec8166", "#a7c957", "#e3a74e", "#7fa7c2", "#c48bb0", "#7fbfa8", "#e6e4cf"]

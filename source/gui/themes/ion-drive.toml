@@ -1,0 +1,12 @@
+# Ion Drive: Electric cyan and hot pink on blue-black. Loud, synthwave and impossible to mistake.
+
+base = "#0a0c1a"
+chrome = "#070914"
+surface = "#111429"
+border = "#252c56"
+text = "#e6ecff"
+muted = "#8a93c2"
+accent = "#00e5ff"
+accent2 = "#ff3d9a"
+accent3 = "#ffe14d"
+ansi = ["#2c3366", "#ff4f6d", "#3dffb0", "#ffe14d", "#5c95ff", "#ff3d9a", "#00e5ff", "#e6ecff"]

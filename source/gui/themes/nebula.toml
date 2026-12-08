@@ -1,0 +1,12 @@
+# Nebula: Dusty violet with pastel pink and periwinkle. Soft and friendly, made for long chats.
+
+base = "#161021"
+chrome = "#120d1b"
+surface = "#1f172d"
+border = "#352a4d"
+text = "#ece4ff"
+muted = "#9d90bb"
+accent = "#ff8bd0"
+accent2 = "#9fb4ff"
+accent3 = "#8ee6b0"
+ansi = ["#3d3157", "#ff7a9c", "#8ee6b0", "#ffd98a", "#9fb4ff", "#ff8bd0", "#8be3ff", "#ece4ff"]

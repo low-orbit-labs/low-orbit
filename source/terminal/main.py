@@ -4,9 +4,12 @@ import sys
 import PySide6.QtGui
 import PySide6.QtQml
 
+import gui.font
 import gui.qml
 import gui.tabs
+import gui.theme
 import terminal.session
+import terminal.settings
 
 
 def main():
@@ -18,9 +21,14 @@ def main():
     tabs = gui.tabs.Tabs(terminal.session.Session)
     tabs.emptied.connect(app.quit)
 
+    settings = terminal.settings.load()
+    theme = gui.theme.Theme(settings.get("theme"), app)
+    PySide6.QtQml.qmlRegisterSingletonInstance(gui.theme.Theme, "gui", 1, 0, "Theme", theme)
+    font = gui.font.load(settings.get("font"), settings.get("font_size"))
+
     engine = PySide6.QtQml.QQmlApplicationEngine()
     engine.addImportPath(gui.qml.IMPORT_PATH)
-    engine.setInitialProperties({"tabs": tabs})
+    engine.setInitialProperties({"tabs": tabs, "font": font})
     engine.loadFromModule("gui", "MainWindow")
     if not engine.rootObjects():
         return 1

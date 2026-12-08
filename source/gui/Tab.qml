@@ -28,6 +28,7 @@ FocusScope {
         InputBox {
             id: inputBox
             Layout.fillWidth: true
+            Layout.margins: 8
             focus: true
             mode: tab.session.mode
             onSubmitted: text => tab.session.submit(text)
