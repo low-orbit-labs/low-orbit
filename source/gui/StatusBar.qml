@@ -7,6 +7,12 @@ ToolBar {
     property var hook
     property var segments: []
     position: ToolBar.Footer
+    palette.windowText: Theme.muted
+
+    background: Rectangle {
+        implicitHeight: 26
+        color: Theme.surface
+    }
 
     Timer {
         interval: 1000

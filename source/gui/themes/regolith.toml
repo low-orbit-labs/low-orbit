@@ -1,0 +1,12 @@
+# Regolith: Moon-dust grays with sand and dusty blue. The dimmest, softest option, for long sessions and tired eyes.
+
+base = "#22211f"
+chrome = "#1c1b19"
+surface = "#2b2a27"
+border = "#3d3b36"
+text = "#dcd7cc"
+muted = "#a29b8e"
+accent = "#d9b77e"
+accent2 = "#9cb8c9"
+accent3 = "#a9c08a"
+ansi = ["#4d4a43", "#e0907f", "#a9c08a", "#d9b77e", "#8fb0cc", "#c79fbd", "#8fc4b6", "#dcd7cc"]

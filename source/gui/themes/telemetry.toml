@@ -1,0 +1,12 @@
+# Telemetry: Phosphor green on black glass with an amber alarm, set in B612, a typeface made for cockpit displays.
+
+base = "#08100a"
+chrome = "#060c07"
+surface = "#0d1a10"
+border = "#1c3622"
+text = "#b8f5c4"
+muted = "#62a070"
+accent = "#5cff8f"
+accent2 = "#ffb000"
+accent3 = "#d78cff"
+ansi = ["#1f3a26", "#ff6b5e", "#5cff8f", "#ffb000", "#59c2ff", "#d78cff", "#4fe3d0", "#b8f5c4"]

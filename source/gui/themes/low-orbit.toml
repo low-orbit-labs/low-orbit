@@ -1,0 +1,12 @@
+# Low Orbit: The app icon’s own colors: slate night, a blue planet and an amber satellite. Cool, calm and on-brand.
+
+base = "#0f172a"
+chrome = "#0b1222"
+surface = "#16213a"
+border = "#26344f"
+text = "#e2e8f0"
+muted = "#8796b0"
+accent = "#7cc4ff"
+accent2 = "#fbbf24"
+accent3 = "#5ee39a"
+ansi = ["#334155", "#ff7a85", "#5ee39a", "#fbbf24", "#7cc4ff", "#c39bff", "#5fe0e6", "#e2e8f0"]

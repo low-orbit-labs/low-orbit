@@ -1,0 +1,12 @@
+# Re-entry: Ember browns with heat-shield orange and plasma gold. Warm, low in blue light, good for late nights.
+
+base = "#1a120e"
+chrome = "#140e0b"
+surface = "#241912"
+border = "#3b2b21"
+text = "#f3e6d8"
+muted = "#a8907c"
+accent = "#ff8a3d"
+accent2 = "#f2c46d"
+accent3 = "#7cc7b8"
+ansi = ["#4a3a30", "#ff6b5b", "#b5cc6a", "#f2c46d", "#7fa8d9", "#d98bb3", "#7cc7b8", "#f3e6d8"]

@@ -1,0 +1,12 @@
+# Far Side: Neutral graphite with no tint at all and a single chartreuse signal. Nothing competes with your text.
+
+base = "#141414"
+chrome = "#0f0f0f"
+surface = "#1c1c1c"
+border = "#2e2e2e"
+text = "#ededed"
+muted = "#949494"
+accent = "#d4ff3a"
+accent2 = "#f5f5f5"
+accent3 = "#6fdc8c"
+ansi = ["#3d3d3d", "#ff6159", "#6fdc8c", "#ffd23f", "#6ea8ff", "#d38cff", "#5cd6d6", "#ededed"]
