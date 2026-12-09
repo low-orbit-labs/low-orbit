@@ -5,6 +5,23 @@ def segment(icon, text, style, action=""):
     return {"icon": icon, "text": text, "style": style, "action": action}
 
 
+# A row of a status bar popup: a "heading", a "note", or an "item" to click. The style names a theme color, for a note's
+# text or an item's icon. A current item, like the shell's folder, stands out from the others. In a tree, a row is
+# indented by its depth, and a folder's expanded is True or False for its triangle. Anything extra is passed back when
+# the item or its triangle is clicked.
+def popup_row(kind, text, icon="", style="", chosen=False, current=False, depth=0, expanded=None, **extra):
+    return {
+        "kind": kind,
+        "text": text,
+        "icon": icon,
+        "style": style,
+        "chosen": chosen,
+        "current": current,
+        "depth": depth,
+        "expanded": expanded,
+    } | extra
+
+
 def usage(model, effort, tokens):
     def count(number):
         for size, suffix in ((1_000_000, "M"), (1_000, "k")):

@@ -179,6 +179,15 @@ TextArea {
         input.cursorPosition = text.length;
     }
 
+    // Puts text in at the cursor as a word of its own, like a path picked from the status bar.
+    function insertText(text) {
+        const position = input.cursorPosition;
+        const word = (/^$|\s$/.test(input.getText(0, position)) ? "" : " ") + text + " ";
+        input.insert(position, word);
+        input.cursorPosition = position + word.length;
+        input.forceActiveFocus();
+    }
+
     // Up and Down only recall from the edge lines, so they still move the cursor inside a multi-line entry.
     function atFirstLine() {
         return input.cursorRectangle.y === input.positionToRectangle(0).y;

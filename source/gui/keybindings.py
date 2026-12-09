@@ -6,6 +6,8 @@ ACTIONS = {
     "close_tab": ("Close tab", "Ctrl+W"),
     "next_tab": ("Next tab", "Ctrl+Tab"),
     "previous_tab": ("Previous tab", "Ctrl+Shift+Tab"),
+    "move_tab_left": ("Move tab left", ""),
+    "move_tab_right": ("Move tab right", ""),
     "switch_mode": ("Switch mode", "Shift+Tab"),
     "settings": ("Open settings", ""),
 }

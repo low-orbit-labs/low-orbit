@@ -264,6 +264,16 @@ ApplicationWindow {
     }
 
     Shortcut {
+        sequence: Keybindings.keys.move_tab_left
+        onActivated: window.tabs.move(tabBar.currentIndex, tabBar.currentIndex - 1)
+    }
+
+    Shortcut {
+        sequence: Keybindings.keys.move_tab_right
+        onActivated: window.tabs.move(tabBar.currentIndex, tabBar.currentIndex + 1)
+    }
+
+    Shortcut {
         sequence: Keybindings.keys.settings
         onActivated: window.openPage("settings")
     }

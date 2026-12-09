@@ -9,6 +9,7 @@ import openai
 import PySide6.QtCore
 
 import ai.llm
+import gui.status
 
 SERVICE = "low-orbit"
 PROVIDERS = {"anthropic": "Anthropic", "openai": "OpenAI", "grok": "Grok", "custom": "Custom"}
@@ -178,22 +179,30 @@ class Providers(PySide6.QtCore.QObject):
     # The model picker's rows: a heading for each provider that's set up, then its models, or a note while there are none.
     @PySide6.QtCore.Property(list, notify=changed)
     def choices(self):
-        def row(kind, text, provider="", model=""):
-            return {"kind": kind, "text": text, "provider": provider, "model": model}
-
+        row = gui.status.popup_row
+        current = (self.provider, self.model)
         rows = []
         for provider, name in PROVIDERS.items():
             if not self._configured(provider):
                 continue
             rows.append(row("heading", name))
             if provider in self._problems:
-                rows.append(row("note", self._problems[provider]))
+                rows.append(row("note", self._problems[provider], style="red"))
             elif provider not in self._models:
-                rows.append(row("note", "Loading models…"))
+                rows.append(row("note", "Loading models…", style="muted"))
             elif not self._models[provider]:
-                rows.append(row("note", "It has no models."))
+                rows.append(row("note", "It has no models.", style="muted"))
             else:
-                rows += [row("model", entry["name"], provider, entry["id"]) for entry in self._models[provider]]
+                rows += [
+                    row(
+                        "item",
+                        entry["name"],
+                        chosen=(provider, entry["id"]) == current,
+                        provider=provider,
+                        model=entry["id"],
+                    )
+                    for entry in self._models[provider]
+                ]
         return rows
 
     @PySide6.QtCore.Slot(str, str)

@@ -129,14 +129,16 @@ class Session(PySide6.QtCore.QObject):
         self._highlighter.set_enabled(command)
         self._completer.set_enabled(command)
 
+    # Runs a command whatever the mode, like the cd that the file explorer sends.
+    @PySide6.QtCore.Slot(str)
+    def run(self, command):
+        self._commands.add(command)
+        self._blocks.append({"command": command, "output": "", "status": -2, "duration": ""})
+        self._queued.append(self._blocks.rowCount() - 1)
+        self._shell.run(command)
+
     @PySide6.QtCore.Slot(str)
     def submit(self, text):
-        def run(command):
-            self._commands.add(command)
-            self._blocks.append({"command": command, "output": "", "status": -2, "duration": ""})
-            self._queued.append(self._blocks.rowCount() - 1)
-            self._shell.run(command)
-
         text = text.strip()
         if not text:
             return
@@ -152,9 +154,9 @@ class Session(PySide6.QtCore.QObject):
         elif self._mode == "Staged":
             self._mode = "AI"
             self.mode_changed.emit()
-            run(text)
+            self.run(text)
         else:
-            run(text)
+            self.run(text)
 
     @PySide6.QtCore.Slot()
     def escape(self):

@@ -12,3 +12,5 @@ AIPage AIPage.qml
 SettingsPage SettingsPage.qml
 KeybindingsPage KeybindingsPage.qml
 ModelPicker ModelPicker.qml
+StatusPopup StatusPopup.qml
+PopupList PopupList.qml

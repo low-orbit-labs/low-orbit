@@ -113,6 +113,8 @@ FocusScope {
             Layout.fillWidth: true
             status: tab.session.status
             onOpenPage: kind => tab.openPage(kind)
+            onRunCommand: command => tab.session.run(command)
+            onInsertText: text => inputBox.insertText(text)
         }
     }
 
