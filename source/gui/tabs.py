@@ -24,7 +24,6 @@ class Tabs(PySide6.QtCore.QAbstractListModel):
         super().__init__(parent)
         self._new_session = new_session
         self.sessions = []
-        self._created = 0
         self.add(0, PySide6.QtCore.QUrl())
 
     def roleNames(self):
@@ -43,9 +42,8 @@ class Tabs(PySide6.QtCore.QAbstractListModel):
 
     @PySide6.QtCore.Slot(int, PySide6.QtCore.QUrl, result=int)
     def add(self, row, target):
-        self._created += 1
         self.beginInsertRows(PySide6.QtCore.QModelIndex(), row, row)
-        session = self._new_session(f"Tab {self._created}", target, self)
+        session = self._new_session(target, self)
         session.ended.connect(lambda: self.close(self.sessions.index(session)))
         self.sessions.insert(row, session)
         self.endInsertRows()

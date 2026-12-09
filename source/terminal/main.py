@@ -44,9 +44,9 @@ def main():
     PySide6.QtQml.qmlRegisterType(gui.search.Highlighter, "gui", 1, 0, "SearchHighlighter")
 
     # A tab opens in the folder it's given, or else the home folder.
-    def new_session(name, target, parent):
+    def new_session(target, parent):
         directory = pathlib.Path(target.toLocalFile()) if target.isLocalFile() else pathlib.Path.home()
-        return terminal.session.Session(name, directory, theme, providers, parent)
+        return terminal.session.Session(directory, theme, providers, parent)
 
     tabs = gui.tabs.Tabs(new_session)
 
