@@ -5,11 +5,17 @@ import QtQuick.Controls
 import QtQuick.Layouts
 import QtQuick.VectorImage
 
-// The window draws its own frame, so this is its title bar: the logo, the gear menu and the window's buttons.
+// The window draws its own frame, so this is its title bar: the logo, the search button, the gear menu and the window's
+// buttons.
 Rectangle {
     id: titleBar
     required property url logo
+    // Whether the current tab has text to find, which pages, like Settings, don't.
+    property bool findable: false
+    // The window's buttons, which the find bar drops from.
+    readonly property alias windowButtons: buttons
     signal openPage(string kind)
+    signal find()
     readonly property bool maximized: Window.window.visibility === Window.Maximized
     implicitHeight: buttons.implicitHeight + 8
     color: Theme.chrome
@@ -25,7 +31,7 @@ Rectangle {
         id: windowButton
         implicitWidth: implicitHeight
         focusPolicy: Qt.NoFocus
-        palette.buttonText: hovered ? Theme.text : Theme.muted
+        palette.buttonText: !enabled ? Theme.border : hovered ? Theme.text : Theme.muted
 
         background: Rectangle {
             color: windowButton.hovered ? Theme.surface : "transparent"
@@ -60,6 +66,13 @@ Rectangle {
         anchors.rightMargin: 4
         anchors.verticalCenter: parent.verticalCenter
         spacing: 0
+
+        // Codicons' search.
+        WindowButton {
+            text: "\uea6d"
+            enabled: titleBar.findable
+            onClicked: titleBar.find()
+        }
 
         // Codicons' settings-gear.
         WindowButton {

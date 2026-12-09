@@ -6,6 +6,8 @@ FocusScope {
     id: tab
     required property var session
     property Block selection: null
+    // The title bar's buttons, which the find bar drops from.
+    property Item windowButtons: null
     signal openPage(string kind)
 
     function select(block) {
@@ -13,6 +15,25 @@ FocusScope {
             selection.deselect();
         selection = block;
         inputBox.deselect();
+    }
+
+    // Opens the find bar, or with it open, selects its text to type over.
+    function find() {
+        findBar.show();
+    }
+
+    // Scrolls the search's current match to the middle, unless it's in view already.
+    function showMatch() {
+        // While it scrolls, the view mustn't follow output to the end.
+        blockList.following = false;
+        if (!blockList.itemAtIndex(search.row))
+            blockList.positionViewAtIndex(search.row, ListView.Contain);
+        const match = blockList.itemAtIndex(search.row).rectAt(search.field, search.start);
+        if (match.y < blockList.contentY || match.y + match.height > blockList.contentY + blockList.height) {
+            const end = blockList.originY + blockList.contentHeight - blockList.height;
+            blockList.contentY = Math.max(blockList.originY, Math.min(match.y + (match.height - blockList.height) / 2, end));
+        }
+        blockList.following = blockList.atYEnd;
     }
 
     ColumnLayout {
@@ -53,6 +74,7 @@ FocusScope {
 
             delegate: Column {
                 id: entry
+                required property int index
                 required property string command
                 required property string output
                 // The command's exit status, or -1 while it runs and -2 while it waits for the one before it.
@@ -61,6 +83,11 @@ FocusScope {
                 required property string duration
                 width: ListView.view.width
                 spacing: 4
+
+                // Where the text at a position in one of its fields shows, in the list's content.
+                function rectAt(field, position) {
+                    return (field === "command" ? commandBlock : outputBlock).rectAt(position, blockList.contentItem);
+                }
 
                 Block {
                     id: commandBlock
@@ -73,6 +100,8 @@ FocusScope {
                     // Only sessions that run commands, like the terminal's, can kill one.
                     killable: entry.status === -1 && !!tab.session.kill
                     onKill: tab.session.kill()
+                    query: search.query
+                    currentMatch: search.row === entry.index && search.field === "command" ? search.start : -1
                 }
 
                 Block {
@@ -88,6 +117,8 @@ FocusScope {
                     textFormat: Text.RichText
                     boxed: false
                     edge: entry.status < 0 ? Theme.border : entry.status === 0 ? Theme.green : Theme.red
+                    query: search.query
+                    currentMatch: search.row === entry.index && search.field === "output" ? search.start : -1
                 }
             }
         }
@@ -97,7 +128,8 @@ FocusScope {
             Layout.fillWidth: true
             Layout.margins: 8
             visible: !tab.session.interactive
-            focus: !tab.session.running
+            // Not while finding, so a command ending doesn't take the keys from the find bar.
+            focus: !tab.session.running && !findBar.focused
             mode: tab.session.mode
             history: tab.session.history
             // Only sessions that complete their input, like the terminal's, have completion.
@@ -120,7 +152,8 @@ FocusScope {
 
     // While a command runs, keys go to it, but Ctrl+C only copies; the kill button interrupts.
     Item {
-        focus: !!tab.session.running
+        id: programKeys
+        focus: !!tab.session.running && !findBar.focused
         Keys.onPressed: event => {
             // With Shift or Alt too, it would still send the interrupt.
             if (event.key !== Qt.Key_C || !(event.modifiers & Qt.ControlModifier))
@@ -129,6 +162,25 @@ FocusScope {
                 tab.selection.copySelection();
             event.accepted = true;
         }
+    }
+
+    // Finds the find bar's text in the blocks while it's open.
+    Search {
+        id: search
+        blocks: tab.session.blocks
+        fields: ["command", "output"]
+        rich_fields: ["output"]
+        query: findBar.shown ? findBar.text : ""
+        onMoved: tab.showMatch()
+    }
+
+    // Shows only while its tab does.
+    FindBar {
+        id: findBar
+        parent: tab.windowButtons
+        visible: findBar.shown && tab.visible
+        search: search
+        onShownChanged: if (!findBar.shown) (tab.session.running ? programKeys : inputBox).forceActiveFocus()
     }
 
     // An empty block, never shown, to measure the room a block leaves for its output.
