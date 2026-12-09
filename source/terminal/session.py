@@ -25,12 +25,15 @@ class Session(PySide6.QtCore.QObject):
     running_changed = PySide6.QtCore.Signal()
     busy_changed = PySide6.QtCore.Signal()
     interactive_changed = PySide6.QtCore.Signal()
+    name_changed = PySide6.QtCore.Signal()
     # A command's exit status when it ends, unless it ended as a program you work in, like python or vim.
     finished = PySide6.QtCore.Signal(int)
 
-    def __init__(self, name, directory, theme, providers, parent=None):
+    def __init__(self, directory, theme, providers, parent=None):
         super().__init__(parent)
-        self._name = name
+        # The tab is named for the shell's folder until /rename gives it a name.
+        self._folder = directory
+        self._name = None
         self._blocks = gui.response_blocks.ResponseBlocks(("command", "output", "status", "duration"), self)
         self._mode = ""
         self._original = None
@@ -56,6 +59,7 @@ class Session(PySide6.QtCore.QObject):
         self._shell.output.connect(self._show_output)
         self._shell.finished.connect(self._finish_block)
         self._shell.moved.connect(self._status.move)
+        self._shell.moved.connect(self._move)
         self._shell.exited.connect(self.ended)
         # Rows of the blocks whose commands were sent to the shell but haven't started yet.
         self._queued = collections.deque()
@@ -89,9 +93,20 @@ class Session(PySide6.QtCore.QObject):
         self._shell.moved.connect(self._completer.move)
         self.mode_changed.connect(self._follow_mode)
 
-    @PySide6.QtCore.Property(str, constant=True)
+    @PySide6.QtCore.Property(str, notify=name_changed)
     def name(self):
-        return self._name
+        if self._name is not None:
+            return self._name
+        return "~" if self._folder == pathlib.Path.home() else self._folder.name or str(self._folder)
+
+    def rename(self, name):
+        self._name = name
+        self.name_changed.emit()
+
+    def _move(self, folder):
+        if pathlib.Path(folder) != self._folder:
+            self._folder = pathlib.Path(folder)
+            self.name_changed.emit()
 
     @PySide6.QtCore.Property(PySide6.QtCore.QObject, constant=True)
     def blocks(self):
