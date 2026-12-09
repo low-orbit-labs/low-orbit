@@ -10,6 +10,7 @@ import gui.clipboard
 import gui.font
 import gui.keybindings
 import gui.qml
+import gui.search
 import gui.settings
 import gui.tabs
 import gui.theme
@@ -36,6 +37,8 @@ def main():
     PySide6.QtQml.qmlRegisterSingletonInstance(gui.clipboard.Clipboard, "gui", 1, 0, "Clipboard", clipboard)
     glyphs = gui.font.Glyphs(app)
     PySide6.QtQml.qmlRegisterSingletonInstance(gui.font.Glyphs, "gui", 1, 0, "Glyphs", glyphs)
+    PySide6.QtQml.qmlRegisterType(gui.search.Search, "gui", 1, 0, "Search")
+    PySide6.QtQml.qmlRegisterType(gui.search.Highlighter, "gui", 1, 0, "SearchHighlighter")
 
     # A tab opens in the folder it's given, or else the home folder.
     def new_session(name, target, parent):

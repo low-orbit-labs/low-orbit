@@ -30,6 +30,13 @@ ApplicationWindow {
         tabBar.currentIndex = window.tabs.open_page(kind, tabBar.currentIndex + 1);
     }
 
+    // Whether the current tab has text to find, which pages, like Settings, don't.
+    readonly property bool findable: !!tabBar.currentItem && !!tabBar.currentItem.session.blocks
+
+    function find() {
+        pages.itemAt(tabBar.currentIndex).find();
+    }
+
     // Text is set for each group, since setting it for all at once would cover the disabled group's, below.
     palette {
         window: Theme.base
@@ -57,9 +64,12 @@ ApplicationWindow {
         spacing: 0
 
         TitleBar {
+            id: titleBar
             Layout.fillWidth: true
             logo: window.logo
+            findable: window.findable
             onOpenPage: kind => window.openPage(kind)
+            onFind: window.find()
         }
 
         RowLayout {
@@ -212,6 +222,7 @@ ApplicationWindow {
             currentIndex: tabBar.currentIndex
 
             Repeater {
+                id: pages
                 model: window.tabs
 
                 delegate: DelegateChooser {
@@ -222,6 +233,7 @@ ApplicationWindow {
 
                         Tab {
                             focus: StackLayout.isCurrentItem
+                            windowButtons: titleBar.windowButtons
                             onOpenPage: kind => window.openPage(kind)
                         }
                     }
@@ -286,6 +298,13 @@ ApplicationWindow {
     Shortcut {
         sequence: Keybindings.keys.move_tab_right
         onActivated: window.tabs.move(tabBar.currentIndex, tabBar.currentIndex + 1)
+    }
+
+    // Not while a program you work in, like vim or less, runs, so it gets the keys: Ctrl+F pages down in both.
+    Shortcut {
+        sequence: Keybindings.keys.find
+        enabled: window.findable && !tabBar.currentItem.session.interactive
+        onActivated: window.find()
     }
 
     Shortcut {

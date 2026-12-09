@@ -14,6 +14,9 @@ Frame {
     property string duration: ""
     // Whether the block's command is running and can be killed, which shows a button on its bottom border that signals kill.
     property bool killable: false
+    // What the tab's search marks in the text, and where its current match starts, or -1 if it's in another block.
+    property string query: ""
+    property int currentMatch: -1
     signal kill()
     signal selected()
     // A box keeps room below it for the half of the duration and copy button that hangs out, so nothing covers them.
@@ -28,6 +31,11 @@ Frame {
 
     function deselect() {
         label.deselect();
+    }
+
+    // Where the text at a position shows, as a rectangle in item.
+    function rectAt(position, item) {
+        return label.mapToItem(item, label.positionToRectangle(position));
     }
 
     // Cuts a box's bottom border behind what sits on it: the box's color above the border, and the window's below.
@@ -110,6 +118,15 @@ Frame {
                 text = block.text;
                 if (anchor !== position)
                     select(anchor, position);
+            }
+
+            SearchHighlighter {
+                text_document: label.textDocument
+                query: block.query
+                current: block.currentMatch
+                color: Qt.rgba(Theme.accent.r, Theme.accent.g, Theme.accent.b, 0.3)
+                current_color: Theme.accent2
+                current_text_color: Theme.base
             }
         }
 

@@ -9,6 +9,7 @@ ACTIONS = {
     "move_tab_left": ("Move tab left", ""),
     "move_tab_right": ("Move tab right", ""),
     "switch_mode": ("Switch mode", "Shift+Tab"),
+    "find": ("Find", "Ctrl+F"),
     "settings": ("Open settings", ""),
 }
 
