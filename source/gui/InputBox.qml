@@ -12,7 +12,6 @@ TextArea {
     // How strongly the mode shows; it breathes slowly while thinking.
     property real pulse: 1
     signal submitted(string text)
-    signal switchMode()
     signal escaped()
     signal copyElsewhere()
     placeholderText: "Your command"
@@ -196,7 +195,6 @@ TextArea {
 
     Keys.onPressed: event => {
         const enter = event.key === Qt.Key_Return || event.key === Qt.Key_Enter;
-        const shiftTab = event.key === Qt.Key_Backtab || (event.key === Qt.Key_Tab && event.modifiers & Qt.ShiftModifier);
         const tab = event.key === Qt.Key_Tab && !(event.modifiers & Qt.ShiftModifier);
         if (completionBox.visible && (event.key === Qt.Key_Up || event.key === Qt.Key_Down)) {
             completionBox.step(event.key === Qt.Key_Up ? -1 : 1);
@@ -217,9 +215,6 @@ TextArea {
             event.accepted = true;
         } else if (event.matches(StandardKey.Copy) && input.selectedText === "") {
             input.copyElsewhere();
-            event.accepted = true;
-        } else if (shiftTab) {
-            input.switchMode();
             event.accepted = true;
         } else if (event.key === Qt.Key_Escape) {
             if (historyBox.browsing)

@@ -7,9 +7,12 @@ requires-python = ">=3.14"
 
 dependencies = [
     "anthropic>=2.18.0",
+    "keyring>=25.7.0",
+    "openai>=3.66.0",
     "ptyprocess>=0.7.0",
     "pyside6>=6.12.1",
     "pyte>=0.8.2",
+    "tomlkit>=0.15.3",
 ]
 
 [dependency-groups]

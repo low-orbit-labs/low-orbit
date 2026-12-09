@@ -5,10 +5,11 @@ import QtQuick.Controls
 import QtQuick.Layouts
 import QtQuick.VectorImage
 
-// The window draws its own frame, so this is its title bar: the logo, the title and the window's buttons.
+// The window draws its own frame, so this is its title bar: the logo, the title, the gear menu and the window's buttons.
 Rectangle {
     id: titleBar
     required property url logo
+    signal openPage(string kind)
     readonly property bool maximized: Window.window.visibility === Window.Maximized
     implicitHeight: buttons.implicitHeight + 8
     color: Theme.chrome
@@ -65,6 +66,53 @@ Rectangle {
         anchors.rightMargin: 4
         anchors.verticalCenter: parent.verticalCenter
         spacing: 0
+
+        // Codicons' settings-gear.
+        WindowButton {
+            id: gear
+            Layout.rightMargin: 8
+            text: "\ueb51"
+            onClicked: gearMenu.open()
+
+            Menu {
+                id: gearMenu
+                x: gear.width - width
+                y: gear.height
+                padding: 4
+                palette.highlightedText: Theme.text
+
+                background: Rectangle {
+                    implicitWidth: 180
+                    color: Theme.surface
+                    border.color: Theme.border
+                    radius: 12
+                }
+
+                delegate: MenuItem {
+                    id: menuItem
+
+                    background: Rectangle {
+                        radius: 8
+                        color: menuItem.highlighted ? Qt.tint(Theme.surface, Qt.rgba(Theme.border.r, Theme.border.g, Theme.border.b, 0.5)) : "transparent"
+                    }
+                }
+
+                Action {
+                    text: "Settings"
+                    onTriggered: titleBar.openPage("settings")
+                }
+
+                Action {
+                    text: "Keybindings"
+                    onTriggered: titleBar.openPage("keybindings")
+                }
+
+                Action {
+                    text: "AI Provider"
+                    onTriggered: titleBar.openPage("ai")
+                }
+            }
+        }
 
         // Nerd Fonts' codicons for minimize, maximize or restore, and close.
         WindowButton {

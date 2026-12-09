@@ -29,6 +29,7 @@ def main():
             "--enable-plugin=pyside6",
             "--include-qt-plugins=qml",
             "--noinclude-custom-mode=anthropic:bytecode",
+            "--noinclude-custom-mode=openai:bytecode",
             "--noinclude-custom-mode=pydantic:bytecode",
             "--noinclude-data-files=terminal/zsh/.zcompdump",
             f"--output-dir={project / 'build'}",

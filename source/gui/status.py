@@ -1,22 +1,23 @@
 import PySide6.QtCore
 
 
-def segment(icon, text, style):
-    return {"icon": icon, "text": text, "style": style}
+def segment(icon, text, style, action=""):
+    return {"icon": icon, "text": text, "style": style, "action": action}
 
 
-def usage(model, tokens):
+def usage(model, effort, tokens):
     def count(number):
         for size, suffix in ((1_000_000, "M"), (1_000, "k")):
             if number >= size:
                 return f"{number / size:.1f}".removesuffix(".0") + suffix
         return str(number)
 
-    return [segment("\U000f06a9", model, "accent2"), segment("", f"{count(tokens)} tokens", "muted")]
+    text = f"{model} · {effort}" if effort else model
+    return [segment("\U000f06a9", text, "accent2", "model"), segment("", f"{count(tokens)} tokens", "muted")]
 
 
 class Segments(PySide6.QtCore.QAbstractListModel):
-    ROLES = ("icon", "text", "style")
+    ROLES = ("icon", "text", "style", "action")
     FIRST_ROLE = int(PySide6.QtCore.Qt.ItemDataRole.UserRole)
 
     def __init__(self, parent=None):

@@ -159,7 +159,7 @@ Frame {
             focusPolicy: Qt.NoFocus
             // Codicons' debug-stop.
             text: ""
-            palette.buttonText: hovered ? Theme.color("red") : Theme.muted
+            palette.buttonText: hovered ? Theme.red : Theme.muted
             onClicked: block.kill()
 
             contentItem: Icon {
