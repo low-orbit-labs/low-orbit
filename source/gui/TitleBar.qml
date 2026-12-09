@@ -5,7 +5,7 @@ import QtQuick.Controls
 import QtQuick.Layouts
 import QtQuick.VectorImage
 
-// The window draws its own frame, so this is its title bar: the logo, the title, the gear menu and the window's buttons.
+// The window draws its own frame, so this is its title bar: the logo, the gear menu and the window's buttons.
 Rectangle {
     id: titleBar
     required property url logo
@@ -52,12 +52,6 @@ Rectangle {
         source: titleBar.logo
         fillMode: VectorImage.PreserveAspectFit
         preferredRendererType: VectorImage.CurveRenderer
-    }
-
-    Label {
-        anchors.centerIn: parent
-        text: titleBar.Window.window.title
-        color: Theme.muted
     }
 
     RowLayout {
