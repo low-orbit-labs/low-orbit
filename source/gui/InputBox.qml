@@ -11,6 +11,9 @@ TextArea {
     readonly property color modeColor: mode === "Staged" ? Theme.accent3 : Theme.accent2
     // How strongly the mode shows; it breathes slowly while thinking.
     property real pulse: 1
+    // Edits, like delete line, by the keys set for them on the Keybindings page; kept here, so a key press doesn't
+    // read the settings.
+    readonly property var edits: Keybindings.edits
     signal submitted(string text)
     signal escaped()
     signal copyElsewhere()
@@ -203,10 +206,21 @@ TextArea {
             input.fill(entry);
     }
 
+    // The selection stays on the text it was on, with the cursor at the same end; see editing.py.
+    function edit(action) {
+        const anchor = input.cursorPosition === input.selectionStart ? input.selectionEnd : input.selectionStart;
+        const [newAnchor, position] = Editing.edit(action, input.textDocument, anchor, input.cursorPosition);
+        input.select(newAnchor, position);
+    }
+
     Keys.onPressed: event => {
         const enter = event.key === Qt.Key_Return || event.key === Qt.Key_Enter;
         const tab = event.key === Qt.Key_Tab && !(event.modifiers & Qt.ShiftModifier);
-        if (completionBox.visible && (event.key === Qt.Key_Up || event.key === Qt.Key_Down)) {
+        const edit = input.edits[Keybindings.name(event.key, event.modifiers)];
+        if (edit) {
+            input.edit(edit);
+            event.accepted = true;
+        } else if (completionBox.visible && (event.key === Qt.Key_Up || event.key === Qt.Key_Down)) {
             completionBox.step(event.key === Qt.Key_Up ? -1 : 1);
             event.accepted = true;
         } else if (completionBox.visible && (tab || (enter && !(event.modifiers & Qt.ShiftModifier)))) {

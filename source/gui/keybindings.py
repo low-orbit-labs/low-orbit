@@ -13,6 +13,20 @@ ACTIONS = {
     "settings": ("Open settings", ""),
 }
 
+# Edits in the input box; see editing.py. Swap characters is Ctrl+T in most editors, but that's new tab here.
+EDITING = {
+    "delete_line": ("Delete line", "Ctrl+Shift+K"),
+    "delete_to_line_start": ("Delete to line start", "Ctrl+U"),
+    "delete_to_line_end": ("Delete to line end", "Ctrl+K"),
+    "duplicate_line": ("Duplicate line", "Ctrl+Shift+D"),
+    "move_line_up": ("Move line up", "Alt+Up"),
+    "move_line_down": ("Move line down", "Alt+Down"),
+    "swap_characters": ("Swap characters", "Ctrl+Shift+T"),
+}
+
+# As the Keybindings page shows them.
+SECTIONS = {"General": ACTIONS, "Input box": EDITING}
+
 
 class Keybindings(PySide6.QtCore.QObject):
     changed = PySide6.QtCore.Signal()
@@ -23,23 +37,39 @@ class Keybindings(PySide6.QtCore.QObject):
 
     @PySide6.QtCore.Property(dict, notify=changed)
     def keys(self):
-        return {action: self._settings.get(f"keys.{action}", default) for action, (_, default) in ACTIONS.items()}
+        return {
+            action: self._settings.get(f"keys.{action}", default)
+            for action, (_, default) in (ACTIONS | EDITING).items()
+        }
+
+    # The input box's edits, by the keys set for them.
+    @PySide6.QtCore.Property(dict, notify=changed)
+    def edits(self):
+        keys = self.keys
+        return {keys[action]: action for action in EDITING if keys[action]}
 
     @PySide6.QtCore.Property(list, notify=changed)
-    def actions(self):
+    def sections(self):
         keys = self.keys
         return [
-            {"action": action, "label": label, "keys": keys[action], "default": default}
-            for action, (label, default) in ACTIONS.items()
+            {
+                "title": title,
+                "actions": [
+                    {"action": action, "label": label, "keys": keys[action], "default": default}
+                    for action, (label, default) in actions.items()
+                ],
+            }
+            for title, actions in SECTIONS.items()
         ]
 
-    # Keys taken from another action leave it unbound, since Qt runs neither of two shortcuts with the same keys.
+    # Keys taken from another action leave it unbound, since Qt runs neither of two shortcuts with the same keys, and a
+    # shortcut would take an edit's keys before the input box gets them.
     @PySide6.QtCore.Slot(str, str)
     def bind(self, action, keys):
         for other, current in self.keys.items():
             if keys and other != action and current == keys:
                 self._settings.set(f"keys.{other}", "")
-        self._settings.set(f"keys.{action}", None if keys == ACTIONS[action][1] else keys)
+        self._settings.set(f"keys.{action}", None if keys == (ACTIONS | EDITING)[action][1] else keys)
         self.changed.emit()
 
     @PySide6.QtCore.Slot(int, int, result=str)

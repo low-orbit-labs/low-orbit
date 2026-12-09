@@ -7,6 +7,7 @@ import PySide6.QtQml
 
 import ai.providers
 import gui.clipboard
+import gui.editing
 import gui.font
 import gui.keybindings
 import gui.qml
@@ -31,6 +32,8 @@ def main():
     PySide6.QtQml.qmlRegisterSingletonInstance(gui.font.Fonts, "gui", 1, 0, "Fonts", fonts)
     keybindings = gui.keybindings.Keybindings(settings, app)
     PySide6.QtQml.qmlRegisterSingletonInstance(gui.keybindings.Keybindings, "gui", 1, 0, "Keybindings", keybindings)
+    editing = gui.editing.Editing(app)
+    PySide6.QtQml.qmlRegisterSingletonInstance(gui.editing.Editing, "gui", 1, 0, "Editing", editing)
     providers = ai.providers.Providers(settings, app)
     PySide6.QtQml.qmlRegisterSingletonInstance(ai.providers.Providers, "gui", 1, 0, "AI", providers)
     clipboard = gui.clipboard.Clipboard(app)
