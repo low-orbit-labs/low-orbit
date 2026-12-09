@@ -37,13 +37,18 @@ def main():
     glyphs = gui.font.Glyphs(app)
     PySide6.QtQml.qmlRegisterSingletonInstance(gui.font.Glyphs, "gui", 1, 0, "Glyphs", glyphs)
 
-    tabs = gui.tabs.Tabs(lambda name, parent: terminal.session.Session(name, theme, providers, parent))
-    tabs.emptied.connect(app.quit)
+    # A tab opens in the folder it's given, or else the home folder.
+    def new_session(name, target, parent):
+        directory = pathlib.Path(target.toLocalFile()) if target.isLocalFile() else pathlib.Path.home()
+        return terminal.session.Session(name, directory, theme, providers, parent)
+
+    tabs = gui.tabs.Tabs(new_session)
 
     engine = PySide6.QtQml.QQmlApplicationEngine()
     engine.addImportPath(gui.qml.IMPORT_PATH)
     logo = PySide6.QtCore.QUrl.fromLocalFile(str(assets / "logo.svg"))
-    engine.setInitialProperties({"tabs": tabs, "logo": logo})
+    start = PySide6.QtCore.QUrl.fromLocalFile(str(pathlib.Path(__file__).parent / "Start.qml"))
+    engine.setInitialProperties({"tabs": tabs, "logo": logo, "start": start})
     engine.loadFromModule("gui", "MainWindow")
     if not engine.rootObjects():
         return 1

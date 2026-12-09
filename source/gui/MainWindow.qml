@@ -10,6 +10,8 @@ ApplicationWindow {
     id: window
     required property var tabs
     required property url logo
+    // The app's own view for once every tab is closed, which asks for a tab with its newTab signal.
+    required property url start
     width: 900
     height: 600
     visible: true
@@ -17,9 +19,10 @@ ApplicationWindow {
     flags: Qt.Window | Qt.FramelessWindowHint
     font: Fonts.font
 
-    // New tabs open just right of the current one.
-    function newTab() {
-        tabBar.currentIndex = window.tabs.add(tabBar.currentIndex + 1);
+    // New tabs open just right of the current one. What the target opens, like a folder, is up to the app, which also
+    // decides what a tab with none opens.
+    function newTab(target) {
+        tabBar.currentIndex = window.tabs.add(tabBar.currentIndex + 1, target ?? "");
     }
 
     // Opens a page, like Settings, as a tab, or goes to it if it's open.
@@ -194,9 +197,18 @@ ApplicationWindow {
             }
         }
 
+        Loader {
+            Layout.fillWidth: true
+            Layout.fillHeight: true
+            visible: tabBar.count === 0
+            source: window.start
+            onLoaded: item.newTab.connect(window.newTab)
+        }
+
         StackLayout {
             Layout.fillWidth: true
             Layout.fillHeight: true
+            visible: tabBar.count > 0
             currentIndex: tabBar.currentIndex
 
             Repeater {
