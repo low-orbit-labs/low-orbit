@@ -1,12 +1,11 @@
 import pathlib
 import tomllib
 
-PATH = pathlib.Path.home() / ".config" / "low-orbit-terminal" / "settings.toml"
-
 
 def load():
+    path = pathlib.Path.home() / ".config" / "low-orbit-terminal" / "settings.toml"
     try:
-        with PATH.open("rb") as file:
+        with path.open("rb") as file:
             return tomllib.load(file)
     except FileNotFoundError:
         return {}

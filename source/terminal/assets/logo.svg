@@ -1,0 +1,16 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="12 35 104 58">
+  <defs>
+    <radialGradient id="planet" cx="0.35" cy="0.3" r="0.8">
+      <stop offset="0" stop-color="#7cc4ff"/>
+      <stop offset="1" stop-color="#1d4ed8"/>
+    </radialGradient>
+  </defs>
+  <g transform="rotate(-20 64 64)" fill="none" stroke="#e2e8f0" stroke-width="5" stroke-linecap="round">
+    <path d="M 14 64 A 50 16 0 0 1 114 64"/>
+  </g>
+  <circle cx="64" cy="64" r="27" fill="url(#planet)"/>
+  <g transform="rotate(-20 64 64)">
+    <path d="M 114 64 A 50 16 0 0 1 14 64" fill="none" stroke="#e2e8f0" stroke-width="5" stroke-linecap="round"/>
+    <circle cx="102" cy="74" r="7" fill="#fbbf24"/>
+  </g>
+</svg>

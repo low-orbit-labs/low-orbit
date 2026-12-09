@@ -1,0 +1,194 @@
+import os
+import pathlib
+import shlex
+
+import ptyprocess
+import PySide6.QtCore
+
+
+class Completer(PySide6.QtCore.QObject):
+    ghost_changed = PySide6.QtCore.Signal()
+    options_changed = PySide6.QtCore.Signal()
+    # Asks the input box to show this text, with its cursor at this position.
+    replace = PySide6.QtCore.Signal(str, int)
+
+    def __init__(self, directory, parent):
+        super().__init__(parent)
+        self._directory = str(directory)
+        self._enabled = True
+        # The input box's text and cursor.
+        self._text = ""
+        self._cursor = 0
+        # The ghost text, the text it was found for, and the text and cursor that taking it gives.
+        self._ghost = ""
+        self._typed = None
+        self._taken = None
+        # The options listed, the text they're listed for, and the text split at the cursor that they complete.
+        self._options = []
+        self._listed_text = None
+        self._listed = None
+        # Requests as (number, kind, text before the cursor, text after it, the option picked or "").
+        self._number = 0
+        self._next = None
+        self._sent = None
+        self._ready = False
+        self._unread = b""
+        self._process = ptyprocess.PtyProcess.spawn(
+            ["zsh", "-i"], cwd=directory, env=os.environ | {"TERM": "xterm-256color"}, dimensions=(24, 1000)
+        )
+        script = pathlib.Path(__file__).parent / "zsh" / "completion.zsh"
+        self._process.write(f"source {shlex.quote(str(script))}\r".encode())
+        self._notifier = PySide6.QtCore.QSocketNotifier(
+            self._process.fd, PySide6.QtCore.QSocketNotifier.Type.Read, self
+        )
+        self._notifier.activated.connect(self._read)
+        self._pause = PySide6.QtCore.QTimer(self, singleShot=True, interval=50)
+        self._pause.timeout.connect(lambda: self._ask("typing", self._text))
+        self._timeout = PySide6.QtCore.QTimer(self, singleShot=True, interval=3000)
+        self._timeout.timeout.connect(self._interrupt)
+
+    @PySide6.QtCore.Property(str, notify=ghost_changed)
+    def ghost(self):
+        return self._ghost
+
+    @PySide6.QtCore.Property(list, notify=options_changed)
+    def options(self):
+        return self._options
+
+    def set_enabled(self, enabled):
+        self._enabled = enabled
+        if not enabled:
+            self._pause.stop()
+            self._typed = None
+            self._show_ghost("", None)
+            self._list([], None)
+
+    def move(self, directory):
+        self._directory = directory
+        self._typed = None
+
+    @PySide6.QtCore.Slot(str, int)
+    def changed(self, text, cursor):
+        if (text, cursor) == (self._text, self._cursor):
+            return
+        self._text, self._cursor = text, cursor
+        if text != self._listed_text:
+            self._list([], None)
+        self._pause.stop()
+        if text != self._typed:
+            self._typed = None
+            self._show_ghost("", None)
+            if self._enabled and cursor == len(text) and text.strip():
+                self._pause.start()
+
+    @PySide6.QtCore.Slot()
+    def tab(self):
+        if not self._enabled:
+            return
+        if self._taken is not None and self._typed == self._text and self._cursor == len(self._text):
+            self.replace.emit(*self._taken)
+        else:
+            self._ask("tab", self._text[: self._cursor], self._text[self._cursor :])
+
+    @PySide6.QtCore.Slot(int)
+    def pick(self, index):
+        if self._listed is not None and 0 <= index < len(self._options):
+            self._ask("pick", *self._listed, self._options[index]["word"])
+
+    @PySide6.QtCore.Slot()
+    def dismiss(self):
+        self._list([], None)
+
+    def close(self):
+        self._notifier.setEnabled(False)
+        self._process.close()
+
+    def _show_ghost(self, ghost, taken):
+        self._taken = taken
+        if ghost != self._ghost:
+            self._ghost = ghost
+            self.ghost_changed.emit()
+
+    def _list(self, options, text):
+        self._listed_text = text
+        if options != self._options:
+            self._options = options
+            self.options_changed.emit()
+
+    def _ask(self, kind, before, after="", pick=""):
+        # Only the newest request waits: what was typed since makes older ones moot.
+        self._number += 1
+        self._next = (self._number, kind, before, after, pick)
+        self._send()
+
+    def _send(self):
+        if not self._ready or self._sent is not None or self._next is None:
+            return
+        self._sent, self._next = self._next, None
+        number, _, before, _, pick = self._sent
+        self._process.write(f"\x1b[200~{number}\n{self._directory}\n{pick}\n{before}\x1b[201~".encode())
+        self._timeout.start()
+
+    def _interrupt(self):
+        # Ctrl+C stops the completion, and zsh starts a new line for the next request.
+        self._process.write(b"\x03")
+        self._sent = None
+        self._send()
+
+    def _read(self):
+        def handle(answer):
+            def options_of(matches):
+                options = {}
+                for match in matches:
+                    word, _, shown = match.partition("\x1f")
+                    if word not in options:
+                        # zsh shows a description as the word, some space, `--` and then the description itself.
+                        options[word] = shown.removeprefix(word).strip().removeprefix("--").strip()
+                return [{"word": word, "description": description} for word, description in options.items()]
+
+            if not self._ready:
+                # The first answer is empty: it says zsh is ready.
+                self._ready = True
+                self._send()
+                return
+            head, *matches = answer.split("\x1e")
+            number, left, right = (head.split("\x1f") + ["", ""])[:3]
+            if self._sent is None or number != str(self._sent[0]):
+                # An answer to a request that was given up on.
+                return
+            _, kind, before, after, _ = self._sent
+            self._sent = None
+            self._timeout.stop()
+            options = options_of(matches)
+            completed = left + right
+            unchanged = self._text == before + after and self._cursor == len(before)
+            if kind == "typing" and unchanged:
+                self._typed = before
+                if len(options) == 1 and completed.startswith(before) and completed != before:
+                    self._show_ghost(completed[len(before) :], (completed, len(left)))
+                else:
+                    self._show_ghost("", None)
+            elif kind == "tab" and unchanged and options:
+                if len(options) > 1:
+                    self._listed = (before, after)
+                    self._list(options, completed + after)
+                if completed != before:
+                    self.replace.emit(completed + after, len(left))
+            elif kind == "pick" and self._text == self._listed_text:
+                self._list([], None)
+                self.replace.emit(completed + after, len(left))
+            self._send()
+
+        try:
+            data = self._unread + self._process.read(65536)
+        except EOFError:
+            self.close()
+            return
+        # Answers come between \x02 and \x03, maybe over several reads; anything else is zsh drawing its line.
+        while (end := data.find(b"\x03")) != -1:
+            start = data.rfind(b"\x02", 0, end)
+            if start != -1:
+                handle(data[start + 1 : end].decode(errors="replace"))
+            data = data[end + 1 :]
+        start = data.rfind(b"\x02")
+        self._unread = data[start:] if start != -1 else b""

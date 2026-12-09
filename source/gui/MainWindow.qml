@@ -3,14 +3,17 @@ pragma ComponentBehavior: Bound
 import QtQuick
 import QtQuick.Controls
 import QtQuick.Layouts
+import QtQuick.Shapes
 
 ApplicationWindow {
     id: window
     required property var tabs
+    required property url logo
     width: 900
     height: 600
     visible: true
     title: Qt.application.name
+    flags: Qt.Window | Qt.FramelessWindowHint
 
     palette {
         window: Theme.base
@@ -27,96 +30,199 @@ ApplicationWindow {
         link: Theme.accent
     }
 
-    header: RowLayout {
-        id: headerRow
+    ColumnLayout {
+        anchors.fill: parent
         spacing: 0
 
-        TabBar {
-            id: tabBar
-            readonly property real tabWidth: Math.min(200, (headerRow.width - newTab.width - leftPadding - rightPadding - spacing * (count - 1)) / count)
-            readonly property color raisedColor: Qt.tint(Theme.surface, Qt.rgba(Theme.border.r, Theme.border.g, Theme.border.b, 0.5))
-            topPadding: 6
-            leftPadding: 8
-            rightPadding: 4
-            spacing: 4
-            background: null
+        TitleBar {
+            Layout.fillWidth: true
+            logo: window.logo
+        }
 
-            Repeater {
-                model: window.tabs
+        RowLayout {
+            Layout.fillWidth: true
+            spacing: 0
 
-                TabButton {
-                    id: tabButton
-                    required property var session
-                    required property int index
-                    text: session.name
-                    width: tabBar.tabWidth
-                    verticalPadding: 4
-                    horizontalPadding: 8
-                    focusPolicy: Qt.NoFocus
+            TabBar {
+                id: tabBar
+                readonly property real tabWidth: Math.min(200, (window.width - newTab.width - leftPadding - rightPadding - spacing * (count - 1)) / count)
+                readonly property color raisedColor: Qt.tint(Theme.surface, Qt.rgba(Theme.border.r, Theme.border.g, Theme.border.b, 0.5))
+                topPadding: 6
+                leftPadding: 8
+                rightPadding: 4
+                spacing: 4
+                background: null
 
-                    background: Rectangle {
-                        color: tabButton.checked ? tabBar.raisedColor : Theme.surface
-                        radius: 8
-                    }
+                Repeater {
+                    model: window.tabs
 
-                    contentItem: RowLayout {
-                        spacing: 4
+                    TabButton {
+                        id: tabButton
+                        required property var session
+                        required property int index
+                        // The exit status of a command that ended while you were in another tab, until you come back; -1 for none.
+                        property int unseen: -1
+                        text: session.name
+                        width: tabBar.tabWidth
+                        verticalPadding: 4
+                        horizontalPadding: 8
+                        focusPolicy: Qt.NoFocus
+                        onCheckedChanged: if (checked) unseen = -1
 
-                        Label {
-                            Layout.fillWidth: true
-                            text: tabButton.text
-                            color: tabButton.checked ? Theme.text : Theme.muted
-                            horizontalAlignment: Text.AlignHCenter
-                            elide: Text.ElideRight
+                        // Only sessions that run commands, like the terminal's, say when one ends.
+                        Connections {
+                            target: tabButton.session
+                            ignoreUnknownSignals: true
+
+                            function onFinished(status) {
+                                // A failure stays until you've seen it, even if a later command succeeds.
+                                if (!tabButton.checked && tabButton.unseen <= 0)
+                                    tabButton.unseen = status;
+                            }
                         }
 
-                        ToolButton {
-                            readonly property bool shown: tabButton.checked || tabButton.hovered
-                            opacity: shown ? 1 : 0
-                            enabled: shown
-                            text: "×"
-                            padding: 2
-                            focusPolicy: Qt.NoFocus
-                            onClicked: window.tabs.close(tabButton.index)
+                        background: Rectangle {
+                            color: tabButton.checked ? tabBar.raisedColor : Theme.surface
+                            radius: 8
+                        }
+
+                        contentItem: RowLayout {
+                            spacing: 4
+
+                            // A spinner while a command runs, unless it's a program you work in, like python or vim.
+                            Shape {
+                                id: spinner
+                                visible: tabButton.session.busy ?? false
+                                // About the size of the codicons below.
+                                implicitWidth: Math.round(title.implicitHeight * 0.75)
+                                implicitHeight: implicitWidth
+                                preferredRendererType: Shape.CurveRenderer
+
+                                ShapePath {
+                                    strokeColor: Theme.muted
+                                    strokeWidth: 1.5
+                                    fillColor: "transparent"
+                                    capStyle: ShapePath.RoundCap
+
+                                    PathAngleArc {
+                                        centerX: spinner.width / 2
+                                        centerY: spinner.height / 2
+                                        radiusX: spinner.width / 2 - 1
+                                        radiusY: radiusX
+                                        sweepAngle: 270
+                                    }
+                                }
+
+                                RotationAnimator on rotation {
+                                    from: 0
+                                    to: 360
+                                    duration: 1000
+                                    loops: Animation.Infinite
+                                    running: spinner.visible
+                                }
+                            }
+
+                            // Once a command ends while you're in another tab: a check if it succeeded, or a cross.
+                            Label {
+                                visible: !spinner.visible && tabButton.unseen >= 0
+                                // Nerd Fonts' codicons for pass and error.
+                                text: tabButton.unseen === 0 ? "" : ""
+                                color: tabButton.unseen === 0 ? Theme.color("green") : Theme.color("red")
+                            }
+
+                            Label {
+                                id: title
+                                Layout.fillWidth: true
+                                text: tabButton.text
+                                color: tabButton.checked ? Theme.text : Theme.muted
+                                horizontalAlignment: Text.AlignHCenter
+                                elide: Text.ElideRight
+                            }
+
+                            ToolButton {
+                                readonly property bool shown: tabButton.checked || tabButton.hovered
+                                opacity: shown ? 1 : 0
+                                enabled: shown
+                                text: "×"
+                                padding: 2
+                                focusPolicy: Qt.NoFocus
+                                onClicked: window.tabs.close(tabButton.index)
+                            }
                         }
                     }
                 }
             }
+
+            ToolButton {
+                id: newTab
+                Layout.topMargin: tabBar.topPadding
+                Layout.preferredHeight: tabBar.height - tabBar.topPadding
+                Layout.preferredWidth: Layout.preferredHeight
+                palette.buttonText: Theme.muted
+                text: "+"
+                focusPolicy: Qt.NoFocus
+
+                background: Rectangle {
+                    color: newTab.hovered ? tabBar.raisedColor : Theme.surface
+                    radius: 8
+                }
+                onClicked: {
+                    window.tabs.add();
+                    tabBar.currentIndex = tabBar.count - 1;
+                }
+            }
+
+            Item {
+                Layout.fillWidth: true
+            }
         }
 
-        ToolButton {
-            id: newTab
-            Layout.topMargin: tabBar.topPadding
-            Layout.preferredHeight: tabBar.height - tabBar.topPadding
-            Layout.preferredWidth: Layout.preferredHeight
-            palette.buttonText: Theme.muted
-            text: "+"
-            focusPolicy: Qt.NoFocus
-
-            background: Rectangle {
-                color: newTab.hovered ? tabBar.raisedColor : Theme.surface
-                radius: 8
-            }
-            onClicked: {
-                window.tabs.add();
-                tabBar.currentIndex = tabBar.count - 1;
-            }
-        }
-
-        Item {
+        StackLayout {
             Layout.fillWidth: true
+            Layout.fillHeight: true
+            currentIndex: tabBar.currentIndex
+
+            Repeater {
+                model: window.tabs
+
+                Tab {
+                    focus: StackLayout.isCurrentItem
+                }
+            }
         }
     }
 
-    StackLayout {
-        anchors.fill: parent
-        currentIndex: tabBar.currentIndex
+    // Without the system's frame, the window resizes from its own edges and corners.
+    Repeater {
+        model: [
+            { edges: Qt.LeftEdge, cursor: Qt.SizeHorCursor },
+            { edges: Qt.RightEdge, cursor: Qt.SizeHorCursor },
+            { edges: Qt.TopEdge, cursor: Qt.SizeVerCursor },
+            { edges: Qt.BottomEdge, cursor: Qt.SizeVerCursor },
+            { edges: Qt.TopEdge | Qt.LeftEdge, cursor: Qt.SizeFDiagCursor },
+            { edges: Qt.BottomEdge | Qt.RightEdge, cursor: Qt.SizeFDiagCursor },
+            { edges: Qt.TopEdge | Qt.RightEdge, cursor: Qt.SizeBDiagCursor },
+            { edges: Qt.BottomEdge | Qt.LeftEdge, cursor: Qt.SizeBDiagCursor }
+        ]
 
-        Repeater {
-            model: window.tabs
+        Item {
+            id: edge
+            required property var modelData
+            readonly property bool leftOrRight: (modelData.edges & (Qt.LeftEdge | Qt.RightEdge)) !== 0
+            readonly property bool topOrBottom: (modelData.edges & (Qt.TopEdge | Qt.BottomEdge)) !== 0
+            x: modelData.edges & Qt.RightEdge ? window.width - width : 0
+            y: modelData.edges & Qt.BottomEdge ? window.height - height : 0
+            width: leftOrRight ? 6 : window.width
+            height: topOrBottom ? 6 : window.height
+            visible: window.visibility === Window.Windowed
 
-            Tab {
-                focus: StackLayout.isCurrentItem
+            HoverHandler {
+                cursorShape: edge.modelData.cursor
+            }
+
+            DragHandler {
+                target: null
+                onActiveChanged: if (active) window.startSystemResize(edge.modelData.edges)
             }
         }
     }
