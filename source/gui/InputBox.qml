@@ -16,6 +16,7 @@ TextArea {
     signal copyElsewhere()
     placeholderText: "Your command"
     padding: 12
+    wrapMode: TextEdit.Wrap
 
     background: Rectangle {
         color: Theme.base
