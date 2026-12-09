@@ -10,6 +10,7 @@ def main():
     data = {
         "gui/*.qml": "gui/",
         "gui/qmldir": "gui/qmldir",
+        "terminal/Start.qml": "Start.qml",
         "terminal/toolchains.toml": "terminal/toolchains.toml",
         "terminal/Starship-ISC.txt": "terminal/Starship-ISC.txt",
     }

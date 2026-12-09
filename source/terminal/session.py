@@ -28,7 +28,7 @@ class Session(PySide6.QtCore.QObject):
     # A command's exit status when it ends, unless it ended as a program you work in, like python or vim.
     finished = PySide6.QtCore.Signal(int)
 
-    def __init__(self, name, theme, providers, parent=None):
+    def __init__(self, name, directory, theme, providers, parent=None):
         super().__init__(parent)
         self._name = name
         self._blocks = gui.response_blocks.ResponseBlocks(("command", "output", "status", "duration"), self)
@@ -47,11 +47,11 @@ class Session(PySide6.QtCore.QObject):
         self._llm = ai.llm.LLM(providers, instructions, self)
         self._llm.answered.connect(self._show_answer)
         self._llm.failed.connect(self._show_failure)
-        self._status = terminal.status.Status(pathlib.Path.cwd(), self)
+        self._status = terminal.status.Status(directory, self)
         self._llm.tokens_changed.connect(self._show_usage)
         providers.changed.connect(self._show_usage)
         self._show_usage()
-        self._shell = terminal.shell.Shell(pathlib.Path.cwd(), self)
+        self._shell = terminal.shell.Shell(directory, self)
         self._shell.started.connect(self._start_block)
         self._shell.output.connect(self._show_output)
         self._shell.finished.connect(self._finish_block)
@@ -83,8 +83,8 @@ class Session(PySide6.QtCore.QObject):
         # Ticks the running command's duration, which a command quicker than one tick never shows until it finishes.
         self._clock_timer = PySide6.QtCore.QTimer(self, interval=100)
         self._clock_timer.timeout.connect(self._show_duration)
-        self._highlighter = terminal.highlighter.Highlighter(pathlib.Path.cwd(), self)
-        self._completer = terminal.completer.Completer(pathlib.Path.cwd(), self)
+        self._highlighter = terminal.highlighter.Highlighter(directory, self)
+        self._completer = terminal.completer.Completer(directory, self)
         self._shell.moved.connect(self._highlighter.move)
         self._shell.moved.connect(self._completer.move)
         self.mode_changed.connect(self._follow_mode)
