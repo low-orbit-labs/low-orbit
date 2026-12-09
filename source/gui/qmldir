@@ -4,3 +4,5 @@ Tab Tab.qml
 InputBox InputBox.qml
 Block Block.qml
 StatusBar StatusBar.qml
+TitleBar TitleBar.qml
+CompletionBox CompletionBox.qml

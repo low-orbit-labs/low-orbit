@@ -1,6 +1,18 @@
 import PySide6.QtCore
 
 
+def duration(seconds):
+    if round(seconds, 1) < 10:
+        return f"{seconds:.1f}".removesuffix(".0") + "s"
+    if round(seconds) < 60:
+        return f"{round(seconds)}s"
+    minutes, seconds = divmod(round(seconds), 60)
+    if minutes < 60:
+        return f"{minutes}m {seconds}s"
+    hours, minutes = divmod(minutes, 60)
+    return f"{hours}h {minutes}m"
+
+
 class ResponseBlocks(PySide6.QtCore.QAbstractListModel):
     FIRST_ROLE = int(PySide6.QtCore.Qt.ItemDataRole.UserRole)
 
@@ -26,3 +38,8 @@ class ResponseBlocks(PySide6.QtCore.QAbstractListModel):
         self.beginInsertRows(PySide6.QtCore.QModelIndex(), row, row)
         self._content.append(block)
         self.endInsertRows()
+
+    def update(self, row, field, value):
+        self._content[row][field] = value
+        index = self.index(row)
+        self.dataChanged.emit(index, index, [self.FIRST_ROLE + self._fields.index(field)])

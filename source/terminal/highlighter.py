@@ -1,0 +1,327 @@
+import itertools
+import os
+import pathlib
+import re
+
+import PySide6.QtCore
+import PySide6.QtGui
+
+
+def _style(color=None, bold=False, underline=False):
+    style = PySide6.QtGui.QTextCharFormat()
+    if color:
+        style.setForeground(PySide6.QtGui.QColor(color))
+    if bold:
+        style.setFontWeight(PySide6.QtGui.QFont.Weight.Bold)
+    if underline:
+        style.setFontUnderline(True)
+    return style
+
+
+# zsh-syntax-highlighting's default styles, with its terminal colors given one fixed set of shades for a dark background.
+# Its comments are bold black, which terminals show as grey.
+RED = "#f87171"
+GREEN = "#4ade80"
+YELLOW = "#facc15"
+BLUE = "#60a5fa"
+MAGENTA = "#e879f9"
+CYAN = "#22d3ee"
+GREY = "#6b7280"
+
+STYLES = {
+    "unknown-token": _style(RED, bold=True),
+    "reserved-word": _style(YELLOW),
+    "precommand": _style(GREEN, underline=True),
+    "arg0": _style(GREEN),
+    "path": _style(underline=True),
+    "globbing": _style(BLUE),
+    "history-expansion": _style(BLUE),
+    "delimiter": _style(MAGENTA),  # Of `$(…)`, `<(…)`, `>(…)` and backticks.
+    "quoted": _style(YELLOW),  # '…', "…" and $'…'.
+    "dollar-double-quoted": _style(CYAN),  # `$name` and `${…}` inside "…".
+    "back-double-quoted": _style(CYAN),  # `\"` and the like inside "…".
+    "redirection": _style(YELLOW),
+    "comment": _style(GREY, bold=True),
+}
+
+HISTORY = re.compile(r"!(?:[!$^*]|-?\d+)")
+
+
+def spans(text, command_style, is_path):
+    scanner = _Scanner(text, command_style, is_path)
+    scanner.commands(0, None)
+    return scanner.spans
+
+
+class _Scanner:
+    def __init__(self, text, command_style, is_path):
+        self.text = text
+        self.command_style = command_style
+        self.is_path = is_path
+        self.spans = []
+
+    def add(self, start, end, style):
+        end = min(end, len(self.text))
+        if start < end:
+            self.spans.append((start, end, style))
+
+    def commands(self, i, closer):
+        def takes_argument(option, letters):
+            if option.startswith("--"):
+                return False
+            for index, letter in enumerate(option[1:], 1):
+                if letter in letters:
+                    return index == len(option) - 1
+            return False
+
+        reserved = {
+            "!", "{", "}", "[[", "case", "coproc", "do", "done", "elif", "else", "esac", "fi", "for", "foreach",
+            "function", "if", "repeat", "select", "then", "time", "until", "while",
+        }  # fmt: skip
+        leads = {"!", "{", "coproc", "do", "elif", "else", "if", "then", "time", "until", "while"}
+        precommands = {
+            "builtin": "", "command": "", "doas": "Cu", "env": "CSu", "exec": "a", "nice": "n", "nocorrect": "",
+            "noglob": "", "nohup": "", "setsid": "", "stdbuf": "eio", "sudo": "CDghpRrTtUu",
+        }  # fmt: skip
+        separator = re.compile(r"\|\||&&|;;|\|&|[|;&\n]")
+        redirection = re.compile(r"\d*(?:&>>|&>|>>|>\||>&|<&|<<<|<<-?|<>|>|<)(?!\()")
+        assignment = re.compile(r"[A-Za-z_]\w*(?:\[[^]]*\])?\+?=")
+        text = self.text
+        command = True  # The next word is a command.
+        first = None  # The command's first word, as in `for` or `[[`.
+        options = None  # The precommand whose options may come next.
+        skip = False  # The next word is an option's argument or a redirection's target.
+        while i < len(text):
+            c = text[i]
+            if closer and text.startswith(closer, i):
+                return i
+            if c in " \t":
+                i += 1
+            elif c == "#":
+                end = text.find("\n", i)
+                end = len(text) if end == -1 else end
+                self.add(i, end, "comment")
+                i = end
+            elif c == "(" and command:
+                i = min(self.commands(i + 1, ")") + 1, len(text))
+                command = False
+            elif c == ")":
+                # Unmatched, as after a pattern in `case`: a command follows.
+                i += 1
+                command, first, options, skip = True, None, None, False
+            elif match := redirection.match(text, i):
+                self.add(i, match.end(), "redirection")
+                i = match.end()
+                skip = True
+            elif match := separator.match(text, i):
+                i = match.end()
+                command, first, options, skip = True, None, None, False
+            else:
+                start = i
+                i, plain = self.word(i, closer)
+                i = max(i, start + 1)
+                word = text[start:i]
+                if skip or not command:
+                    keyword = (first in ("case", "for", "foreach", "select") and word == "in") or (
+                        first == "[[" and word == "]]"
+                    )
+                    if keyword and not skip:
+                        self.add(start, i, "reserved-word")
+                    elif plain and self.is_path(word):
+                        self.add(start, i, "path")
+                    skip = False
+                elif options is not None and word.startswith("-"):
+                    skip = takes_argument(word, precommands[options])
+                elif assignment.match(word):
+                    pass
+                elif not plain:
+                    command, first, options = False, word, None
+                elif word in reserved:
+                    self.add(start, i, "reserved-word")
+                    command, first, options = word in leads, word, None
+                elif word in precommands:
+                    self.add(start, i, "precommand")
+                    options = word
+                else:
+                    style = self.command_style(word)
+                    if style:
+                        self.add(start, i, style)
+                    command, first, options = False, word, None
+        return i
+
+    def word(self, i, closer):
+        text = self.text
+        start = i
+        plain = True
+        depth = 0  # Of parentheses inside the word, as in the glob `*(.)`.
+        while i < len(text):
+            c = text[i]
+            if i == start and text.startswith(("<(", ">(", "=("), i):
+                i = self.nested(i, 2, ")")
+            elif c in " \t\n|&;<>" or (c == ")" and depth == 0) or (c == "`" and closer == "`"):
+                break
+            elif c in "()":
+                depth += 1 if c == "(" else -1
+                i += 1
+                continue
+            elif c == "\\":
+                i += 2
+            elif c == "'":
+                end = text.find("'", i + 1)
+                end = len(text) if end == -1 else end + 1
+                self.add(i, end, "quoted")
+                i = end
+            elif text.startswith("$'", i):
+                i = self.dollar_quoted(i)
+            elif c == '"':
+                i = self.double_quoted(i)
+            elif c == "$":
+                i = self.dollar(i, quoted=False)
+            elif c == "`":
+                i = self.nested(i, 1, "`")
+            elif c in "*?":
+                self.add(i, i + 1, "globbing")
+                i += 1
+            elif match := HISTORY.match(text, i):
+                self.add(i, match.end(), "history-expansion")
+                i = match.end()
+            else:
+                i += 1
+                continue
+            plain = False
+        return min(i, len(text)), plain
+
+    def nested(self, i, width, closer):
+        self.add(i, i + width, "delimiter")
+        i = self.commands(i + width, closer)
+        if i < len(self.text):
+            self.add(i, i + 1, "delimiter")
+            i += 1
+        return i
+
+    def dollar(self, i, quoted):
+        def matching(text, i, opening, closing):
+            depth = 0
+            for j in range(i, len(text)):
+                if text[j] == opening:
+                    depth += 1
+                elif text[j] == closing:
+                    depth -= 1
+                    if depth == 0:
+                        return j + 1
+            return len(text)
+
+        text = self.text
+        if text.startswith("$((", i):
+            end = matching(text, i + 1, "(", ")")
+        elif text.startswith("$(", i):
+            return self.nested(i, 2, ")")
+        elif text.startswith("${", i):
+            end = matching(text, i + 1, "{", "}")
+        elif match := re.compile(r"\$(?:[A-Za-z_]\w*|[0-9@*#?$!_-])").match(text, i):
+            end = match.end()
+        else:
+            return i + 1
+        if quoted:
+            self.add(i, end, "dollar-double-quoted")
+        return end
+
+    def dollar_quoted(self, i):
+        text = self.text
+        start = i
+        i += 2
+        while i < len(text) and text[i] != "'":
+            i += 2 if text[i] == "\\" else 1
+        i = min(i + 1, len(text))
+        self.add(start, i, "quoted")
+        return i
+
+    def double_quoted(self, i):
+        text = self.text
+        start = i
+        index = len(self.spans)
+        i += 1
+        while i < len(text) and text[i] != '"':
+            c = text[i]
+            if c == "\\":
+                if text[i + 1 : i + 2] in ('"', "\\", "$", "`"):
+                    self.add(i, i + 2, "back-double-quoted")
+                i += 2
+            elif c == "$":
+                i = self.dollar(i, quoted=True)
+            elif c == "`":
+                i = self.nested(i, 1, "`")
+            elif match := HISTORY.match(text, i):
+                self.add(i, match.end(), "history-expansion")
+                i = match.end()
+            else:
+                i += 1
+        i = min(i + 1, len(text))
+        # Before what's inside, so that it overrides the quote's color.
+        self.spans.insert(index, (start, i, "quoted"))
+        return i
+
+
+class Highlighter(PySide6.QtGui.QSyntaxHighlighter):
+    def __init__(self, directory, parent):
+        super().__init__(parent)
+        self._enabled = True
+        # The shell's working directory, for telling which words are files.
+        self.directory = pathlib.Path(directory)
+        self._names = None  # Of zsh's aliases, functions, builtins and commands, once it has listed them.
+        self._text = None
+        self._spans = []
+        self._process = PySide6.QtCore.QProcess(self)
+        self._process.setStandardInputFile(PySide6.QtCore.QProcess.nullDevice())
+        self._process.finished.connect(self._load_names)
+        listing = "print -rl -- ${(k)aliases} ${(k)functions} ${(k)builtins} ${(k)commands}"
+        self._process.start("zsh", ["-i", "-c", listing])
+
+    def set_enabled(self, enabled):
+        if enabled != self._enabled:
+            self._enabled = enabled
+            self.rehighlight()
+
+    def move(self, directory):
+        self.directory = pathlib.Path(directory)
+        self._text = None
+        self.rehighlight()
+
+    def highlightBlock(self, text):
+        def path_of(word):
+            return self.directory / os.path.expanduser(word)
+
+        def command_style(word):
+            if "/" in word:
+                path = path_of(word)
+                return "arg0" if path.is_file() and os.access(path, os.X_OK) else "unknown-token"
+            if self._names is None:
+                return None
+            return "arg0" if word in self._names else "unknown-token"
+
+        def is_path(word):
+            return path_of(word).exists()
+
+        if not self._enabled:
+            return
+        document = self.document().toPlainText()
+        if document != self._text:
+            self._text = document
+            # Qt counts positions in UTF-16 units, so a character outside the BMP, like an emoji, counts twice.
+            offsets = list(itertools.accumulate((2 if ord(c) > 0xFFFF else 1 for c in document), initial=0))
+            found = spans(document, command_style, is_path)
+            self._spans = [(offsets[start], offsets[end], style) for start, end, style in found]
+        block = self.currentBlock()
+        first, last = block.position(), block.position() + block.length()
+        for start, end, style in self._spans:
+            start, end = max(start, first), min(end, last)
+            if start < end:
+                self.setFormat(start - first, end - start, STYLES[style])
+        # A change can recolor the lines after it, as when it opens a quote; a new state makes Qt go on to them.
+        self.setCurrentBlockState(hash(document) & 0x7FFFFFFF)
+
+    def _load_names(self):
+        output = bytes(self._process.readAllStandardOutput().data()).decode(errors="replace")
+        self._names = set(output.splitlines()) or None
+        self._text = None
+        self.rehighlight()

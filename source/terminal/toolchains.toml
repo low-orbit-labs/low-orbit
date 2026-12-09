@@ -1,0 +1,372 @@
+# The languages and tools the status bar looks for, and how it asks each one its version.
+#
+# The detection rules come from Starship's defaults: see Starship-ISC.txt.
+# Add or change entries in ~/.config/low-orbit/toolchains.toml; an entry there replaces the fields it names.
+#
+# symbol      Its icon, usually from Nerd Fonts.
+# style       black, red, green, yellow, blue, purple, cyan or white from the theme's ANSI colors;
+#             accent, accent2, accent3, text or muted; or a hex color.
+# files       File names that show it. A name starting with "!" hides it instead.
+# extensions  File extensions that show it.
+# folders     Folder names that show it.
+# version     The command that prints its version. It runs in the folder where it was found.
+# pattern     A regular expression for the version, when it isn't the first number printed.
+# local       Programs inside the project, run in place of the command's first word when they exist.
+# disabled    true hides it.
+
+[buf]
+symbol = "\uf49d"
+style = "blue"
+files = ["buf.yaml", "buf.gen.yaml", "buf.work.yaml"]
+version = ["buf", "--version"]
+
+[bun]
+symbol = "\ue76f"
+style = "red"
+files = ["bun.lock", "bun.lockb", "bunfig.toml"]
+version = ["bun", "--version"]
+
+[c]
+symbol = "\ue61e"
+style = "green"
+extensions = ["c", "h"]
+version = ["cc", "--version"]
+
+[cmake]
+symbol = "\ue794"
+style = "blue"
+files = ["CMakeLists.txt", "CMakeCache.txt"]
+version = ["cmake", "--version"]
+
+[cobol]
+symbol = "\ue900"
+style = "blue"
+extensions = ["cbl", "cob", "CBL", "COB"]
+version = ["cobc", "-version"]
+
+[cpp]
+symbol = "\ue61d"
+style = "green"
+extensions = ["cpp", "cc", "cxx", "c++", "hpp", "hh", "hxx", "h++", "tcc"]
+version = ["c++", "--version"]
+
+[crystal]
+symbol = "\ue62f"
+style = "red"
+files = ["shard.yml"]
+extensions = ["cr"]
+version = ["crystal", "--version"]
+
+[daml]
+symbol = "\u039b"
+style = "cyan"
+files = ["daml.yaml"]
+version = ["daml", "version"]
+
+[dart]
+symbol = "\ue798"
+style = "blue"
+files = ["pubspec.yaml", "pubspec.yml", "pubspec.lock"]
+extensions = ["dart"]
+folders = [".dart_tool"]
+version = ["dart", "--version"]
+
+[deno]
+symbol = "\ue7c0"
+style = "green"
+files = ["deno.json", "deno.jsonc", "deno.lock", "mod.ts", "deps.ts", "mod.js", "deps.js"]
+version = ["deno", "--version"]
+
+[dotnet]
+symbol = "\U000f0aae"
+style = "blue"
+files = ["global.json", "project.json", "Directory.Build.props", "Directory.Build.targets", "Packages.props"]
+extensions = ["csproj", "fsproj", "xproj"]
+version = ["dotnet", "--version"]
+
+[elixir]
+symbol = "\ue62d"
+style = "purple"
+files = ["mix.exs"]
+version = ["elixir", "--version"]
+pattern = 'Elixir (\d+\.\d+\.\d+)'
+
+[elm]
+symbol = "\ue62c"
+style = "cyan"
+files = ["elm.json", "elm-package.json", ".elm-version"]
+extensions = ["elm"]
+folders = ["elm-stuff"]
+version = ["elm", "--version"]
+
+[erlang]
+symbol = "\ue7b1"
+style = "red"
+files = ["rebar.config", "erlang.mk"]
+version = ['erl', '-noshell', '-eval', 'io:format("~s", [erlang:system_info(otp_release)]), halt().']
+pattern = '(\d+)'
+
+[fennel]
+symbol = "\ue6af"
+style = "green"
+extensions = ["fnl"]
+version = ["fennel", "--version"]
+
+[fortran]
+symbol = "\ue7de"
+style = "purple"
+files = ["fpm.toml"]
+extensions = ["f", "F", "for", "FOR", "ftn", "FTN", "f77", "F77", "f90", "F90", "f95", "F95", "f03", "F03", "f08", "F08", "f18", "F18"]
+version = ["gfortran", "--version"]
+
+[gleam]
+symbol = "\ue914"
+style = "purple"
+files = ["gleam.toml"]
+extensions = ["gleam"]
+version = ["gleam", "--version"]
+
+[golang]
+symbol = "\ue627"
+style = "cyan"
+files = ["go.mod", "go.sum", "go.work", "glide.yaml", "Gopkg.yml", "Gopkg.lock", ".go-version"]
+extensions = ["go"]
+folders = ["Godeps"]
+version = ["go", "version"]
+
+[gradle]
+symbol = "\ue660"
+style = "cyan"
+extensions = ["gradle", "gradle.kts"]
+folders = ["gradle"]
+version = ["gradle", "--version"]
+pattern = 'Gradle (\d+\.\d+(?:\.\d+)?)'
+
+[haskell]
+symbol = "\ue777"
+style = "purple"
+files = ["stack.yaml", "cabal.project"]
+extensions = ["hs", "cabal", "hs-boot"]
+version = ["ghc", "--numeric-version"]
+
+[haxe]
+symbol = "\ue666"
+style = "red"
+files = ["haxelib.json", "hxformat.json", ".haxerc"]
+extensions = ["hx", "hxml"]
+folders = [".haxelib", "haxe_libraries"]
+version = ["haxe", "--version"]
+
+[helm]
+symbol = "\ue7fb"
+style = "white"
+files = ["helmfile.yaml", "Chart.yaml"]
+version = ["helm", "version", "--short"]
+
+[java]
+symbol = "\ue256"
+style = "red"
+files = ["pom.xml", "build.gradle.kts", "build.sbt", ".java-version", "deps.edn", "project.clj", "build.boot", ".sdkmanrc"]
+extensions = ["java", "class", "jar", "gradle", "clj", "cljc"]
+version = ["java", "-version"]
+
+[julia]
+symbol = "\ue624"
+style = "purple"
+files = ["Project.toml", "Manifest.toml"]
+extensions = ["jl"]
+version = ["julia", "--version"]
+
+[kotlin]
+symbol = "\ue634"
+style = "blue"
+extensions = ["kt", "kts"]
+version = ["kotlin", "-version"]
+
+[lua]
+symbol = "\ue620"
+style = "blue"
+files = [".lua-version"]
+extensions = ["lua"]
+folders = ["lua"]
+version = ["lua", "-v"]
+
+[mojo]
+symbol = "\U000f0238"
+style = "yellow"
+extensions = ["mojo", "\U0001f525"]
+version = ["mojo", "--version"]
+
+[nim]
+symbol = "\U000f01a5"
+style = "yellow"
+files = ["nim.cfg"]
+extensions = ["nim", "nims", "nimble"]
+version = ["nim", "--version"]
+
+[nodejs]
+symbol = "\ue718"
+style = "green"
+files = ["package.json", ".node-version", ".nvmrc", "!bunfig.toml", "!bun.lock", "!bun.lockb"]
+extensions = ["js", "mjs", "cjs", "ts", "mts", "cts"]
+folders = ["node_modules"]
+version = ["node", "--version"]
+
+[ocaml]
+symbol = "\ue67a"
+style = "yellow"
+files = ["dune", "dune-project", "jbuild", "jbuild-ignore", ".merlin"]
+extensions = ["opam", "ml", "mli", "re", "rei"]
+folders = ["_opam", "esy.lock"]
+version = ["ocaml", "-vnum"]
+
+[odin]
+symbol = "\u00d8"
+style = "blue"
+extensions = ["odin"]
+version = ["odin", "version"]
+pattern = 'odin version ([^:\s]+)'
+
+[opa]
+symbol = "\U000f0169"
+style = "blue"
+extensions = ["rego"]
+version = ["opa", "version"]
+
+[perl]
+symbol = "\ue67e"
+style = "green"
+files = ["Makefile.PL", "Build.PL", "cpanfile", "cpanfile.snapshot", "META.json", "META.yml", ".perl-version"]
+extensions = ["pl", "pm", "pod"]
+version = ["perl", "--version"]
+
+[php]
+symbol = "\ue608"
+style = "purple"
+files = ["composer.json", ".php-version"]
+extensions = ["php"]
+version = ["php", "--version"]
+
+[pixi]
+symbol = "\U000f03d7"
+style = "yellow"
+files = ["pixi.toml", "pixi.lock"]
+version = ["pixi", "--version"]
+
+[purescript]
+symbol = "\ue630"
+style = "white"
+files = ["spago.dhall", "spago.yaml", "spago.lock"]
+extensions = ["purs"]
+version = ["purs", "--version"]
+
+[python]
+symbol = "\ue235"
+style = "yellow"
+files = ["requirements.txt", ".python-version", "pyproject.toml", "Pipfile", "tox.ini", "setup.py", "__init__.py"]
+extensions = ["py", "ipynb"]
+version = ["python3", "--version"]
+local = [".venv/bin/python", "venv/bin/python"]
+
+[quarto]
+symbol = "\U000f0169"
+style = "blue"
+files = ["_quarto.yml"]
+extensions = ["qmd"]
+version = ["quarto", "--version"]
+
+[raku]
+symbol = "\U000f1589"
+style = "green"
+files = ["META6.json"]
+extensions = ["p6", "pm6", "pod6", "raku", "rakumod"]
+version = ["raku", "--version"]
+
+[red]
+symbol = "\U000f0536"
+style = "red"
+extensions = ["red", "reds"]
+version = ["red", "--version"]
+
+[rlang]
+symbol = "\U000f07d4"
+style = "blue"
+files = ["DESCRIPTION"]
+extensions = ["R", "Rd", "Rmd", "Rproj", "Rsx"]
+folders = [".Rproj.user"]
+version = ["R", "--version"]
+
+[ruby]
+symbol = "\ue791"
+style = "red"
+files = ["Gemfile", ".ruby-version"]
+extensions = ["rb"]
+version = ["ruby", "--version"]
+
+[rust]
+symbol = "\U000f1617"
+style = "red"
+files = ["Cargo.toml"]
+extensions = ["rs"]
+version = ["rustc", "--version"]
+
+[scala]
+symbol = "\ue737"
+style = "red"
+files = [".scalaenv", ".sbtenv", "build.sbt"]
+extensions = ["sbt", "scala"]
+folders = [".metals"]
+version = ["scalac", "-version"]
+
+[solidity]
+symbol = "\ue8a6"
+style = "blue"
+extensions = ["sol"]
+version = ["solc", "--version"]
+
+[swift]
+symbol = "\ue755"
+style = "red"
+files = ["Package.swift"]
+extensions = ["swift"]
+version = ["swift", "--version"]
+pattern = 'Swift version (\d+\.\d+(?:\.\d+)?)'
+
+[terraform]
+symbol = "\ue8bd"
+style = "purple"
+extensions = ["tf", "tfplan", "tfstate"]
+folders = [".terraform"]
+version = ["terraform", "version"]
+
+[typst]
+symbol = "\uf37f"
+style = "cyan"
+files = ["template.typ"]
+extensions = ["typ"]
+version = ["typst", "--version"]
+
+[vagrant]
+symbol = "\ue8d0"
+style = "cyan"
+files = ["Vagrantfile"]
+version = ["vagrant", "--version"]
+
+[vlang]
+symbol = "V"
+style = "blue"
+files = ["v.mod", "vpkg.json", ".vpkg-lock.json"]
+extensions = ["v"]
+version = ["v", "version"]
+
+[xmake]
+symbol = "\ue794"
+style = "green"
+files = ["xmake.lua"]
+version = ["xmake", "--version"]
+
+[zig]
+symbol = "\ue6a9"
+style = "yellow"
+extensions = ["zig"]
+version = ["zig", "version"]

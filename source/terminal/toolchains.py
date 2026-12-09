@@ -1,0 +1,85 @@
+import functools
+import os
+import pathlib
+import sys
+import time
+import tomllib
+
+_listings = {}
+
+
+@functools.cache
+def load():
+    with (pathlib.Path(__file__).parent / "toolchains.toml").open("rb") as file:
+        table = tomllib.load(file)
+    your_file = pathlib.Path.home() / ".config" / "low-orbit" / "toolchains.toml"
+    try:
+        with your_file.open("rb") as file:
+            yours = tomllib.load(file)
+    except FileNotFoundError:
+        yours = {}
+    except tomllib.TOMLDecodeError as error:
+        print(f"{your_file} isn't valid TOML, so it's ignored: {error}", file=sys.stderr)
+        yours = {}
+    for name, entry in yours.items():
+        if isinstance(entry, dict):
+            table[name] = table.get(name, {}) | entry
+    return {name: entry for name, entry in table.items() if not entry.get("disabled")}
+
+
+def find(folder, root):
+    def contents_of(folder):
+        changed = folder.stat().st_mtime_ns
+        listing = _listings.get(folder)
+        if listing is not None and listing[0] == changed:
+            return listing[1]
+        files, extensions, folders = set(), set(), set()
+        deadline = time.monotonic() + 0.03
+        with os.scandir(folder) as entries:
+            for entry in entries:
+                if entry.is_dir():
+                    folders.add(entry.name)
+                else:
+                    files.add(entry.name)
+                    name = entry.name.lstrip(".")
+                    if "." in name:
+                        extensions.add(name.rsplit(".", 1)[1])
+                        extensions.add(name.split(".", 1)[1])
+                if time.monotonic() > deadline:
+                    break
+        _listings[folder] = (changed, (files, extensions, folders))
+        return files, extensions, folders
+
+    def shows(entry, contents):
+        shown = False
+        for key, present in zip(("files", "extensions", "folders"), contents):
+            for name in entry.get(key, ()):
+                if name.startswith("!"):
+                    if name[1:] in present:
+                        return False
+                elif name in present:
+                    shown = True
+        return shown
+
+    chain = [folder]
+    if root is not None:
+        chain += [parent for parent in folder.parents if parent.is_relative_to(root)]
+    listings = []
+    for place in chain:
+        try:
+            listings.append((place, contents_of(place)))
+        except OSError:
+            pass
+    found = []
+    for name, entry in load().items():
+        where = next((place for place, contents in listings if shows(entry, contents)), None)
+        if where is None:
+            continue
+        command = list(entry["version"]) if entry.get("version") else None
+        for program in entry.get("local", ()):
+            path = next((place / program for place in chain if (place / program).is_file()), None)
+            if command and path is not None:
+                command[0] = str(path)
+                break
+        found.append((name, entry, where, command))
+    return found

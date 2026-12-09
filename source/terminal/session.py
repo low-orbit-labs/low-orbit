@@ -1,29 +1,92 @@
+import collections
+import html
+import pathlib
+import time
+
 import PySide6.QtCore
+import PySide6.QtQuick
 
 import ai.llm
+import gui.history
 import gui.response_blocks
+import gui.status
+import gui.theme
+import terminal.completer
+import terminal.highlighter
+import terminal.keys
+import terminal.output
 import terminal.settings
-
-INSTRUCTIONS = (
-    "You turn a request into one shell command for zsh on Linux. "
-    "Reply with only the command: no explanation, no comments and no code fences."
-)
+import terminal.shell
+import terminal.status
 
 
 class Session(PySide6.QtCore.QObject):
     mode_changed = PySide6.QtCore.Signal()
     fill = PySide6.QtCore.Signal(str)
+    ended = PySide6.QtCore.Signal()
+    running_changed = PySide6.QtCore.Signal()
+    busy_changed = PySide6.QtCore.Signal()
+    interactive_changed = PySide6.QtCore.Signal()
+    # A command's exit status when it ends, unless it ended as a program you work in, like python or vim.
+    finished = PySide6.QtCore.Signal(int)
 
     def __init__(self, name, parent=None):
         super().__init__(parent)
         self._name = name
-        self._blocks = gui.response_blocks.ResponseBlocks(("command",), self)
+        self._blocks = gui.response_blocks.ResponseBlocks(("command", "output", "status", "duration"), self)
         self._mode = ""
         self._original = None
+        # Shell commands and AI requests are recalled separately; switching modes starts both from the newest.
+        self._commands = gui.history.History(self)
+        self._requests = gui.history.History(self)
+        self.mode_changed.connect(self._commands.reset)
+        self.mode_changed.connect(self._requests.reset)
         key = terminal.settings.load().get("anthropic_api_key")
-        self._llm = ai.llm.LLM(key, INSTRUCTIONS, self)
+        instructions = (
+            "You turn a request into one shell command for zsh on Linux. "
+            "Reply with only the command: no explanation, no comments and no code fences."
+        )
+        self._llm = ai.llm.LLM(key, instructions, self)
         self._llm.answered.connect(self._show_answer)
         self._llm.failed.connect(self._show_failure)
+        self._status = terminal.status.Status(pathlib.Path.cwd(), self)
+        self._llm.tokens_changed.connect(self._show_usage)
+        self._show_usage()
+        self._shell = terminal.shell.Shell(pathlib.Path.cwd(), self)
+        self._shell.started.connect(self._start_block)
+        self._shell.output.connect(self._show_output)
+        self._shell.finished.connect(self._finish_block)
+        self._shell.moved.connect(self._status.move)
+        self._shell.exited.connect(self.ended)
+        # Rows of the blocks whose commands were sent to the shell but haven't started yet.
+        self._queued = collections.deque()
+        self._running = None
+        self._output = None
+        # When the running command started, by time.monotonic.
+        self._started = 0.0
+        self._colors = terminal.output.palette(gui.theme.Theme(terminal.settings.load().get("theme")))
+        # The size the window last gave, in characters; until then, the pseudo-terminal's own.
+        self._columns = 80
+        self._rows = 24
+        # Output that arrives soon after it was last shown waits for this, since each showing lays out the whole block.
+        self._show_timer = PySide6.QtCore.QTimer(self, singleShot=True)
+        self._show_timer.timeout.connect(self._show_unshown)
+        self._unshown = False
+        # A command is busy once it has run a moment, but not while it's a program you work in, like python or vim,
+        # which this timer checks for as long as it runs. It's precise, since one that came early could come before the
+        # moment had passed.
+        self._busy = False
+        self._interactive = False
+        self._busy_timer = PySide6.QtCore.QTimer(self, interval=500, timerType=PySide6.QtCore.Qt.TimerType.PreciseTimer)
+        self._busy_timer.timeout.connect(self._check_busy)
+        # Ticks the running command's duration, which a command quicker than one tick never shows until it finishes.
+        self._clock_timer = PySide6.QtCore.QTimer(self, interval=100)
+        self._clock_timer.timeout.connect(self._show_duration)
+        self._highlighter = terminal.highlighter.Highlighter(pathlib.Path.cwd(), self)
+        self._completer = terminal.completer.Completer(pathlib.Path.cwd(), self)
+        self._shell.moved.connect(self._highlighter.move)
+        self._shell.moved.connect(self._completer.move)
+        self.mode_changed.connect(self._follow_mode)
 
     @PySide6.QtCore.Property(str, constant=True)
     def name(self):
@@ -37,20 +100,41 @@ class Session(PySide6.QtCore.QObject):
     def mode(self):
         return self._mode
 
+    @PySide6.QtCore.Property(PySide6.QtCore.QObject, notify=mode_changed)
+    def history(self):
+        return self._requests if self._mode in ("AI", "Thinking") else self._commands
+
     @PySide6.QtCore.Slot()
     def toggle_mode(self):
         self._llm.cancel()
         self._mode = "AI" if self._mode == "" else ""
         self.mode_changed.emit()
 
-    @PySide6.QtCore.Slot(result=list)
+    @PySide6.QtCore.Property(PySide6.QtCore.QObject, constant=True)
     def status(self):
-        return ["📁 ~/Documents/low-orbit", "🌿 trunk", "🐍 3.14"]
+        return self._status
+
+    @PySide6.QtCore.Slot(PySide6.QtQuick.QQuickTextDocument)
+    def highlight(self, document):
+        self._highlighter.setDocument(document.textDocument())
+
+    @PySide6.QtCore.Property(PySide6.QtCore.QObject, constant=True)
+    def completion(self):
+        return self._completer
+
+    def _follow_mode(self):
+        # Commands are colored and completed as they're typed, but not AI requests, which are English.
+        command = self._mode in ("", "Staged")
+        self._highlighter.set_enabled(command)
+        self._completer.set_enabled(command)
 
     @PySide6.QtCore.Slot(str)
     def submit(self, text):
         def run(command):
-            self._blocks.append({"command": command})
+            self._commands.add(command)
+            self._blocks.append({"command": command, "output": "", "status": -2, "duration": ""})
+            self._queued.append(self._blocks.rowCount() - 1)
+            self._shell.run(command)
 
         text = text.strip()
         if not text:
@@ -58,6 +142,7 @@ class Session(PySide6.QtCore.QObject):
         elif self._mode == "Thinking":
             self.fill.emit(text)
         elif self._mode == "AI":
+            self._requests.add(text)
             self._original = text
             self._mode = "Thinking"
             self.mode_changed.emit()
@@ -79,6 +164,9 @@ class Session(PySide6.QtCore.QObject):
         self.mode_changed.emit()
         self.fill.emit(self._original)
 
+    def _show_usage(self):
+        self._status.right.show(gui.status.usage(self._llm.model, self._llm.tokens))
+
     def _show_answer(self, suggestion):
         self._mode = "Staged"
         self.mode_changed.emit()
@@ -88,4 +176,127 @@ class Session(PySide6.QtCore.QObject):
         self._mode = "AI"
         self.mode_changed.emit()
         self.fill.emit(self._original)
-        self._blocks.append({"command": message})
+        # Shown as a failed command's output is.
+        self._blocks.append({"command": "", "output": html.escape(message), "status": 1, "duration": ""})
+
+    def close(self):
+        self._llm.cancel()
+        self._shell.close()
+        self._completer.close()
+
+    @PySide6.QtCore.Slot(int, int)
+    def resize(self, columns, rows):
+        if columns < 1 or rows < 1 or (columns, rows) == (self._columns, self._rows):
+            return
+        self._columns = columns
+        self._rows = rows
+        self._shell.resize(rows, columns)
+        if self._output is not None:
+            self._output.resize(rows, columns)
+
+    @PySide6.QtCore.Property(bool, notify=running_changed)
+    def running(self):
+        return self._running is not None
+
+    @PySide6.QtCore.Property(bool, notify=busy_changed)
+    def busy(self):
+        return self._busy
+
+    @PySide6.QtCore.Property(bool, notify=interactive_changed)
+    def interactive(self):
+        return self._interactive
+
+    @PySide6.QtCore.Slot(int, int, str)
+    def press_key(self, key, modifiers, text):
+        if self._output is not None:
+            self._shell.write(terminal.keys.encode(key, modifiers, text, self._output.application_keys))
+
+    @PySide6.QtCore.Slot()
+    def kill(self):
+        if self._running is not None:
+            self._shell.kill()
+
+    def _start_block(self):
+        self._running = self._queued.popleft() if self._queued else None
+        if self._running is not None:
+            self._blocks.update(self._running, "status", -1)
+        self._started = time.monotonic()
+        self._output = terminal.output.Output(self._columns, self._rows, self._colors, self._shell.write)
+        self._unshown = False
+        # The first check comes at once, so a program you work in, like python, hides the input before you see it change.
+        self._busy_timer.start(20)
+        self._clock_timer.start()
+        self.running_changed.emit()
+
+    def _check_busy(self):
+        def is_session(name, arguments):
+            sessions = {
+                "ssh", "mosh-client", "ipython", "bpython", "ptpython", "irb", "ghci", "psql", "mysql", "sqlite3", "gdb"
+            }  # fmt: skip
+            interpreters = {"python", "pypy", "node", "deno", "lua", "julia", "R"}
+            if name in sessions or (len(arguments) > 1 and pathlib.Path(arguments[1]).name in sessions):
+                return True
+            interpreter = name.rstrip("0123456789.") in interpreters
+            return interpreter and all(argument.startswith("-") for argument in arguments[1:])
+
+        self._set_interactive(
+            self._output.alternate or any(is_session(name, arguments) for name, arguments in self._shell.foreground())
+        )
+        self._set_busy(not self._interactive and time.monotonic() - self._started >= 0.5)
+        self._busy_timer.setInterval(500)
+
+    def _set_busy(self, busy):
+        if busy != self._busy:
+            self._busy = busy
+            self.busy_changed.emit()
+
+    def _set_interactive(self, interactive):
+        if interactive != self._interactive:
+            self._interactive = interactive
+            self.interactive_changed.emit()
+
+    def _show_duration(self):
+        if self._running is not None:
+            took = gui.response_blocks.duration(time.monotonic() - self._started)
+            self._blocks.update(self._running, "duration", took)
+
+    def _show_output(self, data):
+        if self._running is not None:
+            self._output.feed(data)
+            # A program that shows its own screen, like vim, is known at once, rather than at the next check.
+            if self._output.alternate and not self._interactive:
+                self._check_busy()
+            # A change shows at once, so typing feels immediate, unless another was just shown.
+            if self._show_timer.isActive():
+                self._unshown = True
+            else:
+                self._show_screen()
+
+    def _show_unshown(self):
+        if self._unshown:
+            self._show_screen()
+
+    def _show_screen(self, cursor=True):
+        if self._running is not None:
+            start = time.perf_counter()
+            self._blocks.update(self._running, "output", self._output.html(cursor))
+            self._unshown = False
+            # Showing takes longer as output grows, so wait five times as long before the next, to keep up with the shell.
+            self._show_timer.start(max(50, round((time.perf_counter() - start) * 5000)))
+
+    def _finish_block(self, status):
+        self._show_screen(cursor=False)
+        self._show_timer.stop()
+        self._busy_timer.stop()
+        self._clock_timer.stop()
+        self._set_busy(False)
+        if self._running is not None:
+            self._blocks.update(self._running, "status", status)
+            self._show_duration()
+            # Quitting a program you work in, like python, isn't news.
+            if not self._interactive:
+                self.finished.emit(status)
+        self._running = None
+        self._output = None
+        self._set_interactive(False)
+        self.running_changed.emit()
