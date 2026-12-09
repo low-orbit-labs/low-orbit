@@ -10,15 +10,28 @@ Frame {
     // Output isn't boxed: it has only a line down its left side, colored by edge.
     property bool boxed: true
     property color edge: Theme.border
-    // How long the block's command has taken, as the session words it, shown on its bottom border; while empty, nothing is.
+    // How long the block's command has taken, as the session words it, shown on its bottom border; or on output, a note
+    // like the tokens a chat's reply used, shown at the right of its buttons' row. While empty, nothing is.
     property string duration: ""
     // Whether the block's command is running and can be killed, which shows a button on its bottom border that signals kill.
     property bool killable: false
     // What the tab's search marks in the text, and where its current match starts, or -1 if it's in another block.
     property string query: ""
     property int currentMatch: -1
+    // Buttons for what else can be done with the block besides copying it, like retrying a chat's reply, each as {name,
+    // icon, tip}; clicking one signals act with its name. They show with the copy button, before it: on a box, on its
+    // bottom border, and on output, in a row kept below the text.
+    property var actions: []
+    readonly property bool actionRow: !boxed && actions.length > 0
+    // Whether each code block in its rich text, like in a chat's reply, shows a button that copies it while hovered.
+    property bool codeButtons: false
+    // Whether its plain text is colored as Markdown, like a chat message, as it was in the input.
+    property bool markdown: false
+    // Files sent with it, like a chat message's attachments, each as {name, icon}, shown as chips above its text.
+    property var attachments: []
     signal kill()
     signal selected()
+    signal act(string name)
     // A box keeps room below it for the half of the duration and copy button that hangs out, so nothing covers them.
     bottomInset: boxed ? Math.ceil(timing.height / 2) : 0
     bottomPadding: padding + bottomInset
@@ -92,10 +105,31 @@ Frame {
 
     Item {
         width: parent.width
-        implicitHeight: label.implicitHeight
+        implicitHeight: label.y + (label.visible ? label.implicitHeight : 0) + (block.actionRow ? copyButton.height + 4 : 0)
+
+        Flow {
+            id: chipFlow
+            width: parent.width
+            spacing: 6
+            visible: block.attachments.length > 0
+
+            Repeater {
+                model: block.attachments
+
+                AttachmentChip {
+                    required property var modelData
+                    name: modelData.name
+                    icon: modelData.icon
+                    color: block.boxed ? Theme.base : Theme.surface
+                }
+            }
+        }
 
         TextEdit {
             id: label
+            // Below the attachments; a message that's only attachments has no line of text.
+            y: chipFlow.visible ? chipFlow.height + (visible ? 8 : 0) : 0
+            visible: block.text !== "" || !chipFlow.visible
             // The copy button shows over output's last line, so output gets the whole width that the session sized it
             // for.
             width: parent.width
@@ -109,6 +143,7 @@ Frame {
             selectionColor: block.palette.highlight
             selectedTextColor: block.palette.highlightedText
             onSelectedTextChanged: if (selectedText !== "") block.selected()
+            onLinkActivated: link => Qt.openUrlExternally(link)
             Component.onCompleted: show()
 
             // Setting the text clears the selection, as when a running command prints, so it's put back.
@@ -122,11 +157,83 @@ Frame {
 
             SearchHighlighter {
                 text_document: label.textDocument
+                markdown: block.markdown
+                theme: Theme
                 query: block.query
                 current: block.currentMatch
                 color: Qt.rgba(Theme.accent.r, Theme.accent.g, Theme.accent.b, 0.3)
                 current_color: Theme.accent2
                 current_text_color: Theme.base
+            }
+        }
+
+        CodeBlocks {
+            id: codeBlocks
+            text_document: block.codeButtons ? label.textDocument : null
+        }
+
+        Repeater {
+            model: codeBlocks.count
+
+            Item {
+                id: code
+                required property int index
+                readonly property var span: codeBlocks.spans[index] ?? [0, 0]
+                // Found again as the text wraps differently.
+                readonly property rect first: {
+                    label.width;
+                    label.contentHeight;
+                    return label.positionToRectangle(span[0]);
+                }
+                readonly property rect last: {
+                    label.width;
+                    label.contentHeight;
+                    return label.positionToRectangle(span[1]);
+                }
+                y: label.y + first.y
+                width: label.width
+                height: last.y + last.height - first.y
+
+                HoverHandler {
+                    id: codeHover
+                }
+
+                ToolButton {
+                    id: codeCopyButton
+                    anchors.right: parent.right
+                    padding: 0
+                    implicitWidth: implicitHeight
+                    leftInset: -4
+                    rightInset: -4
+                    topInset: -2
+                    bottomInset: -2
+                    visible: codeHover.hovered || codeCopied.running
+                    focusPolicy: Qt.NoFocus
+                    // Codicons' copy, and check once copied.
+                    text: codeCopied.running ? "" : ""
+                    palette.buttonText: hovered ? Theme.text : Theme.muted
+                    onClicked: {
+                        Clipboard.copy(codeBlocks.text(code.index), false);
+                        codeCopied.restart();
+                    }
+
+                    contentItem: Icon {
+                        text: codeCopyButton.text
+                        color: codeCopyButton.palette.buttonText
+                        font: codeCopyButton.font
+                    }
+
+                    // Cuts the code's first line, on the code's own color, and is raised while hovered.
+                    background: Rectangle {
+                        color: codeCopyButton.hovered ? Theme.border : Theme.surface
+                        radius: 6
+                    }
+
+                    Timer {
+                        id: codeCopied
+                        interval: 1500
+                    }
+                }
             }
         }
 
@@ -139,7 +246,7 @@ Frame {
             readonly property real least: widest.advanceWidth + leftPadding + rightPadding
             // The room kept for the duration while its command runs or once it shows, at least the least, so the
             // buttons before it stay put as it grows. A longer time widens it, moving them over.
-            readonly property real room: block.boxed && (block.killable || block.duration !== "")
+            readonly property real room: block.killable || block.duration !== ""
                 ? Math.max(least, widestShown, implicitWidth) : 0
             // The widest the duration has been, so its room never narrows back, like when 59m 59s turns to 1h 0m.
             property real widestShown: 0
@@ -149,10 +256,13 @@ Frame {
             anchors.verticalCenter: copyButton.verticalCenter
             leftPadding: 4
             rightPadding: 4
-            visible: block.boxed && block.duration !== ""
+            visible: block.duration !== ""
             text: block.duration
             color: Theme.muted
-            background: BorderCut {}
+
+            background: BorderCut {
+                visible: block.boxed
+            }
 
             TextMetrics {
                 id: widest
@@ -204,9 +314,9 @@ Frame {
 
         ToolButton {
             id: copyButton
-            // The duration's room it keeps clear of. Output has no duration, but keeps the least room for one, so its
-            // button lines up with its command's.
-            readonly property real room: block.boxed ? timing.room : timing.least
+            // The duration's room it keeps clear of. Output keeps at least the least room for one, so its button lines up
+            // with its command's.
+            readonly property real room: block.boxed ? timing.room : Math.max(timing.least, timing.room)
             // It sits before the kill button, or else the duration's room.
             anchors.right: killButton.visible ? killButton.left : parent.right
             // Its background meets the kill button's, both reaching past them, or keeps clear of the duration's room.
@@ -257,6 +367,58 @@ Frame {
             Timer {
                 id: copied
                 interval: 1500
+            }
+        }
+
+        // Before the copy button, with their backgrounds meeting its.
+        Row {
+            anchors.right: copyButton.left
+            anchors.rightMargin: -copyButton.leftInset + 4
+            anchors.verticalCenter: copyButton.verticalCenter
+            spacing: 8
+            visible: block.actions.length > 0 && copyButton.visible
+
+            Repeater {
+                model: block.actions
+
+                ToolButton {
+                    id: actionButton
+                    required property var modelData
+                    padding: 0
+                    implicitWidth: implicitHeight
+                    leftInset: -4
+                    rightInset: -4
+                    topInset: -2
+                    bottomInset: -2
+                    focusPolicy: Qt.NoFocus
+                    text: modelData.icon
+                    palette.buttonText: hovered ? Theme.text : Theme.muted
+                    ToolTip.text: modelData.tip
+                    ToolTip.visible: hovered
+                    ToolTip.delay: 500
+                    onClicked: block.act(modelData.name)
+
+                    contentItem: Icon {
+                        text: actionButton.text
+                        color: actionButton.palette.buttonText
+                        font: actionButton.font
+                    }
+
+                    // Raised only while hovered, and on a box, otherwise cuts its border like the copy button.
+                    background: Item {
+                        BorderCut {
+                            anchors.fill: parent
+                            visible: block.boxed
+                        }
+
+                        Rectangle {
+                            anchors.fill: parent
+                            visible: actionButton.hovered
+                            color: Theme.border
+                            radius: 6
+                        }
+                    }
+                }
             }
         }
     }

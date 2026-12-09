@@ -44,16 +44,10 @@ Popup {
     RowLayout {
         spacing: 2
 
-        TextField {
+        FindField {
             id: field
             Layout.preferredWidth: 220
             placeholderText: "Find"
-
-            background: Rectangle {
-                color: Theme.base
-                border.color: field.activeFocus ? Theme.accent : Theme.border
-                radius: 8
-            }
 
             Keys.onPressed: event => {
                 if (event.key === Qt.Key_Return || event.key === Qt.Key_Enter) {

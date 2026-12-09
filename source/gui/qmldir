@@ -16,3 +16,7 @@ StatusPopup StatusPopup.qml
 PopupList PopupList.qml
 FindBar FindBar.qml
 StartButton StartButton.qml
+Toggle Toggle.qml
+FindField FindField.qml
+AttachmentChip AttachmentChip.qml
+ConfirmDialog ConfirmDialog.qml

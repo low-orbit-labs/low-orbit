@@ -289,7 +289,7 @@ class Highlighter(gui.commands.Highlighter):
         self._text = None
         self.rehighlight()
 
-    def highlight_input(self, text):
+    def highlight_input(self, text, document):
         def path_of(word):
             return self.directory / os.path.expanduser(word)
 
@@ -306,7 +306,6 @@ class Highlighter(gui.commands.Highlighter):
 
         if not self._enabled:
             return
-        document = self.document().toPlainText()
         if document != self._text:
             self._text = document
             # Qt counts positions in UTF-16 units, so a character outside the BMP, like an emoji, counts twice.

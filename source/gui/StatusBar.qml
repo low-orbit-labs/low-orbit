@@ -5,9 +5,18 @@ import QtQuick.Layouts
 ToolBar {
     id: bar
     required property var status
+    // The tab's own model, which the model picker changes, or else the app's default, and its assistant's, for an app
+    // with one, like the chat.
+    property var choice: null
+    property var assistantChoice: null
+    // The app's own popups, if it has them, which its segments open, like the terminal's file explorer. Given the bar,
+    // to read its status, put text in the input, run a command or open a tab, they open one with open(action, segment,
+    // query).
+    property url popups
     signal openPage(string kind)
     signal runCommand(string command)
     signal insertText(string text)
+    signal openTab(url target)
     position: ToolBar.Footer
     leftPadding: 8
     rightPadding: 8
@@ -31,8 +40,8 @@ ToolBar {
         required property string icon
         required property string text
         required property string style
-        // What clicking it opens: "model" for the model picker, "files" for the file explorer, "git" for the
-        // repository's changes, "program:" and a toolchain's name for where its program is, or empty for nothing.
+        // What clicking it opens: "model" for the model picker, "assistant" for the assistant's, another for one of the
+        // app's own popups, like the terminal's "files" for its file explorer, or empty for nothing.
         required property string action
         // By the theme's name for it, so it follows a change of theme, or else as given, like a hex code.
         readonly property color tone: Theme[style] ?? Theme.color(style)
@@ -62,14 +71,26 @@ ToolBar {
         }
     }
 
-    function activate(segment) {
-        if (segment.action.startsWith("program:")) {
-            programList.rows = bar.status.program(segment.action.slice("program:".length));
-            program.openAbove(segment);
+    function activate(segment, query) {
+        if (segment.action === "model" || segment.action === "assistant") {
+            picker.choice = segment.action === "model" ? bar.choice ?? AI.main : bar.assistantChoice ?? AI.assistant;
+            picker.openAbove(segment);
             return;
         }
-        const popups = { model: picker, files: explorer, git: changes };
-        popups[segment.action]?.openAbove(segment);
+        appPopups.item?.open(segment.action, segment, query ?? "");
+    }
+
+    // As if the segment with this action were clicked, like the chat's /resume, which opens the saved chats, searched for
+    // the query, if it's given one.
+    function openAction(action, query) {
+        for (const segments of [leftSegments, rightSegments]) {
+            for (let index = 0; index < segments.count; index++) {
+                if (segments.itemAt(index).action === action) {
+                    bar.activate(segments.itemAt(index), query);
+                    return;
+                }
+            }
+        }
     }
 
     ModelPicker {
@@ -77,55 +98,9 @@ ToolBar {
         onOpenPage: kind => bar.openPage(kind)
     }
 
-    // Folders and files, as a tree from the shell's folder: a folder's triangle opens or closes it, clicking another folder
-    // goes into it with cd, clicking a file puts its path in the input, and .. starts the tree a folder higher.
-    StatusPopup {
-        id: explorer
-
-        PopupList {
-            // Listed only while open, so it's fresh each time, and a big folder isn't listed for nothing.
-            rows: explorer.visible ? bar.status.entries : []
-            tree: true
-            onPicked: row => {
-                if (row.up) {
-                    bar.status.up();
-                    return;
-                }
-                explorer.close();
-                if (!row.folder)
-                    bar.insertText(row.insert);
-                else if (!row.current)
-                    bar.runCommand("cd " + row.insert);
-            }
-            onToggled: row => bar.status.toggle(row.path)
-        }
-    }
-
-    // Where a toolchain's program is, like the python that gave its version; a path is put in the input.
-    StatusPopup {
-        id: program
-        width: 440
-
-        PopupList {
-            id: programList
-            onPicked: row => {
-                program.close();
-                bar.insertText(row.insert);
-            }
-        }
-    }
-
-    // The repository's changed files, grouped as git status groups them; a file's path is put in the input.
-    StatusPopup {
-        id: changes
-
-        PopupList {
-            rows: changes.visible ? bar.status.changes : []
-            onPicked: row => {
-                changes.close();
-                bar.insertText(row.insert);
-            }
-        }
+    Loader {
+        id: appPopups
+        Component.onCompleted: if (bar.popups.toString() !== "") setSource(bar.popups, { bar: bar })
     }
 
     RowLayout {
@@ -133,6 +108,7 @@ ToolBar {
         spacing: 16
 
         Repeater {
+            id: leftSegments
             model: bar.status.left
 
             Segment {
@@ -146,6 +122,7 @@ ToolBar {
         }
 
         Repeater {
+            id: rightSegments
             model: bar.status.right
 
             Segment {

@@ -5,6 +5,8 @@ import PySide6.QtCore
 import PySide6.QtGui
 import PySide6.QtQuick
 
+import gui.markdown
+
 
 # Where the query is found, ignoring case, as starts and ends in UTF-16 units, which is how Qt counts positions, so a
 # character past the first 65,536, like some Nerd Font icons, counts as two.
@@ -161,7 +163,8 @@ def _highlight_setting(name, kind):
     return PySide6.QtCore.Property(kind, get, set)
 
 
-# Marks where a search's query is in a block's text, and the current match more strongly.
+# Marks where a search's query is in a block's text, and the current match more strongly. A document takes one
+# highlighter's colors, so this one also colors a block's Markdown, like a chat message's, under the marks.
 class Highlighter(PySide6.QtGui.QSyntaxHighlighter):
     def __init__(self, parent=None):
         super().__init__(parent)
@@ -171,6 +174,9 @@ class Highlighter(PySide6.QtGui.QSyntaxHighlighter):
         self._color = PySide6.QtGui.QColor()
         self._current_color = PySide6.QtGui.QColor()
         self._current_text_color = PySide6.QtGui.QColor()
+        self._markdown = False
+        self._theme = None
+        self._styles = gui.markdown.Styles()
 
     def _get_text_document(self):
         return self._text_document
@@ -186,8 +192,26 @@ class Highlighter(PySide6.QtGui.QSyntaxHighlighter):
     color = _highlight_setting("color", PySide6.QtGui.QColor)
     current_color = _highlight_setting("current_color", PySide6.QtGui.QColor)
     current_text_color = _highlight_setting("current_text_color", PySide6.QtGui.QColor)
+    markdown = _highlight_setting("markdown", bool)
+
+    def _get_theme(self):
+        return self._theme
+
+    def _set_theme(self, theme):
+        if self._theme is not None:
+            self._theme.changed.disconnect(self.rehighlight)
+        self._theme = theme
+        theme.changed.connect(self.rehighlight)
+        self.rehighlight()
+
+    # The theme the Markdown is colored in.
+    theme = PySide6.QtCore.Property(PySide6.QtCore.QObject, _get_theme, _set_theme)
 
     def highlightBlock(self, text):
+        if self._markdown and self._theme is not None:
+            document = self.document().toPlainText()
+            for start, length, form in self._styles.formats(document, self.currentBlock(), self._theme):
+                self.setFormat(start, length, form)
         if not self._query:
             return
         other = PySide6.QtGui.QTextCharFormat()
@@ -197,4 +221,9 @@ class Highlighter(PySide6.QtGui.QSyntaxHighlighter):
         current.setForeground(self._current_text_color)
         position = self.currentBlock().position()
         for start, end in spans(self._query, text):
-            self.setFormat(start, end - start, current if position + start == self._current else other)
+            mark = current if position + start == self._current else other
+            # A character at a time, since the Markdown under it can change along the match, like a bold word's end.
+            for at in range(start, end):
+                form = self.format(at)
+                form.merge(mark)
+                self.setFormat(at, 1, form)

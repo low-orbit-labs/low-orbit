@@ -47,13 +47,14 @@ class Session(PySide6.QtCore.QObject):
             "You turn a request into one shell command for zsh on Linux. "
             "Reply with only the command: no explanation, no comments and no code fences."
         )
-        self._providers = providers
-        self._llm = ai.llm.LLM(providers, instructions, self)
+        # The tab's own model, which the status bar's picker changes.
+        self._choice = providers.tab_choice(self)
+        self._llm = ai.llm.LLM(self._choice, instructions, self)
         self._llm.answered.connect(self._show_answer)
         self._llm.failed.connect(self._show_failure)
         self._status = terminal.status.Status(directory, self)
         self._llm.tokens_changed.connect(self._show_usage)
-        providers.changed.connect(self._show_usage)
+        self._choice.changed.connect(self._show_usage)
         self._show_usage()
         self._shell = terminal.shell.Shell(directory, self)
         self._shell.started.connect(self._start_block)
@@ -136,6 +137,10 @@ class Session(PySide6.QtCore.QObject):
         self._highlighter.setDocument(document.textDocument())
 
     @PySide6.QtCore.Property(PySide6.QtCore.QObject, constant=True)
+    def choice(self):
+        return self._choice
+
+    @PySide6.QtCore.Property(PySide6.QtCore.QObject, constant=True)
     def completion(self):
         return self._completer
 
@@ -166,7 +171,7 @@ class Session(PySide6.QtCore.QObject):
             self._mode = "Thinking"
             self.mode_changed.emit()
             self.fill.emit(text)
-            self._llm.ask(text)
+            self._llm.ask([{"role": "user", "content": text}])
         elif self._mode == "Staged":
             self._mode = "AI"
             self.mode_changed.emit()
@@ -182,12 +187,6 @@ class Session(PySide6.QtCore.QObject):
         self._mode = "AI"
         self.mode_changed.emit()
         self.fill.emit(self._original)
-
-    # Shows what a meta-command has to say as its output, like /help's list.
-    def notice(self, command, text, failed):
-        lines = "<br>".join(html.escape(line) for line in text.split("\n"))
-        output = f'<div style="white-space: pre-wrap">{lines}</div>'
-        self._blocks.append({"command": command, "output": output, "status": 1 if failed else 0, "duration": ""})
 
     # The running command's block and those waiting for it stay, since their output is still to come.
     def clear(self):
@@ -207,9 +206,7 @@ class Session(PySide6.QtCore.QObject):
         return ""
 
     def _show_usage(self):
-        self._status.right.show(
-            gui.status.usage(self._providers.model, self._providers.effort_used(), self._llm.tokens)
-        )
+        self._status.right.show(gui.status.usage(self._choice.model, self._choice.effort_used(), self._llm.tokens))
 
     # Updated in place, since the running command's output holds it too. Output already shown keeps its colors.
     def _follow_theme(self):

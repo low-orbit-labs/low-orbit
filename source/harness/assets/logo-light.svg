@@ -1,14 +1,12 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="12 22 104 84">
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="12 16.8 104 84">
   <g transform="translate(0 -7.1) rotate(-20 64 64)" fill="none" stroke="#13803f" stroke-width="5" stroke-linecap="round">
     <path d="M14 64 A50 15.7 0 0 1 114 64"/>
   </g>
-  <g transform="translate(64 64) scale(1.4286) translate(-64 -64)"><circle cx="64" cy="64" r="28" fill="#000000"/>
+  <g transform="translate(64 64) scale(1.9) translate(-64 -64)">
   <g transform="translate(0 -1.5)">
-    <path d="M64 53 V47" fill="none" stroke="#ffffff" stroke-width="4" stroke-linecap="round" stroke-linejoin="round"/>
-    <circle cx="64" cy="45" r="3.5" fill="#ffffff"/>
-    <rect x="47" y="53" width="34" height="26" rx="7" fill="#ffffff"/>
-    <circle cx="57" cy="62.5" r="4" fill="#000000"/>
-    <circle cx="71" cy="62.5" r="4" fill="#000000"/>
+    <path d="M64 53 V47" fill="none" stroke="#000000" stroke-width="4" stroke-linecap="round" stroke-linejoin="round"/>
+    <circle cx="64" cy="45" r="3.5" fill="#000000"/>
+    <path d="M54 53 H74 A7 7 0 0 1 81 60 V72 A7 7 0 0 1 74 79 H54 A7 7 0 0 1 47 72 V60 A7 7 0 0 1 54 53 Z M53 62.5 A4 4 0 1 0 61 62.5 A4 4 0 1 0 53 62.5 Z M67 62.5 A4 4 0 1 0 75 62.5 A4 4 0 1 0 67 62.5 Z" fill="#000000" fill-rule="evenodd"/>
   </g></g>
   <g transform="translate(0 -7.1) rotate(-20 64 64)">
     <path d="M114 64 A50 15.7 0 0 1 14 64" fill="none" stroke="#13803f" stroke-width="5" stroke-linecap="round"/>

@@ -5,8 +5,11 @@ class History(PySide6.QtCore.QObject):
     entries_changed = PySide6.QtCore.Signal()
     position_changed = PySide6.QtCore.Signal()
 
-    def __init__(self, parent=None):
+    # Take back, if given, is asked for text that Up brings back before stepping into the entries, like a chat's messages
+    # still waiting to be sent; it gives "" for none.
+    def __init__(self, parent=None, take_back=None):
         super().__init__(parent)
+        self._take_back = take_back
         self._entries = []
         self._position = 0
         self._draft = ""
@@ -34,6 +37,8 @@ class History(PySide6.QtCore.QObject):
 
     @PySide6.QtCore.Slot(str, result=str)
     def older(self, text):
+        if self._take_back is not None and self._position == len(self._entries) and (taken := self._take_back()):
+            return f"{taken}\n\n{text}" if text else taken
         if self._position == 0:
             return text
         if self._position == len(self._entries):
@@ -52,8 +57,9 @@ class History(PySide6.QtCore.QObject):
 
     @PySide6.QtCore.Slot(int, result=str)
     def choose(self, position):
-        self._move(position)
-        return self._entries[position]
+        entry = self._entries[position]
+        self.reset()
+        return entry
 
     @PySide6.QtCore.Slot(result=str)
     def cancel(self):

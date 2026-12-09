@@ -4,9 +4,8 @@ import re
 import PySide6.QtCore
 import PySide6.QtGui
 
-# Each meta-command's usage and what it does, in the order /help lists them.
+# Each meta-command's usage and what it does, in the order they're listed. An app adds its own when it starts.
 COMMANDS = {
-    "help": ("/help", "List these commands"),
     "clear": ("/clear", "Clear the tab"),
     "close": ("/close", "Close the tab"),
     "rename": ("/rename <name>", "Rename the tab"),
@@ -28,39 +27,34 @@ class Commands(PySide6.QtCore.QObject):
         super().__init__(parent)
         self._tabs = tabs
 
-    # Runs the text if it's a meta-command and says whether it was.
-    @PySide6.QtCore.Slot(PySide6.QtCore.QObject, str, result=bool)
+    # Runs the text if it's a meta-command, which says nothing, but only acts. Gives "" if it isn't one; "failed" if it
+    # couldn't be done, like /rename with no name, which the tab keeps to fix; or else "done".
+    @PySide6.QtCore.Slot(PySide6.QtCore.QObject, str, result=str)
     def run(self, session, text):
         text = text.strip()
         if name_span(text) is None:
-            return False
+            return ""
         session.history.add(text)
         name, *arguments = text[1:].split()
-        if name == "help":
-            width = max(len(usage) for usage, _ in COMMANDS.values())
-            listing = "\n".join(f"{usage:<{width}}  {description}" for usage, description in COMMANDS.values())
-            session.notice(text, listing, False)
-        elif name == "clear":
+        if name == "clear":
             session.clear()
         elif name == "close":
             # Later, so the tab isn't removed while the key that submitted this is still being handled.
             PySide6.QtCore.QTimer.singleShot(0, lambda: self._tabs.close(self._tabs.sessions.index(session)))
-        elif name == "rename":
-            if arguments:
-                session.rename(" ".join(arguments))
-            else:
-                session.notice(text, "Give the new name, like /rename build", True)
-        elif name == "copy":
-            output = session.last_output()
-            if output:
-                PySide6.QtGui.QGuiApplication.clipboard().setText(output)
-            else:
-                session.notice(text, "There's no output to copy", True)
-        return True
+        elif name == "rename" and arguments:
+            session.rename(" ".join(arguments))
+        elif name == "copy" and (output := session.last_output()):
+            PySide6.QtGui.QGuiApplication.clipboard().setText(output)
+        # Or one of the app's own, like the chat's /retry, which its session runs with the text after the name, and says
+        # whether it could.
+        elif name in ("rename", "copy") or not session.command(name, text[1 + len(name) :].strip()):
+            return "failed"
+        return "done"
 
 
-# Colors a meta-command's name in the input box, in every mode. A session that colors the rest of its input, like the
-# terminal's shell syntax, does that in highlight_input.
+# Colors a meta-command's name green in the input box, like a shell command that exists, in every mode. A session that
+# colors the rest of its input, like the terminal's shell syntax, does that in highlight_input, which gets the line's
+# text and the whole input's.
 class Highlighter(PySide6.QtGui.QSyntaxHighlighter):
     def __init__(self, theme, parent=None):
         super().__init__(parent)
@@ -71,18 +65,18 @@ class Highlighter(PySide6.QtGui.QSyntaxHighlighter):
         document = self.document().toPlainText()
         span = name_span(document)
         if span is None:
-            self.highlight_input(text)
+            self.highlight_input(text, document)
         else:
             start = span[0] - self.currentBlock().position()
             if 0 <= start < len(text):
                 style = PySide6.QtGui.QTextCharFormat()
-                style.setForeground(self._theme.color("accent"))
+                style.setForeground(self._theme.color("green"))
                 self.setFormat(start, span[1] - span[0], style)
         # A change can recolor the lines after it, as when it opens a quote or makes the input a meta-command; a new
         # state makes Qt go on to them.
         self.setCurrentBlockState(hash(document) & 0x7FFFFFFF)
 
-    def highlight_input(self, text):
+    def highlight_input(self, text, document):
         pass
 
 
@@ -101,9 +95,10 @@ class Completion(PySide6.QtCore.QObject):
         # The input box's text and cursor.
         self._text = ""
         self._cursor = 0
-        # The meta-commands listed by Tab, and the text they're listed for.
+        # The meta-commands listed while a slash starts one, and the text they were dismissed for, as by Escape, which
+        # hides them until it changes.
         self._options = []
-        self._listed = None
+        self._dismissed = None
 
     def _get_session(self):
         return self._session
@@ -140,11 +135,11 @@ class Completion(PySide6.QtCore.QObject):
     @PySide6.QtCore.Slot(str, int)
     def changed(self, text, cursor):
         self._text, self._cursor = text, cursor
-        if self._options and text != self._listed:
-            self._options = []
-            self.options_changed.emit()
+        if text != self._dismissed:
+            self._dismissed = None
         if self._session is not None:
             self._session.changed(text, cursor)
+        self._relist()
         self.ghost_changed.emit()
 
     @PySide6.QtCore.Slot()
@@ -158,12 +153,12 @@ class Completion(PySide6.QtCore.QObject):
         if len(names) == 1:
             self._complete(start, names[0])
         elif names:
-            # Like zsh, it fills in as much as they share, and lists them.
-            self._listed = self._text[:start] + os.path.commonprefix(names)
-            self._options = [{"word": COMMANDS[name][0], "description": COMMANDS[name][1]} for name in names]
-            self.options_changed.emit()
-            if self._listed != self._text:
-                self.replace.emit(self._listed, len(self._listed))
+            # Like zsh, it fills in as much as they share; they're listed already, unless they were dismissed.
+            self._dismissed = None
+            shared = self._text[:start] + os.path.commonprefix(names)
+            if shared != self._text:
+                self.replace.emit(shared, len(shared))
+            self._relist()
 
     @PySide6.QtCore.Slot(int)
     def pick(self, index):
@@ -177,8 +172,8 @@ class Completion(PySide6.QtCore.QObject):
     @PySide6.QtCore.Slot()
     def dismiss(self):
         if self._options:
-            self._options = []
-            self.options_changed.emit()
+            self._dismissed = self._text
+            self._relist()
         elif self._session is not None:
             self._session.dismiss()
 
@@ -192,6 +187,17 @@ class Completion(PySide6.QtCore.QObject):
             if names:
                 return typing.start(1), names
         return (0, []) if name_span(self._text) else None
+
+    # Lists the meta-commands it could be as soon as a slash starts one, but not once it's a whole name, so Enter runs it,
+    # nor while they're dismissed.
+    def _relist(self):
+        found = self._matches() if self._text != self._dismissed else None
+        options = []
+        if found is not None and self._text[found[0] :] not in COMMANDS:
+            options = [{"word": COMMANDS[name][0], "description": COMMANDS[name][1]} for name in found[1]]
+        if options != self._options:
+            self._options = options
+            self.options_changed.emit()
 
     def _complete(self, start, name):
         text = self._text[:start] + name + " "

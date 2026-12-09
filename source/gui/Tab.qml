@@ -1,5 +1,6 @@
 import QtQuick
 import QtQuick.Controls
+import QtQuick.Dialogs
 import QtQuick.Layouts
 
 FocusScope {
@@ -8,7 +9,11 @@ FocusScope {
     property Block selection: null
     // The title bar's buttons, which the find bar drops from.
     property Item windowButtons: null
+    // The app's own popups for the status bar, if it has them.
+    property url statusPopups
     signal openPage(string kind)
+    // Asks for a new tab that opens the target, like a saved chat.
+    signal openTab(url target)
 
     function select(block) {
         if (selection && selection !== block)
@@ -75,6 +80,8 @@ FocusScope {
             delegate: Column {
                 id: entry
                 required property int index
+                // For the roles only some sessions' blocks have, like the buttons of a chat's messages and replies.
+                required property var model
                 required property string command
                 required property string output
                 // The command's exit status, or -1 while it runs and -2 while it waits for the one before it.
@@ -89,17 +96,48 @@ FocusScope {
                     return (field === "command" ? commandBlock : outputBlock).rectAt(position, blockList.contentItem);
                 }
 
+                // A line with the session's words above a block, like the chat's above its first message after it was
+                // compacted.
+                RowLayout {
+                    width: entry.width
+                    visible: (entry.model.divider ?? "") !== ""
+                    spacing: 8
+
+                    Rectangle {
+                        Layout.fillWidth: true
+                        implicitHeight: 1
+                        color: Theme.border
+                    }
+
+                    Label {
+                        text: entry.model.divider ?? ""
+                        color: Theme.muted
+                    }
+
+                    Rectangle {
+                        Layout.fillWidth: true
+                        implicitHeight: 1
+                        color: Theme.border
+                    }
+                }
+
                 Block {
                     id: commandBlock
                     width: entry.width
                     onSelected: tab.select(commandBlock)
                     // An error with no command, like the AI failing, has only its output block.
-                    visible: entry.command !== ""
+                    visible: entry.command !== "" || attachments.length > 0
                     text: entry.command
+                    attachments: entry.model.attachments ?? []
+                    // Grey while it waits for the one before it.
+                    palette.windowText: entry.status === -2 ? Theme.muted : Theme.text
+                    markdown: tab.session.prose ?? false
                     duration: entry.duration
                     // Only sessions that run commands, like the terminal's, can kill one.
                     killable: entry.status === -1 && !!tab.session.kill
                     onKill: tab.session.kill()
+                    actions: entry.model.command_actions ?? []
+                    onAct: name => tab.session.act(name, entry.index)
                     query: search.query
                     currentMatch: search.row === entry.index && search.field === "command" ? search.start : -1
                 }
@@ -111,14 +149,46 @@ FocusScope {
                     // A command that prints nothing, like cd, has no output block.
                     visible: entry.output !== ""
                     text: entry.output
-                    // Output wraps at the edge, as a terminal does, so its columns line up.
-                    wrapMode: Text.WrapAnywhere
+                    // Output wraps at the edge, as a terminal does, so its columns line up; prose, like a chat's
+                    // replies, wraps at words.
+                    wrapMode: tab.session.prose ? Text.WrapAtWordBoundaryOrAnywhere : Text.WrapAnywhere
                     // The session gives output as rich text, with the colors that programs print.
                     textFormat: Text.RichText
+                    codeButtons: tab.session.prose
                     boxed: false
-                    edge: entry.status < 0 ? Theme.border : entry.status === 0 ? Theme.green : Theme.red
+                    // A chat's replies have no line down their side, unless one failed.
+                    edge: entry.status > 0 ? Theme.red : tab.session.prose ? "transparent"
+                        : entry.status < 0 ? Theme.border : Theme.green
+                    actions: entry.model.output_actions ?? []
+                    // Only some sessions note something on their output, like the tokens a chat's reply used.
+                    duration: entry.model.output_note ?? ""
+                    onAct: name => tab.session.act(name, entry.index)
                     query: search.query
                     currentMatch: search.row === entry.index && search.field === "output" ? search.start : -1
+                }
+            }
+        }
+
+        // The attachments for the next message, in a session that takes them, like the chat's, each with a button that
+        // takes it off.
+        Flow {
+            Layout.fillWidth: true
+            Layout.leftMargin: 8
+            Layout.rightMargin: 8
+            Layout.topMargin: 8
+            spacing: 6
+            visible: (tab.session.attachments ?? []).length > 0
+
+            Repeater {
+                model: tab.session.attachments ?? []
+
+                AttachmentChip {
+                    required property var modelData
+                    required property int index
+                    name: modelData.name
+                    icon: modelData.icon
+                    removable: true
+                    onRemoved: tab.session.detach(index)
                 }
             }
         }
@@ -128,28 +198,96 @@ FocusScope {
             Layout.fillWidth: true
             Layout.margins: 8
             visible: !tab.session.interactive
+            rightPadding: attachButton.visible ? attachButton.width + 12 : padding
+            takePaste: tab.session.paste ?? null
             // Not while finding, so a command ending doesn't take the keys from the find bar.
             focus: !tab.session.running && !findBar.focused
             mode: tab.session.mode
+            placeholderText: tab.session.placeholder ?? "Your command"
             history: tab.session.history
             completion: completion
-            // Meta-commands, like /rename, are the same in every app; the rest is the session's.
+            // Meta-commands, like /rename, are the same in every app; the rest is the session's. One that couldn't be done
+            // stays to fix.
             onSubmitted: text => {
-                if (!Commands.run(tab.session, text))
+                const result = Commands.run(tab.session, text);
+                if (result === "")
                     tab.session.submit(text);
+                else if (result === "failed")
+                    inputBox.reject(text);
             }
             onEscaped: tab.session.escape()
             onCopyElsewhere: if (tab.selection) tab.selection.copySelection()
             // Only sessions that color their input, like the terminal's, have highlight.
             Component.onCompleted: if (tab.session.highlight) tab.session.highlight(textDocument)
+
+            // Font Awesome's paperclip, at the end of the last line.
+            ToolButton {
+                id: attachButton
+                anchors.right: parent.right
+                anchors.rightMargin: 6
+                anchors.bottom: parent.bottom
+                anchors.bottomMargin: (inputBox.topPadding + inputBox.bottomPadding + inputBox.cursorRectangle.height - height) / 2
+                visible: tab.session.attach !== undefined
+                padding: 4
+                implicitWidth: implicitHeight
+                focusPolicy: Qt.NoFocus
+                text: "\uf0c6"
+                palette.buttonText: hovered ? Theme.text : Theme.muted
+                ToolTip.text: "Attach files"
+                ToolTip.visible: hovered
+                ToolTip.delay: 500
+                onClicked: fileDialog.open()
+
+                background: Rectangle {
+                    visible: attachButton.hovered
+                    color: Theme.surface
+                    radius: 8
+                }
+            }
         }
 
         StatusBar {
+            id: statusBar
             Layout.fillWidth: true
             status: tab.session.status
+            choice: tab.session.choice ?? null
+            assistantChoice: tab.session.assistant_choice ?? null
+            popups: tab.statusPopups
             onOpenPage: kind => tab.openPage(kind)
             onRunCommand: command => tab.session.run(command)
             onInsertText: text => inputBox.insertText(text)
+            onOpenTab: target => tab.openTab(target)
+        }
+    }
+
+    // In an empty tab, the session's buttons, if it has any, like the chat's to turn incognito: each {name, icon, tip,
+    // style}, its icon in the style's color if it has one. They're in the blocks' upper right, which are in a layout and
+    // can't be anchored to.
+    Row {
+        x: blockList.x + blockList.width - width
+        y: blockList.y
+        visible: blockList.count === 0
+
+        Repeater {
+            model: tab.session.buttons ?? []
+
+            ToolButton {
+                id: button
+                required property var modelData
+                implicitWidth: implicitHeight
+                focusPolicy: Qt.NoFocus
+                text: modelData.icon
+                palette.buttonText: modelData.style ? Theme[modelData.style] : hovered ? Theme.text : Theme.muted
+                ToolTip.text: modelData.tip
+                ToolTip.visible: hovered
+                ToolTip.delay: 500
+                onClicked: tab.session.click(modelData.name)
+
+                background: Rectangle {
+                    color: button.hovered ? Theme.surface : "transparent"
+                    radius: 8
+                }
+            }
         }
     }
 
@@ -202,6 +340,40 @@ FocusScope {
         boxed: false
     }
 
+    FileDialog {
+        id: fileDialog
+        title: "Attach files"
+        fileMode: FileDialog.OpenFiles
+        onAccepted: tab.session.attach(selectedFiles)
+    }
+
+    // Files dropped on a tab whose session takes attachments, like the chat's, are attached to its next message.
+    DropArea {
+        id: dropArea
+        anchors.fill: parent
+        enabled: tab.session.attach !== undefined
+        onEntered: drag => drag.accepted = drag.hasUrls
+        onDropped: drop => {
+            tab.session.attach(drop.urls);
+            drop.acceptProposedAction();
+        }
+    }
+
+    Rectangle {
+        anchors.fill: parent
+        visible: dropArea.containsDrag
+        color: Qt.rgba(Theme.base.r, Theme.base.g, Theme.base.b, 0.85)
+        border.color: Theme.accent
+        border.width: 2
+        radius: 12
+
+        Label {
+            anchors.centerIn: parent
+            text: "Drop files to attach them"
+            color: Theme.text
+        }
+    }
+
     FontMetrics {
         id: metrics
         font: sizer.font
@@ -209,9 +381,23 @@ FocusScope {
 
     Connections {
         target: tab.session
+        // Only some sessions ask to open a tab, like the chat's for a fork, or a status bar popup, like its /resume.
+        ignoreUnknownSignals: true
 
         function onFill(text) {
             inputBox.fill(text);
+        }
+
+        function onOpen(target) {
+            tab.openTab(target);
+        }
+
+        function onPick_files() {
+            fileDialog.open();
+        }
+
+        function onPopup(action, query) {
+            statusBar.openAction(action, query);
         }
     }
 }

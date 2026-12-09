@@ -53,7 +53,7 @@ Rectangle {
         anchors.left: parent.left
         anchors.leftMargin: 8
         anchors.verticalCenter: parent.verticalCenter
-        height: parent.height * 0.5
+        height: parent.height * 0.75
         width: height * implicitWidth / implicitHeight
         source: titleBar.logo
         fillMode: VectorImage.PreserveAspectFit
@@ -115,7 +115,7 @@ Rectangle {
                 }
 
                 Action {
-                    text: "AI Provider"
+                    text: "AI"
                     onTriggered: titleBar.openPage("ai")
                 }
             }

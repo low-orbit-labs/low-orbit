@@ -1,0 +1,9 @@
+[Desktop Entry]
+Type=Application
+Name=Low-Orbit Chat
+Comment=Chat with the AI model of your choice
+Exec=low-orbit-chat
+Icon=low-orbit-chat
+Terminal=false
+Categories=Utility;
+StartupWMClass=low-orbit-chat

@@ -1,10 +1,10 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="12 22 104 84">
-  <g transform="translate(0 -7.1) rotate(-20 64 64)" fill="none" stroke="#ffd166" stroke-width="5" stroke-linecap="round">
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="12 16.8 104 84">
+  <g transform="translate(0 -7.1) rotate(-20 64 64)" fill="none" stroke="#a86a00" stroke-width="5" stroke-linecap="round">
     <path d="M 14 64 A 50 15.7 0 0 1 114 64"/>
   </g>
-  <g transform="translate(64 64) scale(1.4286) translate(-64 -64)"><circle cx="64" cy="64" r="28" fill="#ffffff"/>
-  <path d="M 58 53 L 70 64 L 58 75" fill="none" stroke="#000000" stroke-width="6" stroke-linecap="round" stroke-linejoin="round"/></g>
-  <g transform="translate(0 -7.1) rotate(-20 64 64)" fill="none" stroke="#ffd166" stroke-width="5" stroke-linecap="round">
+  <g transform="translate(64 64) scale(2.5) translate(-64 -64)">
+  <path d="M 58 53 L 70 64 L 58 75" fill="none" stroke="#ffffff" stroke-width="6" stroke-linecap="round" stroke-linejoin="round"/></g>
+  <g transform="translate(0 -7.1) rotate(-20 64 64)" fill="none" stroke="#a86a00" stroke-width="5" stroke-linecap="round">
     <path d="M 114 64 A 50 15.7 0 0 1 14 64"/>
   </g>
 </svg>
