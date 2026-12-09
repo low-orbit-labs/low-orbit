@@ -35,6 +35,7 @@ def main():
             f"--output-dir={project / 'build'}",
             "--output-folder-name=terminal",
             "--output-filename=low-orbit-terminal",
+            f"--include-data-files={project / 'LICENSE'}=LICENSE",
             *(f"--include-data-files={source / path}={target}" for path, target in data.items()),
             *(f"--include-data-dir={source / path}={target}" for path, target in folders.items()),
             str(source / "terminal" / "main.py"),
