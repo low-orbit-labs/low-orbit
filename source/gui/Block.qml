@@ -96,8 +96,8 @@ Frame {
 
         TextEdit {
             id: label
-            // The copy button shows over the end of output's last line, so output gets the whole width that the session
-            // sized it for.
+            // The copy button shows over output's last line, so output gets the whole width that the session sized it
+            // for.
             width: parent.width
             textFormat: block.textFormat
             wrapMode: block.wrapMode
@@ -135,10 +135,12 @@ Frame {
             id: timing
             // The border left showing between the duration and the buttons before it.
             readonly property int gap: 8
-            // The room kept for the duration while its command runs or once it shows, as wide as it gets in its first
-            // minute, so the buttons before it stay put as it grows. A longer time widens it, moving them over.
+            // As wide as the duration gets in its first minute.
+            readonly property real least: widest.advanceWidth + leftPadding + rightPadding
+            // The room kept for the duration while its command runs or once it shows, at least the least, so the
+            // buttons before it stay put as it grows. A longer time widens it, moving them over.
             readonly property real room: block.boxed && (block.killable || block.duration !== "")
-                ? Math.max(widest.advanceWidth + leftPadding + rightPadding, widestShown, implicitWidth) : 0
+                ? Math.max(least, widestShown, implicitWidth) : 0
             // The widest the duration has been, so its room never narrows back, like when 59m 59s turns to 1h 0m.
             property real widestShown: 0
             onImplicitWidthChanged: widestShown = Math.max(widestShown, implicitWidth)
@@ -202,12 +204,15 @@ Frame {
 
         ToolButton {
             id: copyButton
-            // On a box, it sits before the kill button, or else the duration; on output, at the right.
+            // The duration's room it keeps clear of. Output has no duration, but keeps the least room for one, so its
+            // button lines up with its command's.
+            readonly property real room: block.boxed ? timing.room : timing.least
+            // It sits before the kill button, or else the duration's room.
             anchors.right: killButton.visible ? killButton.left : parent.right
             // Its background meets the kill button's, both reaching past them, or keeps clear of the duration's room.
             anchors.rightMargin: killButton.visible ? -killButton.leftInset - rightInset
-                : timing.room > 0 ? timing.room + timing.gap - rightInset : 0
-            // On a box, it sits on the bottom border, level with the duration; on output, over the end of the last line.
+                : room > 0 ? room + timing.gap - rightInset : 0
+            // On a box, it sits on the bottom border, level with the duration; on output, over its last line.
             y: block.boxed ? parent.height + block.padding - height / 2 : parent.height - height
             // Only a line high, so it fits a one-line block; its background reaches past it.
             padding: 0
@@ -233,7 +238,8 @@ Frame {
                 font: copyButton.font
             }
 
-            // On a box's border, it's raised only while hovered, and otherwise cuts the border like the duration.
+            // It's raised only while hovered, and otherwise cuts what it sits on: a box's border, like the duration, or
+            // output's last line.
             background: Item {
                 BorderCut {
                     anchors.fill: parent
@@ -243,7 +249,7 @@ Frame {
                 Rectangle {
                     anchors.fill: parent
                     visible: copyButton.hovered || !block.boxed
-                    color: copyButton.hovered ? Theme.border : Theme.surface
+                    color: copyButton.hovered ? Theme.border : Theme.base
                     radius: 6
                 }
             }
