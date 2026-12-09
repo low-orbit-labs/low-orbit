@@ -6,6 +6,7 @@ FocusScope {
     id: tab
     required property var session
     property Block selection: null
+    signal openPage(string kind)
 
     function select(block) {
         if (selection && selection !== block)
@@ -86,7 +87,7 @@ FocusScope {
                     // The session gives output as rich text, with the colors that programs print.
                     textFormat: Text.RichText
                     boxed: false
-                    edge: entry.status < 0 ? Theme.border : entry.status === 0 ? Theme.color("green") : Theme.color("red")
+                    edge: entry.status < 0 ? Theme.border : entry.status === 0 ? Theme.green : Theme.red
                 }
             }
         }
@@ -102,7 +103,6 @@ FocusScope {
             // Only sessions that complete their input, like the terminal's, have completion.
             completion: tab.session.completion ?? null
             onSubmitted: text => tab.session.submit(text)
-            onSwitchMode: tab.session.toggle_mode()
             onEscaped: tab.session.escape()
             onCopyElsewhere: if (tab.selection) tab.selection.copySelection()
             // Only sessions that color their input, like the terminal's, have highlight.
@@ -112,6 +112,7 @@ FocusScope {
         StatusBar {
             Layout.fillWidth: true
             status: tab.session.status
+            onOpenPage: kind => tab.openPage(kind)
         }
     }
 

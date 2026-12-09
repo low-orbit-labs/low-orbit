@@ -1,27 +1,46 @@
 import PySide6.QtCore
 
+PAGES = {"settings": "Settings", "keybindings": "Keybindings", "ai": "AI Provider"}
+
+
+class Page(PySide6.QtCore.QObject):
+    def __init__(self, kind, parent=None):
+        super().__init__(parent)
+        self.kind = kind
+
+    @PySide6.QtCore.Property(str, constant=True)
+    def name(self):
+        return PAGES[self.kind]
+
+    def close(self):
+        pass
+
 
 class Tabs(PySide6.QtCore.QAbstractListModel):
     SESSION = int(PySide6.QtCore.Qt.ItemDataRole.UserRole)
+    KIND = SESSION + 1
 
     emptied = PySide6.QtCore.Signal()
 
-    def __init__(self, session_class, parent=None):
+    def __init__(self, new_session, parent=None):
         super().__init__(parent)
-        self._session_class = session_class
+        self._new_session = new_session
         self.sessions = []
         self._created = 0
         self.add()
 
     def roleNames(self):
-        return {self.SESSION: b"session"}
+        return {self.SESSION: b"session", self.KIND: b"kind"}
 
     def rowCount(self, parent=None):
         return len(self.sessions)
 
     def data(self, index, role=PySide6.QtCore.Qt.ItemDataRole.DisplayRole):
+        session = self.sessions[index.row()]
         if role == self.SESSION:
-            return self.sessions[index.row()]
+            return session
+        if role == self.KIND:
+            return session.kind if isinstance(session, Page) else "session"
         return None
 
     @PySide6.QtCore.Slot()
@@ -29,10 +48,21 @@ class Tabs(PySide6.QtCore.QAbstractListModel):
         self._created += 1
         row = len(self.sessions)
         self.beginInsertRows(PySide6.QtCore.QModelIndex(), row, row)
-        session = self._session_class(f"Tab {self._created}", self)
+        session = self._new_session(f"Tab {self._created}", self)
         session.ended.connect(lambda: self.close(self.sessions.index(session)))
         self.sessions.append(session)
         self.endInsertRows()
+
+    @PySide6.QtCore.Slot(str, result=int)
+    def open_page(self, kind):
+        for row, session in enumerate(self.sessions):
+            if isinstance(session, Page) and session.kind == kind:
+                return row
+        row = len(self.sessions)
+        self.beginInsertRows(PySide6.QtCore.QModelIndex(), row, row)
+        self.sessions.append(Page(kind, self))
+        self.endInsertRows()
+        return row
 
     @PySide6.QtCore.Slot(int)
     def close(self, row):

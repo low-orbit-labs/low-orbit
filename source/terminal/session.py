@@ -10,12 +10,10 @@ import ai.llm
 import gui.history
 import gui.response_blocks
 import gui.status
-import gui.theme
 import terminal.completer
 import terminal.highlighter
 import terminal.keys
 import terminal.output
-import terminal.settings
 import terminal.shell
 import terminal.status
 
@@ -30,7 +28,7 @@ class Session(PySide6.QtCore.QObject):
     # A command's exit status when it ends, unless it ended as a program you work in, like python or vim.
     finished = PySide6.QtCore.Signal(int)
 
-    def __init__(self, name, parent=None):
+    def __init__(self, name, theme, providers, parent=None):
         super().__init__(parent)
         self._name = name
         self._blocks = gui.response_blocks.ResponseBlocks(("command", "output", "status", "duration"), self)
@@ -41,16 +39,17 @@ class Session(PySide6.QtCore.QObject):
         self._requests = gui.history.History(self)
         self.mode_changed.connect(self._commands.reset)
         self.mode_changed.connect(self._requests.reset)
-        key = terminal.settings.load().get("anthropic_api_key")
         instructions = (
             "You turn a request into one shell command for zsh on Linux. "
             "Reply with only the command: no explanation, no comments and no code fences."
         )
-        self._llm = ai.llm.LLM(key, instructions, self)
+        self._providers = providers
+        self._llm = ai.llm.LLM(providers, instructions, self)
         self._llm.answered.connect(self._show_answer)
         self._llm.failed.connect(self._show_failure)
         self._status = terminal.status.Status(pathlib.Path.cwd(), self)
         self._llm.tokens_changed.connect(self._show_usage)
+        providers.changed.connect(self._show_usage)
         self._show_usage()
         self._shell = terminal.shell.Shell(pathlib.Path.cwd(), self)
         self._shell.started.connect(self._start_block)
@@ -64,7 +63,9 @@ class Session(PySide6.QtCore.QObject):
         self._output = None
         # When the running command started, by time.monotonic.
         self._started = 0.0
-        self._colors = terminal.output.palette(gui.theme.Theme(terminal.settings.load().get("theme")))
+        self._theme = theme
+        self._colors = terminal.output.palette(theme)
+        theme.changed.connect(self._follow_theme)
         # The size the window last gave, in characters; until then, the pseudo-terminal's own.
         self._columns = 80
         self._rows = 24
@@ -165,7 +166,13 @@ class Session(PySide6.QtCore.QObject):
         self.fill.emit(self._original)
 
     def _show_usage(self):
-        self._status.right.show(gui.status.usage(self._llm.model, self._llm.tokens))
+        self._status.right.show(
+            gui.status.usage(self._providers.model, self._providers.effort_used(), self._llm.tokens)
+        )
+
+    # Updated in place, since the running command's output holds it too. Output already shown keeps its colors.
+    def _follow_theme(self):
+        self._colors.update(terminal.output.palette(self._theme))
 
     def _show_answer(self, suggestion):
         self._mode = "Staged"

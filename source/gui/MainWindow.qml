@@ -1,5 +1,6 @@
 pragma ComponentBehavior: Bound
 
+import QtQml.Models
 import QtQuick
 import QtQuick.Controls
 import QtQuick.Layouts
@@ -14,20 +15,38 @@ ApplicationWindow {
     visible: true
     title: Qt.application.name
     flags: Qt.Window | Qt.FramelessWindowHint
+    font: Fonts.font
 
+    function newTab() {
+        window.tabs.add();
+        tabBar.currentIndex = tabBar.count - 1;
+    }
+
+    // Opens a page, like Settings, as a tab, or goes to it if it's open.
+    function openPage(kind) {
+        tabBar.currentIndex = window.tabs.open_page(kind);
+    }
+
+    // Text is set for each group, since setting it for all at once would cover the disabled group's, below.
     palette {
         window: Theme.base
-        windowText: Theme.text
+        active.windowText: Theme.text
+        inactive.windowText: Theme.text
         base: Theme.base
-        text: Theme.text
+        active.text: Theme.text
+        inactive.text: Theme.text
         button: Theme.chrome
-        buttonText: Theme.text
+        active.buttonText: Theme.text
+        inactive.buttonText: Theme.text
         highlight: Theme.accent
         highlightedText: Theme.base
         placeholderText: Theme.muted
         mid: Theme.border
         dark: Theme.muted
         link: Theme.accent
+        disabled.buttonText: Theme.muted
+        disabled.text: Theme.muted
+        disabled.windowText: Theme.muted
     }
 
     ColumnLayout {
@@ -37,6 +56,7 @@ ApplicationWindow {
         TitleBar {
             Layout.fillWidth: true
             logo: window.logo
+            onOpenPage: kind => window.openPage(kind)
         }
 
         RowLayout {
@@ -127,7 +147,7 @@ ApplicationWindow {
                                 visible: !spinner.visible && tabButton.unseen >= 0
                                 // Nerd Fonts' codicons for pass and error.
                                 text: tabButton.unseen === 0 ? "" : ""
-                                color: tabButton.unseen === 0 ? Theme.color("green") : Theme.color("red")
+                                color: tabButton.unseen === 0 ? Theme.green : Theme.red
                             }
 
                             Label {
@@ -166,10 +186,7 @@ ApplicationWindow {
                     color: newTab.hovered ? tabBar.raisedColor : Theme.surface
                     radius: 8
                 }
-                onClicked: {
-                    window.tabs.add();
-                    tabBar.currentIndex = tabBar.count - 1;
-                }
+                onClicked: window.newTab()
             }
 
             Item {
@@ -185,11 +202,78 @@ ApplicationWindow {
             Repeater {
                 model: window.tabs
 
-                Tab {
-                    focus: StackLayout.isCurrentItem
+                delegate: DelegateChooser {
+                    role: "kind"
+
+                    DelegateChoice {
+                        roleValue: "session"
+
+                        Tab {
+                            focus: StackLayout.isCurrentItem
+                            onOpenPage: kind => window.openPage(kind)
+                        }
+                    }
+
+                    DelegateChoice {
+                        roleValue: "ai"
+
+                        AIPage {
+                            focus: StackLayout.isCurrentItem
+                        }
+                    }
+
+                    DelegateChoice {
+                        roleValue: "settings"
+
+                        SettingsPage {
+                            focus: StackLayout.isCurrentItem
+                        }
+                    }
+
+                    DelegateChoice {
+                        roleValue: "keybindings"
+
+                        KeybindingsPage {
+                            focus: StackLayout.isCurrentItem
+                        }
+                    }
                 }
             }
         }
+    }
+
+    // The keys for these are set on the Keybindings page.
+    Shortcut {
+        sequence: Keybindings.keys.new_tab
+        onActivated: window.newTab()
+    }
+
+    Shortcut {
+        sequence: Keybindings.keys.close_tab
+        onActivated: window.tabs.close(tabBar.currentIndex)
+    }
+
+    Shortcut {
+        sequence: Keybindings.keys.next_tab
+        onActivated: tabBar.currentIndex = (tabBar.currentIndex + 1) % tabBar.count
+    }
+
+    Shortcut {
+        sequence: Keybindings.keys.previous_tab
+        onActivated: tabBar.currentIndex = (tabBar.currentIndex + tabBar.count - 1) % tabBar.count
+    }
+
+    Shortcut {
+        sequence: Keybindings.keys.settings
+        onActivated: window.openPage("settings")
+    }
+
+    // Only in a tab with modes, like the terminal's, and not while a command runs, so the command gets the keys.
+    Shortcut {
+        readonly property var session: tabBar.currentItem ? tabBar.currentItem.session : null
+        sequence: Keybindings.keys.switch_mode
+        enabled: !!session && !!session.toggle_mode && !session.running
+        onActivated: session.toggle_mode()
     }
 
     // Without the system's frame, the window resizes from its own edges and corners.

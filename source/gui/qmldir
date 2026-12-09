@@ -6,3 +6,9 @@ Block Block.qml
 StatusBar StatusBar.qml
 TitleBar TitleBar.qml
 CompletionBox CompletionBox.qml
+PageView PageView.qml
+Section Section.qml
+AIPage AIPage.qml
+SettingsPage SettingsPage.qml
+KeybindingsPage KeybindingsPage.qml
+ModelPicker ModelPicker.qml

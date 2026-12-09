@@ -5,6 +5,7 @@ import QtQuick.Layouts
 ToolBar {
     id: bar
     required property var status
+    signal openPage(string kind)
     position: ToolBar.Footer
     leftPadding: 8
     rightPadding: 8
@@ -28,8 +29,22 @@ ToolBar {
         required property string icon
         required property string text
         required property string style
-        readonly property color tone: Theme.color(style)
+        // What clicking it opens: "model" for the model picker, or empty for nothing.
+        required property string action
+        // By the theme's name for it, so it follows a change of theme, or else as given, like a hex code.
+        readonly property color tone: Theme[style] ?? Theme.color(style)
+        signal activated()
         spacing: 6
+
+        HoverHandler {
+            enabled: segment.action !== ""
+            cursorShape: Qt.PointingHandCursor
+        }
+
+        TapHandler {
+            enabled: segment.action !== ""
+            onTapped: segment.activated()
+        }
 
         Label {
             visible: segment.icon !== ""
@@ -44,6 +59,16 @@ ToolBar {
         }
     }
 
+    function activate(segment) {
+        if (segment.action === "model")
+            picker.openAbove(segment);
+    }
+
+    ModelPicker {
+        id: picker
+        onOpenPage: kind => bar.openPage(kind)
+    }
+
     RowLayout {
         anchors.fill: parent
         spacing: 16
@@ -51,7 +76,10 @@ ToolBar {
         Repeater {
             model: bar.status.left
 
-            Segment {}
+            Segment {
+                id: leftSegment
+                onActivated: bar.activate(leftSegment)
+            }
         }
 
         Item {
@@ -61,7 +89,10 @@ ToolBar {
         Repeater {
             model: bar.status.right
 
-            Segment {}
+            Segment {
+                id: rightSegment
+                onActivated: bar.activate(rightSegment)
+            }
         }
     }
 }
