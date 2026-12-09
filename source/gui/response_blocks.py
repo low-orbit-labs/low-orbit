@@ -39,6 +39,15 @@ class ResponseBlocks(PySide6.QtCore.QAbstractListModel):
         self._content.append(block)
         self.endInsertRows()
 
+    def get(self, row, field):
+        return self._content[row][field]
+
+    # Removes every block but those at rows, which keep their order.
+    def keep(self, rows):
+        self.beginResetModel()
+        self._content = [self._content[row] for row in rows]
+        self.endResetModel()
+
     def update(self, row, field, value):
         self._content[row][field] = value
         index = self.index(row)

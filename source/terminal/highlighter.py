@@ -6,6 +6,8 @@ import re
 import PySide6.QtCore
 import PySide6.QtGui
 
+import gui.commands
+
 
 def _style(color=None, bold=False, underline=False):
     style = PySide6.QtGui.QTextCharFormat()
@@ -262,9 +264,9 @@ class _Scanner:
         return i
 
 
-class Highlighter(PySide6.QtGui.QSyntaxHighlighter):
-    def __init__(self, directory, parent):
-        super().__init__(parent)
+class Highlighter(gui.commands.Highlighter):
+    def __init__(self, directory, theme, parent):
+        super().__init__(theme, parent)
         self._enabled = True
         # The shell's working directory, for telling which words are files.
         self.directory = pathlib.Path(directory)
@@ -287,7 +289,7 @@ class Highlighter(PySide6.QtGui.QSyntaxHighlighter):
         self._text = None
         self.rehighlight()
 
-    def highlightBlock(self, text):
+    def highlight_input(self, text):
         def path_of(word):
             return self.directory / os.path.expanduser(word)
 
@@ -317,8 +319,6 @@ class Highlighter(PySide6.QtGui.QSyntaxHighlighter):
             start, end = max(start, first), min(end, last)
             if start < end:
                 self.setFormat(start - first, end - start, STYLES[style])
-        # A change can recolor the lines after it, as when it opens a quote; a new state makes Qt go on to them.
-        self.setCurrentBlockState(hash(document) & 0x7FFFFFFF)
 
     def _load_names(self):
         output = bytes(self._process.readAllStandardOutput().data()).decode(errors="replace")

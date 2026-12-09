@@ -4,6 +4,7 @@ import pathlib
 import time
 
 import PySide6.QtCore
+import PySide6.QtGui
 import PySide6.QtQuick
 
 import ai.llm
@@ -87,7 +88,7 @@ class Session(PySide6.QtCore.QObject):
         # Ticks the running command's duration, which a command quicker than one tick never shows until it finishes.
         self._clock_timer = PySide6.QtCore.QTimer(self, interval=100)
         self._clock_timer.timeout.connect(self._show_duration)
-        self._highlighter = terminal.highlighter.Highlighter(directory, self)
+        self._highlighter = terminal.highlighter.Highlighter(directory, theme, self)
         self._completer = terminal.completer.Completer(directory, self)
         self._shell.moved.connect(self._highlighter.move)
         self._shell.moved.connect(self._completer.move)
@@ -181,6 +182,29 @@ class Session(PySide6.QtCore.QObject):
         self._mode = "AI"
         self.mode_changed.emit()
         self.fill.emit(self._original)
+
+    # Shows what a meta-command has to say as its output, like /help's list.
+    def notice(self, command, text, failed):
+        lines = "<br>".join(html.escape(line) for line in text.split("\n"))
+        output = f'<div style="white-space: pre-wrap">{lines}</div>'
+        self._blocks.append({"command": command, "output": output, "status": 1 if failed else 0, "duration": ""})
+
+    # The running command's block and those waiting for it stay, since their output is still to come.
+    def clear(self):
+        rows = ([] if self._running is None else [self._running]) + list(self._queued)
+        self._blocks.keep(rows)
+        if self._running is not None:
+            self._running = 0
+        self._queued = collections.deque(range(len(rows) - len(self._queued), len(rows)))
+
+    # The newest output as plain text, or "" if no block has any.
+    def last_output(self):
+        for row in reversed(range(self._blocks.rowCount())):
+            if output := self._blocks.get(row, "output"):
+                document = PySide6.QtGui.QTextDocument()
+                document.setHtml(output)
+                return document.toPlainText()
+        return ""
 
     def _show_usage(self):
         self._status.right.show(
