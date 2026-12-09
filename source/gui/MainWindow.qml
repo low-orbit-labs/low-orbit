@@ -17,14 +17,14 @@ ApplicationWindow {
     flags: Qt.Window | Qt.FramelessWindowHint
     font: Fonts.font
 
+    // New tabs open just right of the current one.
     function newTab() {
-        window.tabs.add();
-        tabBar.currentIndex = tabBar.count - 1;
+        tabBar.currentIndex = window.tabs.add(tabBar.currentIndex + 1);
     }
 
     // Opens a page, like Settings, as a tab, or goes to it if it's open.
     function openPage(kind) {
-        tabBar.currentIndex = window.tabs.open_page(kind);
+        tabBar.currentIndex = window.tabs.open_page(kind, tabBar.currentIndex + 1);
     }
 
     // Text is set for each group, since setting it for all at once would cover the disabled group's, below.
@@ -250,16 +250,19 @@ ApplicationWindow {
 
     Shortcut {
         sequence: Keybindings.keys.close_tab
+        enabled: tabBar.count > 0
         onActivated: window.tabs.close(tabBar.currentIndex)
     }
 
     Shortcut {
         sequence: Keybindings.keys.next_tab
+        enabled: tabBar.count > 0
         onActivated: tabBar.currentIndex = (tabBar.currentIndex + 1) % tabBar.count
     }
 
     Shortcut {
         sequence: Keybindings.keys.previous_tab
+        enabled: tabBar.count > 0
         onActivated: tabBar.currentIndex = (tabBar.currentIndex + tabBar.count - 1) % tabBar.count
     }
 

@@ -20,14 +20,12 @@ class Tabs(PySide6.QtCore.QAbstractListModel):
     SESSION = int(PySide6.QtCore.Qt.ItemDataRole.UserRole)
     KIND = SESSION + 1
 
-    emptied = PySide6.QtCore.Signal()
-
     def __init__(self, new_session, parent=None):
         super().__init__(parent)
         self._new_session = new_session
         self.sessions = []
         self._created = 0
-        self.add()
+        self.add(0)
 
     def roleNames(self):
         return {self.SESSION: b"session", self.KIND: b"kind"}
@@ -43,24 +41,23 @@ class Tabs(PySide6.QtCore.QAbstractListModel):
             return session.kind if isinstance(session, Page) else "session"
         return None
 
-    @PySide6.QtCore.Slot()
-    def add(self):
+    @PySide6.QtCore.Slot(int, result=int)
+    def add(self, row):
         self._created += 1
-        row = len(self.sessions)
         self.beginInsertRows(PySide6.QtCore.QModelIndex(), row, row)
         session = self._new_session(f"Tab {self._created}", self)
         session.ended.connect(lambda: self.close(self.sessions.index(session)))
-        self.sessions.append(session)
+        self.sessions.insert(row, session)
         self.endInsertRows()
+        return row
 
-    @PySide6.QtCore.Slot(str, result=int)
-    def open_page(self, kind):
-        for row, session in enumerate(self.sessions):
+    @PySide6.QtCore.Slot(str, int, result=int)
+    def open_page(self, kind, row):
+        for open_row, session in enumerate(self.sessions):
             if isinstance(session, Page) and session.kind == kind:
-                return row
-        row = len(self.sessions)
+                return open_row
         self.beginInsertRows(PySide6.QtCore.QModelIndex(), row, row)
-        self.sessions.append(Page(kind, self))
+        self.sessions.insert(row, Page(kind, self))
         self.endInsertRows()
         return row
 
@@ -81,5 +78,3 @@ class Tabs(PySide6.QtCore.QAbstractListModel):
         self.endRemoveRows()
         session.close()
         session.deleteLater()
-        if not self.sessions:
-            self.emptied.emit()
