@@ -22,15 +22,20 @@ def popup_row(kind, text, icon="", style="", chosen=False, current=False, depth=
     } | extra
 
 
-def usage(model, effort, tokens):
-    def count(number):
-        for size, suffix in ((1_000_000, "M"), (1_000, "k")):
-            if number >= size:
-                return f"{number / size:.1f}".removesuffix(".0") + suffix
-        return str(number)
+# A number of tokens, shortened, like 1.2k.
+def count(number):
+    for size, suffix in ((1_000_000, "M"), (1_000, "k")):
+        if number >= size:
+            return f"{number / size:.1f}".removesuffix(".0") + suffix
+    return str(number)
 
+
+# The assistant's model and effort, as worded, if the app has one, then the model and its effort, and the tokens used.
+def usage(model, effort, tokens, assistant=""):
     text = f"{model} · {effort}" if effort else model
-    return [segment("\U000f06a9", text, "accent2", "model"), segment("", f"{count(tokens)} tokens", "muted")]
+    # Codicons' sparkle for the assistant, and Material Design's robot.
+    segments = [segment("\uec10", assistant, "muted", "assistant")] if assistant else []
+    return [*segments, segment("\U000f06a9", text, "accent2", "model"), segment("", f"{count(tokens)} tokens", "muted")]
 
 
 class Segments(PySide6.QtCore.QAbstractListModel):

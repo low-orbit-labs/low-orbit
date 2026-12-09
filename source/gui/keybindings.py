@@ -1,6 +1,7 @@
 import PySide6.QtCore
 import PySide6.QtGui
 
+# An app adds its own when it starts, like the chat's new incognito tab.
 ACTIONS = {
     "new_tab": ("New tab", "Ctrl+T"),
     "close_tab": ("Close tab", "Ctrl+W"),

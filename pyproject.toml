@@ -9,12 +9,15 @@ requires-python = ">=3.14"
 
 dependencies = [
     "anthropic>=2.18.0",
+    "google-genai>=3.8.0",
     "keyring>=25.7.0",
     "openai>=3.66.0",
     "ptyprocess>=0.7.0",
+    "pygments>=2.21.0",
     "pyside6>=6.12.1",
     "pyte>=0.8.2",
     "tomlkit>=0.15.3",
+    "ziamath>=0.13",
 ]
 
 [dependency-groups]
@@ -33,7 +36,7 @@ build-backend = "uv_build"
 
 [tool.uv.build-backend]
 module-root = "source"
-module-name = ["ai", "gui", "terminal"]
+module-name = ["ai", "chat", "gui", "terminal"]
 namespace = true
 
 [tool.ruff]

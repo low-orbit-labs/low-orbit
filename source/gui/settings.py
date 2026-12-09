@@ -6,10 +6,13 @@ import tomlkit
 class Settings:
     def __init__(self, path):
         self._path = pathlib.Path(path)
+        self._document = self._read()
+
+    def _read(self):
         try:
-            self._document = tomlkit.parse(self._path.read_text())
+            return tomlkit.parse(self._path.read_text())
         except FileNotFoundError:
-            self._document = tomlkit.document()
+            return tomlkit.document()
 
     def get(self, key, default=None):
         value = self._document.unwrap()
@@ -20,6 +23,8 @@ class Settings:
         return value
 
     def set(self, key, value):
+        # Read again first, since another app may have written the file since; they all share it.
+        self._document = self._read()
         *tables, name = key.split(".")
         table = self._document
         for part in tables:

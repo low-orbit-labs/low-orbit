@@ -8,9 +8,13 @@ TextArea {
     property var history
     // Completes on Tab and offers a lone completion as ghost text; see commands.py's Completion.
     property var completion
+    // Takes a paste that isn't text, like the chat's of an image, and gives whether it did; text is pasted as usual.
+    property var takePaste: null
     readonly property color modeColor: mode === "Staged" ? Theme.accent3 : Theme.accent2
     // How strongly the mode shows; it breathes slowly while thinking.
     property real pulse: 1
+    // Outlined red while it holds a meta-command that couldn't be done, until it's changed.
+    property bool rejected: false
     // Edits, like delete line, by the keys set for them on the Keybindings page; kept here, so a key press doesn't
     // read the settings.
     readonly property var edits: Keybindings.edits
@@ -24,7 +28,7 @@ TextArea {
     background: Rectangle {
         color: Theme.base
         // The default mode keeps to the plain border; others are dimmed, so they show the mode without drawing the eye.
-        border.color: input.mode === "" ? Theme.border : Qt.rgba(input.modeColor.r, input.modeColor.g, input.modeColor.b, 0.5 * input.pulse)
+        border.color: input.rejected ? Theme.red : input.mode === "" ? Theme.border : Qt.rgba(input.modeColor.r, input.modeColor.g, input.modeColor.b, 0.5 * input.pulse)
         radius: 12
     }
 
@@ -166,7 +170,11 @@ TextArea {
         onPicked: index => input.completion.pick(index)
     }
 
-    onTextChanged: if (input.completion) input.completion.changed(input.text, input.cursorPosition)
+    onTextChanged: {
+        input.rejected = false;
+        if (input.completion)
+            input.completion.changed(input.text, input.cursorPosition);
+    }
     onCursorPositionChanged: if (input.completion) input.completion.changed(input.text, input.cursorPosition)
 
     Connections {
@@ -181,6 +189,12 @@ TextArea {
     function fill(text) {
         input.text = text;
         input.cursorPosition = text.length;
+    }
+
+    // Puts back a meta-command that couldn't be done, like /rename with no name, to fix.
+    function reject(text) {
+        input.fill(text);
+        input.rejected = true;
     }
 
     // Puts text in at the cursor as a word of its own, like a path picked from the status bar.
@@ -220,6 +234,8 @@ TextArea {
         if (edit) {
             input.edit(edit);
             event.accepted = true;
+        } else if (input.takePaste && event.matches(StandardKey.Paste) && input.takePaste()) {
+            event.accepted = true;
         } else if (completionBox.visible && (event.key === Qt.Key_Up || event.key === Qt.Key_Down)) {
             completionBox.step(event.key === Qt.Key_Up ? -1 : 1);
             event.accepted = true;
@@ -233,9 +249,13 @@ TextArea {
             input.completion.tab();
             event.accepted = true;
         } else if (enter && !(event.modifiers & Qt.ShiftModifier)) {
-            const text = input.text;
-            input.clear();
-            input.submitted(text);
+            if (historyBox.browsing) {
+                input.history.reset();
+            } else {
+                const text = input.text;
+                input.clear();
+                input.submitted(text);
+            }
             event.accepted = true;
         } else if (event.matches(StandardKey.Copy) && input.selectedText === "") {
             input.copyElsewhere();

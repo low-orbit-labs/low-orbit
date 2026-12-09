@@ -3,7 +3,49 @@ import QtQuick.Controls
 import QtQuick.Layouts
 
 PageView {
-    title: "AI Provider"
+    id: page
+    // The app's own section, if it has one, like the chat's settings for its chats.
+    property url section
+    title: "AI"
+
+    Section {
+        title: "Default models"
+
+        Repeater {
+            model: [{ name: AI.assistant ? "Main" : "Model", choice: AI.main }].concat(AI.assistant ? [{ name: "Assistant", choice: AI.assistant }] : [])
+
+            RowLayout {
+                id: defaultRow
+                required property var modelData
+                Layout.fillWidth: true
+
+                Label {
+                    Layout.fillWidth: true
+                    text: defaultRow.modelData.name
+                }
+
+                Button {
+                    id: pick
+                    Layout.preferredWidth: 260
+                    text: defaultRow.modelData.choice.summary || "None"
+                    onClicked: {
+                        picker.choice = defaultRow.modelData.choice;
+                        picker.openAbove(pick);
+                    }
+                }
+            }
+        }
+
+        ModelPicker {
+            id: picker
+        }
+    }
+
+    Loader {
+        Layout.fillWidth: true
+        visible: item !== null
+        source: page.section
+    }
 
     Section {
         Repeater {

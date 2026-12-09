@@ -4,7 +4,6 @@ import QtQml.Models
 import QtQuick
 import QtQuick.Controls
 import QtQuick.Layouts
-import QtQuick.Shapes
 
 ApplicationWindow {
     id: window
@@ -12,6 +11,12 @@ ApplicationWindow {
     required property url logo
     // The app's own view for once every tab is closed, which asks for a tab with its newTab signal.
     required property url start
+    // The app's own popups for its status bars, which their segments open, and its own section of the AI page; each
+    // empty if it has none.
+    required property url statusPopups
+    required property url aiSection
+    // The target each of the app's own new-tab keybindings opens, like the chat's incognito tab, by its action.
+    required property var tabTargets
     width: 900
     height: 600
     visible: true
@@ -57,6 +62,8 @@ ApplicationWindow {
         disabled.buttonText: Theme.muted
         disabled.text: Theme.muted
         disabled.windowText: Theme.muted
+        toolTipBase: Theme.surface
+        toolTipText: Theme.text
     }
 
     ColumnLayout {
@@ -85,6 +92,9 @@ ApplicationWindow {
                 rightPadding: 4
                 spacing: 4
                 background: null
+                // Closing the first tab while it's current keeps the index, but TabBar doesn't check the tab that takes its
+                // place.
+                onCountChanged: if (currentItem && !currentItem.checked) currentItem.checked = true
 
                 Repeater {
                     model: window.tabs
@@ -95,12 +105,15 @@ ApplicationWindow {
                         required property int index
                         // The exit status of a command that ended while you were in another tab, until you come back; -1 for none.
                         property int unseen: -1
+                        // Whether it's the tab shown, by the tab bar's index rather than checked, which can lag behind it,
+                        // as when a tab closes.
+                        readonly property bool current: tabBar.currentIndex === index
                         text: session.name
                         width: tabBar.tabWidth
                         verticalPadding: 4
                         horizontalPadding: 8
                         focusPolicy: Qt.NoFocus
-                        onCheckedChanged: if (checked) unseen = -1
+                        onCurrentChanged: if (current) unseen = -1
 
                         // Only sessions that run commands, like the terminal's, say when one ends.
                         Connections {
@@ -109,7 +122,7 @@ ApplicationWindow {
 
                             function onFinished(status) {
                                 // A failure stays until you've seen it, even if a later command succeeds.
-                                if (!tabButton.checked && tabButton.unseen <= 0)
+                                if (!tabButton.current && tabButton.unseen <= 0)
                                     tabButton.unseen = status;
                             }
                         }
@@ -122,45 +135,39 @@ ApplicationWindow {
                         contentItem: RowLayout {
                             spacing: 4
 
-                            // A spinner while a command runs, unless it's a program you work in, like python or vim.
-                            Shape {
-                                id: spinner
-                                visible: tabButton.session.busy ?? false
-                                // About the size of the codicons below.
-                                implicitWidth: Math.round(title.implicitHeight * 0.75)
+                            // A dot: pulsing grey while a command runs, unless it's a program you work in, like python or
+                            // vim, or while a reply comes. Once one ends while you're in another tab, it stays until you
+                            // come back: green if the command succeeded or red if it failed, or blue for a reply, which
+                            // doesn't succeed or fail.
+                            Rectangle {
+                                id: dot
+                                readonly property bool working: tabButton.session.busy ?? false
+                                visible: working || tabButton.unseen >= 0
+                                implicitWidth: Math.round(title.implicitHeight * 0.45)
                                 implicitHeight: implicitWidth
-                                preferredRendererType: Shape.CurveRenderer
+                                radius: width / 2
+                                color: working ? Theme.muted : tabButton.session.prose ? Theme.blue
+                                    : tabButton.unseen === 0 ? Theme.green : Theme.red
 
-                                ShapePath {
-                                    strokeColor: Theme.muted
-                                    strokeWidth: 1.5
-                                    fillColor: "transparent"
-                                    capStyle: ShapePath.RoundCap
-
-                                    PathAngleArc {
-                                        centerX: spinner.width / 2
-                                        centerY: spinner.height / 2
-                                        radiusX: spinner.width / 2 - 1
-                                        radiusY: radiusX
-                                        sweepAngle: 270
-                                    }
-                                }
-
-                                RotationAnimator on rotation {
-                                    from: 0
-                                    to: 360
-                                    duration: 1000
+                                SequentialAnimation on opacity {
+                                    running: dot.working
                                     loops: Animation.Infinite
-                                    running: spinner.visible
+                                    onRunningChanged: if (!running) dot.opacity = 1
+                                    NumberAnimation { to: 0.3; duration: 700; easing.type: Easing.InOutSine }
+                                    NumberAnimation { to: 1; duration: 700; easing.type: Easing.InOutSine }
                                 }
                             }
 
-                            // Once a command ends while you're in another tab: a check if it succeeded, or a cross.
-                            Label {
-                                visible: !spinner.visible && tabButton.unseen >= 0
-                                // Nerd Fonts' codicons for pass and error.
-                                text: tabButton.unseen === 0 ? "" : ""
-                                color: tabButton.unseen === 0 ? Theme.green : Theme.red
+                            // The session's icons, if it has any, like a chat's while it's pinned: each {icon, style}, in
+                            // the style's color.
+                            Repeater {
+                                model: tabButton.session.badges ?? []
+
+                                Label {
+                                    required property var modelData
+                                    text: modelData.icon
+                                    color: Theme[modelData.style]
+                                }
                             }
 
                             Label {
@@ -234,7 +241,9 @@ ApplicationWindow {
                         Tab {
                             focus: StackLayout.isCurrentItem
                             windowButtons: titleBar.windowButtons
+                            statusPopups: window.statusPopups
                             onOpenPage: kind => window.openPage(kind)
+                            onOpenTab: target => window.newTab(target)
                         }
                     }
 
@@ -243,6 +252,7 @@ ApplicationWindow {
 
                         AIPage {
                             focus: StackLayout.isCurrentItem
+                            section: window.aiSection
                         }
                     }
 
@@ -270,6 +280,16 @@ ApplicationWindow {
     Shortcut {
         sequence: Keybindings.keys.new_tab
         onActivated: window.newTab()
+    }
+
+    Instantiator {
+        model: Object.keys(window.tabTargets)
+
+        Shortcut {
+            required property string modelData
+            sequence: Keybindings.keys[modelData]
+            onActivated: window.newTab(window.tabTargets[modelData])
+        }
     }
 
     Shortcut {
