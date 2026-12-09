@@ -132,9 +132,12 @@ FocusScope {
             focus: !tab.session.running && !findBar.focused
             mode: tab.session.mode
             history: tab.session.history
-            // Only sessions that complete their input, like the terminal's, have completion.
-            completion: tab.session.completion ?? null
-            onSubmitted: text => tab.session.submit(text)
+            completion: completion
+            // Meta-commands, like /rename, are the same in every app; the rest is the session's.
+            onSubmitted: text => {
+                if (!Commands.run(tab.session, text))
+                    tab.session.submit(text);
+            }
             onEscaped: tab.session.escape()
             onCopyElsewhere: if (tab.selection) tab.selection.copySelection()
             // Only sessions that color their input, like the terminal's, have highlight.
@@ -162,6 +165,13 @@ FocusScope {
                 tab.selection.copySelection();
             event.accepted = true;
         }
+    }
+
+    // Meta-commands complete in every tab; only sessions that complete the rest of their input, like the terminal's, have
+    // completion of their own.
+    CommandCompletion {
+        id: completion
+        session: tab.session.completion ?? null
     }
 
     // Finds the find bar's text in the blocks while it's open.

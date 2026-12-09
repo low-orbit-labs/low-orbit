@@ -6,7 +6,7 @@ TextArea {
     property string mode
     // Gives earlier entries for Up and Down; see history.py.
     property var history
-    // Completes on Tab and offers a lone completion as ghost text; see completer.py.
+    // Completes on Tab and offers a lone completion as ghost text; see commands.py's Completion.
     property var completion
     readonly property color modeColor: mode === "Staged" ? Theme.accent3 : Theme.accent2
     // How strongly the mode shows; it breathes slowly while thinking.
