@@ -64,6 +64,16 @@ class Tabs(PySide6.QtCore.QAbstractListModel):
         self.endInsertRows()
         return row
 
+    @PySide6.QtCore.Slot(int, int)
+    def move(self, row, to):
+        if to == row or not 0 <= to < len(self.sessions):
+            return
+        root = PySide6.QtCore.QModelIndex()
+        # Qt counts the destination as the row to land before, with the moved row still in place.
+        self.beginMoveRows(root, row, row, root, to + 1 if to > row else to)
+        self.sessions.insert(to, self.sessions.pop(row))
+        self.endMoveRows()
+
     @PySide6.QtCore.Slot(int)
     def close(self, row):
         self.beginRemoveRows(PySide6.QtCore.QModelIndex(), row, row)
