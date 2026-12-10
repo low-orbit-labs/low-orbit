@@ -17,6 +17,19 @@ sed "s|^Exec=.*|Exec=$prefix/bin/$name|" "$app/assets/$name.desktop" > "$prefix/
 cp "$app/assets/icon.svg" "$prefix/share/icons/hicolor/scalable/apps/$name.svg"
 
 echo "Installed $title to $app"
+# A shell finds the app by name once its bin is on PATH. Where it isn't, every new sh or zsh adds it, and so does the
+# next login: Ubuntu's own ~/.profile adds ~/.local/bin only if it was there at login, and zsh never reads ~/.profile.
+case ":$PATH:" in *":$prefix/bin:"*) ;; *)
+    line="case \":\$PATH:\" in *\":$prefix/bin:\"*) ;; *) export PATH=\"$prefix/bin:\$PATH\" ;; esac"
+    set -- "$HOME/.profile"
+    ! command -v zsh > /dev/null || set -- "$@" "${ZDOTDIR:-$HOME}/.zshenv"
+    for profile; do
+        grep -qxF "$line" "$profile" 2> /dev/null || {
+            printf '\n%s\n' "$line" >> "$profile"
+            echo "Added $prefix/bin to PATH in $profile, for new shells and your next login."
+        }
+    done ;;
+esac
 [ "$name" != low-orbit-terminal ] || command -v zsh > /dev/null || echo "$title needs zsh, which is not installed." >&2
 exit 0
 __ARCHIVE__

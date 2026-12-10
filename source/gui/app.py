@@ -1,5 +1,4 @@
 import contextlib
-import json
 import pathlib
 import sys
 
@@ -24,12 +23,13 @@ import gui.theme
 # Runs one of the apps, like the terminal, as name. Its folder holds its assets and its own parts of the window: its
 # Start.qml, and if it has them, its StatusPopups.qml, which its status bar's segments open, and its AISection.qml, which
 # the AI page shows. Each new tab gets the session that new_session makes from what the tab opens, like a folder.
-# Commands are the app's own meta-commands, besides those every app has. An app that restores its tabs, like the chat,
-# opens again those it had open when it last quit. One with an assistant, like the chat, has a second model for work
-# like naming its tabs. Tab keys are the app's own keybindings that open a new tab with a target, like the chat's
-# incognito tab, each as its label, default keys and target, by its action.
-def run(name, app_id, folder, new_session, commands=None, restore=False, assistant=False, tab_keys=None):
-    app = PySide6.QtGui.QGuiApplication(sys.argv)
+# Commands are the app's own meta-commands, besides those every app has. Targets are what the first tabs open, like the
+# folder given on the command line; with none, the app's start screen shows. One with an assistant, like the chat, has a
+# second model for work like naming its tabs. Tab keys are the app's own keybindings that open a new tab with a target,
+# like the chat's incognito tab, each as its label, default keys and target, by its action.
+def run(name, app_id, folder, new_session, commands=None, targets=(), assistant=False, tab_keys=None):
+    # The app reads its own command line, so Qt isn't given it to read options from, like a folder named -reverse.
+    app = PySide6.QtGui.QGuiApplication(sys.argv[:1])
     app.setApplicationName(name)
     app.setDesktopFileName(f"low-orbit-{app_id}")
     app.setWindowIcon(PySide6.QtGui.QIcon(str(folder / "assets" / "icon.svg")))
@@ -71,21 +71,7 @@ def run(name, app_id, folder, new_session, commands=None, restore=False, assista
     tab_keys = tab_keys or {}
     gui.keybindings.ACTIONS.update({action: (label, keys) for action, (label, keys, _) in tab_keys.items()})
 
-    # The tabs restored are those whose session has a target to open it with again, like a saved chat's file.
-    restored = pathlib.Path.home() / ".local" / "state" / "low-orbit" / f"{app_id}-tabs.json"
-    targets = []
-    if restore:
-        with contextlib.suppress(FileNotFoundError, ValueError):
-            targets = [PySide6.QtCore.QUrl(target) for target in json.loads(restored.read_text())]
     tabs = gui.tabs.Tabs(lambda target, parent: new_session(target, theme, fonts, providers, parent), targets)
-    if restore:
-
-        def remember():
-            sessions = [session for session in tabs.sessions if hasattr(session, "target")]
-            restored.parent.mkdir(parents=True, exist_ok=True)
-            restored.write_text(json.dumps([s.target.toString() for s in sessions if not s.target.isEmpty()]))
-
-        app.aboutToQuit.connect(remember)
     commands = gui.commands.Commands(tabs, app)
     PySide6.QtQml.qmlRegisterSingletonInstance(gui.commands.Commands, "gui", 1, 0, "Commands", commands)
 

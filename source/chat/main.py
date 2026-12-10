@@ -1,3 +1,4 @@
+import argparse
 import pathlib
 import sys
 
@@ -9,6 +10,7 @@ import gui.app
 
 
 def main():
+    argparse.ArgumentParser(prog="low-orbit-chat", description="Chat with the AI model of your choice.").parse_args()
     chats = chat.chats.Chats()
     PySide6.QtQml.qmlRegisterSingletonInstance(chat.chats.Chats, "chat", 1, 0, "Chats", chats)
 
@@ -29,7 +31,6 @@ def main():
         folder,
         new_session,
         chat.session.COMMANDS,
-        restore=True,
         assistant=True,
         tab_keys=keys,
     )

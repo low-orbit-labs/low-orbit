@@ -20,13 +20,13 @@ class Tabs(PySide6.QtCore.QAbstractListModel):
     SESSION = int(PySide6.QtCore.Qt.ItemDataRole.UserRole)
     KIND = SESSION + 1
 
-    # Targets are what the first tabs open, like the saved chats that were open when the app last quit; with none, it
-    # starts with one new tab.
+    # Targets are what the first tabs open, like the folder given on the command line; with none, there are no tabs and
+    # the start screen shows.
     def __init__(self, new_session, targets=(), parent=None):
         super().__init__(parent)
         self._new_session = new_session
         self.sessions = []
-        for row, target in enumerate(targets or [PySide6.QtCore.QUrl()]):
+        for row, target in enumerate(targets):
             self.add(row, target)
 
     def roleNames(self):
