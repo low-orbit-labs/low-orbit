@@ -223,10 +223,6 @@ class Session(PySide6.QtCore.QObject):
     def prose(self):
         return True
 
-    @PySide6.QtCore.Property(str, constant=True)
-    def placeholder(self):
-        return "Your message"
-
     # The attachments for the next message, as chips.
     @PySide6.QtCore.Property(list, notify=attachments_changed)
     def attachments(self):

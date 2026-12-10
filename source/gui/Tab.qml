@@ -203,7 +203,6 @@ FocusScope {
             // Not while finding, so a command ending doesn't take the keys from the find bar.
             focus: !tab.session.running && !findBar.focused
             mode: tab.session.mode
-            placeholderText: tab.session.placeholder ?? "Your command"
             history: tab.session.history
             completion: completion
             // Meta-commands, like /rename, are the same in every app; the rest is the session's. One that couldn't be done

@@ -21,7 +21,6 @@ TextArea {
     signal submitted(string text)
     signal escaped()
     signal copyElsewhere()
-    placeholderText: "Your command"
     padding: 12
     wrapMode: TextEdit.Wrap
 

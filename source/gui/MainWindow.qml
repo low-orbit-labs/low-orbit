@@ -55,7 +55,6 @@ ApplicationWindow {
         inactive.buttonText: Theme.text
         highlight: Theme.accent
         highlightedText: Theme.base
-        placeholderText: Theme.muted
         mid: Theme.border
         dark: Theme.muted
         link: Theme.accent
