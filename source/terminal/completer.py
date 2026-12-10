@@ -5,6 +5,8 @@ import shlex
 import ptyprocess
 import PySide6.QtCore
 
+import gui.commands
+
 
 class Completer(PySide6.QtCore.QObject):
     ghost_changed = PySide6.QtCore.Signal()
@@ -78,12 +80,12 @@ class Completer(PySide6.QtCore.QObject):
         if text != self._typed:
             self._typed = None
             self._show_ghost("", None)
-            if self._enabled and cursor == len(text) and text.strip():
+            if self._completes(text, cursor) and cursor == len(text) and text.strip():
                 self._pause.start()
 
     @PySide6.QtCore.Slot()
     def tab(self):
-        if not self._enabled:
+        if not self._completes(self._text, self._cursor):
             return
         if self._taken is not None and self._typed == self._text and self._cursor == len(self._text):
             self.replace.emit(*self._taken)
@@ -102,6 +104,14 @@ class Completer(PySide6.QtCore.QObject):
     def close(self):
         self._notifier.setEnabled(False)
         self._process.close()
+
+    # Shell commands are completed while they're colored, and /cat's file always is, as zsh completes cat's. Other
+    # meta-commands aren't.
+    def _completes(self, text, cursor):
+        span = gui.commands.name_span(text)
+        if span is None:
+            return self._enabled
+        return text[span[0] : span[1]] == "/cat" and cursor > span[1]
 
     def _show_ghost(self, ghost, taken):
         self._taken = taken
@@ -125,7 +135,10 @@ class Completer(PySide6.QtCore.QObject):
         if not self._ready or self._sent is not None or self._next is None:
             return
         self._sent, self._next = self._next, None
-        number, _, before, _, pick = self._sent
+        number, _, before, after, pick = self._sent
+        # zsh is asked about /cat's file without the slash, as cat's.
+        if (span := gui.commands.name_span(before + after)) is not None:
+            before = before[: span[0]] + before[span[0] + 1 :]
         self._process.write(f"\x1b[200~{number}\n{self._directory}\n{pick}\n{before}\x1b[201~".encode())
         self._timeout.start()
 
@@ -158,6 +171,9 @@ class Completer(PySide6.QtCore.QObject):
                 return
             _, kind, before, after, _ = self._sent
             self._sent = None
+            # It was asked about /cat's file as cat's, so the slash goes back.
+            if (span := gui.commands.name_span(before + after)) is not None:
+                left = left[: span[0]] + "/" + left[span[0] :]
             self._timeout.stop()
             options = options_of(matches)
             completed = left + right

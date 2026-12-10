@@ -1,3 +1,6 @@
+import itertools
+import pathlib
+
 import pygments.lexers
 import pygments.token
 import pygments.util
@@ -22,28 +25,69 @@ COLORS = {
     pygments.token.Generic.Heading: "blue",
     pygments.token.Generic.Subheading: "blue",
 }
+# Rainbow CSV: each column of a table is in the next of these colors.
+RAINBOW = ("red", "yellow", "green", "cyan", "blue", "purple")
+# The separator of each kind of table colored as rainbow CSV, by its language or its files' extension.
+TABLES = {"csv": ",", "tsv": "\t"}
 
 
 # The colors of code in a language, as where each colored run starts and ends in it, in UTF-16 units as Qt counts, and
 # the theme's name for its color. Code in no language, or one Pygments doesn't know, has none.
 def colors(language, code):
+    if language.lower() in TABLES:
+        runs = _table_runs(code, TABLES[language.lower()])
+    else:
+        try:
+            runs = _lexer_runs(pygments.lexers.get_lexer_by_name(language), code)
+        except pygments.util.ClassNotFound:
+            return
+    offsets = list(itertools.accumulate((2 if ord(c) > 0xFFFF else 1 for c in code), initial=0))
+    for start, end, name in runs:
+        yield offsets[start], offsets[end], name
+
+
+# The colors of a file's text, by the file's name, as where each colored run starts and ends in it, in characters, and
+# the theme's name for its color. A file Pygments doesn't know by its name, or that has no colors, like a .txt, has none.
+def file_colors(name, text):
+    extension = pathlib.PurePath(name).suffix[1:].lower()
+    if extension in TABLES:
+        return _table_runs(text, TABLES[extension])
+    try:
+        return _lexer_runs(pygments.lexers.get_lexer_for_filename(name, text), text)
+    except pygments.util.ClassNotFound:
+        return ()
+
+
+def _lexer_runs(lexer, code):
     def color(kind):
         while kind is not None and kind not in COLORS:
             kind = kind.parent
         return COLORS.get(kind)
 
-    try:
-        lexer = pygments.lexers.get_lexer_by_name(language)
-    except pygments.util.ClassNotFound:
-        return
     position = 0
-    end = len(code.encode("utf-16-le")) // 2
     # Lexers like diff's match only lines that end, so the last gets an end too, which isn't colored.
     for _, kind, value in lexer.get_tokens_unprocessed(code + "\n"):
-        size = len(value.encode("utf-16-le")) // 2
-        if (name := color(kind)) and position < end:
-            yield position, min(position + size, end), name
-        position += size
+        if (name := color(kind)) and position < len(code):
+            yield position, min(position + len(value), len(code)), name
+        position += len(value)
+
+
+# A quoted field can hold the separator, a line break, or a quote as two quotes.
+def _table_runs(table, separator):
+    column = start = 0
+    quoted = False
+    # Where the last quoted run ended, since a quote right after it is one inside the field.
+    closed = -1
+    for index, character in enumerate(table):
+        if character == '"' and (quoted or index in (start, closed + 1)):
+            quoted = not quoted
+            if not quoted:
+                closed = index
+        elif not quoted and character in (separator, "\n"):
+            yield start, index, RAINBOW[column % len(RAINBOW)]
+            column = 0 if character == "\n" else column + 1
+            start = index + 1
+    yield start, len(table), RAINBOW[column % len(RAINBOW)]
 
 
 # Colors the code blocks of a document made from Markdown in the theme's colors, by the language each names.
