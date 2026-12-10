@@ -64,13 +64,16 @@ class Keybindings(PySide6.QtCore.QObject):
         ]
 
     # Keys taken from another action leave it unbound, since Qt runs neither of two shortcuts with the same keys, and a
-    # shortcut would take an edit's keys before the input box gets them.
+    # shortcut would take an edit's keys before the input box gets them. In the app's own bindings, a default is written
+    # out, or the shared binding would show through again.
     @PySide6.QtCore.Slot(str, str)
     def bind(self, action, keys):
+        own = self._settings.overridden(f"keys.{action}")
         for other, current in self.keys.items():
             if keys and other != action and current == keys:
-                self._settings.set(f"keys.{other}", "")
-        self._settings.set(f"keys.{action}", None if keys == (ACTIONS | EDITING)[action][1] else keys)
+                self._settings.set(f"keys.{other}", "", own=own)
+        default = (ACTIONS | EDITING)[action][1]
+        self._settings.set(f"keys.{action}", None if keys == default and not own else keys)
         self.changed.emit()
 
     @PySide6.QtCore.Slot(int, int, result=str)

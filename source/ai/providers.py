@@ -425,13 +425,12 @@ class Providers(PySide6.QtCore.QObject):
     changed = PySide6.QtCore.Signal()
     _listed = PySide6.QtCore.Signal(str, object, object, str)
 
-    # Each app, like the terminal, has its own default model, kept under its name. One with an assistant, like the
-    # chat, has a default for that too, and talks at length, so its main model is a stronger one to start with.
+    # Each app, like the terminal, has its own default model, kept in its own table, like [terminal.ai], with [ai] for
+    # what no app picked. One with an assistant, like the chat, has a default for that too, and talks at length, so its
+    # main model is a stronger one to start with.
     def __init__(self, settings, app, assistant=False, parent=None):
         super().__init__(parent)
         self._settings = settings
-        self._search_key = f"ai.{app}.search"
-        self._compact_key = f"ai.{app}.auto_compact"
         self._keys = {}
         self._problems = {}
         self._clients = {}
@@ -448,16 +447,14 @@ class Providers(PySide6.QtCore.QObject):
         legacy = settings.get("anthropic_api_key")
         if legacy and not self._keys["anthropic"] and self._store("anthropic", legacy):
             settings.set("anthropic_api_key", None)
-        # The terminal's choices were once the only ones, kept under ai itself.
-        for name in ("provider", "model", "effort"):
-            if (legacy := settings.get(f"ai.{name}")) is not None:
-                settings.set(f"ai.terminal.{name}", legacy)
-                settings.set(f"ai.{name}", None)
+        # The app's choices were once kept under ai, like [ai.terminal].
+        if isinstance(legacy := settings.get(f"ai.{app}"), dict):
+            for name, value in legacy.items():
+                settings.set(f"ai.{name}", value, own=True)
+            settings.set(f"ai.{app}", None)
         main = ("claude-sonnet-5-5", "medium") if assistant else ("claude-haiku-5-5", "low")
-        self._main = Choice(self, f"ai.{app}", main, parent=self)
-        self._assistant = (
-            Choice(self, f"ai.{app}.assistant", ("claude-haiku-5-5", "low"), parent=self) if assistant else None
-        )
+        self._main = Choice(self, "ai", main, parent=self)
+        self._assistant = Choice(self, "ai.assistant", ("claude-haiku-5-5", "low"), parent=self) if assistant else None
         self.refresh()
 
     @PySide6.QtCore.Property(list, constant=True)
@@ -505,21 +502,21 @@ class Providers(PySide6.QtCore.QObject):
     # Whether new tabs search the web, as they do until it's turned off; /search turns it on or off in each.
     @PySide6.QtCore.Property(bool, notify=changed)
     def search(self):
-        return self._settings.get(self._search_key, True) is True
+        return self._settings.get("ai.search", True) is True
 
     @PySide6.QtCore.Slot(bool)
     def set_search(self, search):
-        self._settings.set(self._search_key, search)
+        self._settings.set("ai.search", search, own=True)
         self.changed.emit()
 
     # Whether the assistant compacts a chat by itself as it grows long; on unless it's turned off.
     @PySide6.QtCore.Property(bool, notify=changed)
     def auto_compact(self):
-        return self._settings.get(self._compact_key) is not False
+        return self._settings.get("ai.auto_compact") is not False
 
     @PySide6.QtCore.Slot(bool)
     def set_auto_compact(self, on):
-        self._settings.set(self._compact_key, on)
+        self._settings.set("ai.auto_compact", on, own=True)
         self.changed.emit()
 
     @PySide6.QtCore.Slot(str, str)
@@ -680,7 +677,7 @@ class Choice(PySide6.QtCore.QObject):
     def write(self, **values):
         for name, value in values.items():
             if self._base is None:
-                self._providers._settings.set(f"{self._key}.{name}", value)
+                self._providers._settings.set(f"{self._key}.{name}", value, own=True)
             elif value is None:
                 self._picked.pop(name, None)
             else:

@@ -42,7 +42,7 @@ def run(name, app_id, folder, new_session, commands=None, restore=False, assista
         old.replace(path)
         with contextlib.suppress(OSError):
             old.parent.rmdir()
-    settings = gui.settings.Settings(path)
+    settings = gui.settings.Settings(path, app_id)
 
     theme = gui.theme.Theme(settings, app)
     PySide6.QtQml.qmlRegisterSingletonInstance(gui.theme.Theme, "gui", 1, 0, "Theme", theme)
