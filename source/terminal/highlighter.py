@@ -136,8 +136,6 @@ class _Scanner:
                     skip = takes_argument(word, precommands[options])
                 elif assignment.match(word):
                     pass
-                elif not plain:
-                    command, first, options = False, word, None
                 elif word in reserved:
                     self.add(start, i, "reserved-word")
                     command, first, options = word in leads, word, None
@@ -145,7 +143,8 @@ class _Scanner:
                     self.add(start, i, "precommand")
                     options = word
                 else:
-                    style = self.command_style(word)
+                    # Not plain is quoted or expanded, as in "$EDITOR", which the style may leave alone.
+                    style = self.command_style(word, plain)
                     if style:
                         self.add(start, i, style)
                     command, first, options = False, word, None
@@ -289,20 +288,33 @@ class Highlighter(gui.commands.Highlighter):
         self._text = None
         self.rehighlight()
 
-    def highlight_input(self, text, document):
-        def path_of(word):
-            return self.directory / os.path.expanduser(word)
+    def _command_style(self, word):
+        if "/" in word:
+            path = self.directory / os.path.expanduser(word)
+            return "arg0" if path.is_file() and os.access(path, os.X_OK) else "unknown-token"
+        if self._names is None:
+            return None
+        return "arg0" if word in self._names else "unknown-token"
 
-        def command_style(word):
-            if "/" in word:
-                path = path_of(word)
-                return "arg0" if path.is_file() and os.access(path, os.X_OK) else "unknown-token"
-            if self._names is None:
-                return None
-            return "arg0" if word in self._names else "unknown-token"
+    # Whether text, like the AI's answer, is a shell command rather than prose: none of its commands is unknown, once
+    # their quotes are taken out, as from the I'm of "I'm sorry". One that starts with an expansion, like "$EDITOR", passes.
+    def is_command(self, text):
+        def command_style(word, plain):
+            if not plain:
+                word = re.sub(r"\\(.)|['\"]", r"\1", word)
+                if word.startswith(("$", "`")):
+                    return None
+            return self._command_style(word)
+
+        found = spans(text, command_style, lambda word: False)
+        return bool(text.strip()) and all(style != "unknown-token" for _, _, style in found)
+
+    def highlight_input(self, text, document):
+        def command_style(word, plain):
+            return self._command_style(word) if plain else None
 
         def is_path(word):
-            return path_of(word).exists()
+            return (self.directory / os.path.expanduser(word)).exists()
 
         if not self._enabled:
             return

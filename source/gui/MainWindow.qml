@@ -86,11 +86,12 @@ ApplicationWindow {
             TabBar {
                 id: tabBar
                 readonly property real tabWidth: Math.min(200, (window.width - newTab.width - leftPadding - rightPadding - spacing * (count - 1)) / count)
-                readonly property color raisedColor: Qt.tint(Theme.surface, Qt.rgba(Theme.border.r, Theme.border.g, Theme.border.b, 0.5))
-                topPadding: 6
-                leftPadding: 8
+                // The titles of the tabs not shown: dimmer than muted, so the current one stands out without a fill.
+                readonly property color dimText: Qt.tint(Theme.muted, Qt.rgba(Theme.base.r, Theme.base.g, Theme.base.b, 0.25))
+                topPadding: 0
+                leftPadding: 4
                 rightPadding: 4
-                spacing: 4
+                spacing: 0
                 background: null
                 // Closing the first tab while it's current keeps the index, but TabBar doesn't check the tab that takes its
                 // place.
@@ -127,9 +128,46 @@ ApplicationWindow {
                             }
                         }
 
-                        background: Rectangle {
-                            color: tabButton.checked ? tabBar.raisedColor : Theme.surface
-                            radius: 8
+                        // No fill, only a line between it and the tab before, and lines above and below the current tab.
+                        background: Item {
+                            Rectangle {
+                                visible: tabButton.current
+                                anchors.left: parent.left
+                                anchors.right: parent.right
+                                anchors.top: parent.top
+                                implicitHeight: 1
+                                color: Theme.border
+                            }
+
+                            Rectangle {
+                                visible: tabButton.current
+                                anchors.left: parent.left
+                                anchors.right: parent.right
+                                anchors.bottom: parent.bottom
+                                anchors.bottomMargin: 2
+                                implicitHeight: 1
+                                color: Theme.border
+                            }
+
+                            Rectangle {
+                                visible: tabButton.index > 0
+                                anchors.top: parent.top
+                                anchors.bottom: parent.bottom
+                                anchors.bottomMargin: 2
+                                implicitWidth: 1
+                                color: Theme.border
+                            }
+
+                            // The last tab's line after it, before the new tab button.
+                            Rectangle {
+                                visible: tabButton.index === tabBar.count - 1
+                                anchors.right: parent.right
+                                anchors.top: parent.top
+                                anchors.bottom: parent.bottom
+                                anchors.bottomMargin: 2
+                                implicitWidth: 1
+                                color: Theme.border
+                            }
                         }
 
                         contentItem: RowLayout {
@@ -174,7 +212,7 @@ ApplicationWindow {
                                 id: title
                                 Layout.fillWidth: true
                                 text: tabButton.text
-                                color: tabButton.checked ? Theme.text : Theme.muted
+                                color: tabButton.checked || tabButton.hovered ? Theme.text : tabBar.dimText
                                 horizontalAlignment: Text.AlignHCenter
                                 elide: Text.ElideRight
                             }
@@ -196,15 +234,15 @@ ApplicationWindow {
             ToolButton {
                 id: newTab
                 Layout.topMargin: tabBar.topPadding
-                Layout.preferredHeight: tabBar.height - tabBar.topPadding
+                Layout.preferredHeight: tabBar.height - tabBar.topPadding - 4
                 Layout.preferredWidth: Layout.preferredHeight
-                palette.buttonText: Theme.muted
+                palette.buttonText: hovered ? Theme.text : Theme.muted
                 text: "+"
                 focusPolicy: Qt.NoFocus
 
                 background: Rectangle {
-                    color: newTab.hovered ? tabBar.raisedColor : Theme.surface
-                    radius: 8
+                    color: newTab.hovered ? Theme.surface : "transparent"
+                    radius: 6
                 }
                 onClicked: window.newTab()
             }
@@ -298,16 +336,41 @@ ApplicationWindow {
         onActivated: window.tabs.close(tabBar.currentIndex)
     }
 
+    // While you go through the tabs by key, the full title of the one you're on shows under it until the keys rest.
+    ToolTip {
+        id: tabTitle
+        parent: tabBar.currentItem ?? tabBar
+        y: parent.height + 4
+        text: tabBar.currentItem ? tabBar.currentItem.text : ""
+
+        function flash() {
+            open();
+            tabTitleTimer.restart();
+        }
+
+        Timer {
+            id: tabTitleTimer
+            interval: 1200
+            onTriggered: tabTitle.close()
+        }
+    }
+
     Shortcut {
         sequence: Keybindings.keys.next_tab
         enabled: tabBar.count > 0
-        onActivated: tabBar.currentIndex = (tabBar.currentIndex + 1) % tabBar.count
+        onActivated: {
+            tabBar.currentIndex = (tabBar.currentIndex + 1) % tabBar.count;
+            tabTitle.flash();
+        }
     }
 
     Shortcut {
         sequence: Keybindings.keys.previous_tab
         enabled: tabBar.count > 0
-        onActivated: tabBar.currentIndex = (tabBar.currentIndex + tabBar.count - 1) % tabBar.count
+        onActivated: {
+            tabBar.currentIndex = (tabBar.currentIndex + tabBar.count - 1) % tabBar.count;
+            tabTitle.flash();
+        }
     }
 
     Shortcut {

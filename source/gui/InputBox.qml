@@ -10,7 +10,7 @@ TextArea {
     property var completion
     // Takes a paste that isn't text, like the chat's of an image, and gives whether it did; text is pasted as usual.
     property var takePaste: null
-    readonly property color modeColor: mode === "Staged" ? Theme.accent3 : Theme.accent2
+    readonly property color modeColor: mode === "Staged" ? Theme.accent3 : mode === "Failed" ? Theme.red : Theme.accent2
     // How strongly the mode shows; it breathes slowly while thinking.
     property real pulse: 1
     // Outlined red while it holds a meta-command that couldn't be done, until it's changed.

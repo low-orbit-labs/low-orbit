@@ -52,6 +52,9 @@ class Session(PySide6.QtCore.QObject):
         self._llm = ai.llm.LLM(self._choice, instructions, self)
         self._llm.answered.connect(self._show_answer)
         self._llm.failed.connect(self._show_failure)
+        # An answer that isn't a command isn't staged: the mode shows Failed for a moment, working as AI, then is AI again.
+        self._failed_timer = PySide6.QtCore.QTimer(self, singleShot=True, interval=1500)
+        self._failed_timer.timeout.connect(self._end_failed)
         self._status = terminal.status.Status(directory, self)
         self._llm.tokens_changed.connect(self._show_usage)
         self._choice.changed.connect(self._show_usage)
@@ -120,7 +123,7 @@ class Session(PySide6.QtCore.QObject):
 
     @PySide6.QtCore.Property(PySide6.QtCore.QObject, notify=mode_changed)
     def history(self):
-        return self._requests if self._mode in ("AI", "Thinking") else self._commands
+        return self._requests if self._mode in ("AI", "Thinking", "Failed") else self._commands
 
     @PySide6.QtCore.Slot()
     def toggle_mode(self):
@@ -165,7 +168,7 @@ class Session(PySide6.QtCore.QObject):
             return
         elif self._mode == "Thinking":
             self.fill.emit(text)
-        elif self._mode == "AI":
+        elif self._mode in ("AI", "Failed"):
             self._requests.add(text)
             self._original = text
             self._mode = "Thinking"
@@ -213,9 +216,18 @@ class Session(PySide6.QtCore.QObject):
         self._colors.update(terminal.output.palette(self._theme))
 
     def _show_answer(self, suggestion):
-        self._mode = "Staged"
+        command = ai.llm.strip_fences(suggestion)
+        staged = self._highlighter.is_command(command)
+        self._mode = "Staged" if staged else "Failed"
         self.mode_changed.emit()
-        self.fill.emit(ai.llm.strip_fences(suggestion))
+        self.fill.emit(command if staged else self._original)
+        if not staged:
+            self._failed_timer.start()
+
+    def _end_failed(self):
+        if self._mode == "Failed":
+            self._mode = "AI"
+            self.mode_changed.emit()
 
     def _show_failure(self, message):
         self._mode = "AI"
