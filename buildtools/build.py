@@ -45,7 +45,7 @@ def main():
     source = project / "source"
     report = project / "build" / f"{app}-report.xml"
     data = {"gui/*.qml": "gui/", "gui/qmldir": "gui/qmldir", f"{app}/*.qml": "./"} | own_data
-    folders = {"gui/fonts": "gui/fonts", "gui/themes": "gui/themes", f"{app}/assets": "assets"} | own_folders
+    folders = {"gui/fonts": "gui/fonts", "gui/themes": "gui/themes"} | own_folders
     subprocess.run(
         [
             sys.executable,
@@ -71,6 +71,7 @@ def main():
             f"--output-filename={name}",
             f"--report={report}",
             f"--include-data-files={project / 'LICENSE'}=LICENSE",
+            f"--include-data-dir={project / 'assets' / app}=assets",
             *(f"--include-data-files={source / path}={target}" for path, target in data.items()),
             *(f"--include-data-dir={source / path}={target}" for path, target in folders.items()),
             str(source / app / "main.py"),
