@@ -47,7 +47,6 @@ Popup {
         FindField {
             id: field
             Layout.preferredWidth: 220
-            placeholderText: "Find"
 
             Keys.onPressed: event => {
                 if (event.key === Qt.Key_Return || event.key === Qt.Key_Enter) {

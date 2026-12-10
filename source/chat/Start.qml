@@ -54,7 +54,6 @@ Item {
                 FindField {
                     id: search
                     Layout.fillWidth: true
-                    placeholderText: "Search chats"
                     onAccepted: {
                         const first = saved.rows.find(row => row.target);
                         if (first)

@@ -28,7 +28,6 @@ Item {
             id: chatSearch
             Layout.fillWidth: true
             Layout.bottomMargin: 4
-            placeholderText: "Search chats"
             onAccepted: {
                 const first = chatRows.rows.find(row => row.target);
                 if (first) {

@@ -74,14 +74,12 @@ PageView {
                         Layout.fillWidth: true
                         visible: row.provider === "custom"
                         text: AI.url
-                        placeholderText: "http://localhost:11434/v1"
                         onEditingFinished: AI.set_url(text)
                     }
 
                     TextField {
                         Layout.fillWidth: true
                         echoMode: TextInput.Password
-                        placeholderText: row.saved ? "Key saved" : row.provider === "custom" ? "API key (optional)" : "API key"
                         onEditingFinished: {
                             if (text !== "") {
                                 AI.set_key(row.provider, text);
