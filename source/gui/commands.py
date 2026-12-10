@@ -35,6 +35,18 @@ class Commands(PySide6.QtCore.QObject):
         if name_span(text) is None:
             return ""
         session.history.add(text)
+        return self._run(session, text)
+
+    # Runs a meta-command by the keys bound to it, as if typed, but kept out of the history; one that couldn't be done
+    # does nothing. One that needs more, like /rename's name, isn't run: it gives the text to finish in the input box.
+    @PySide6.QtCore.Slot(PySide6.QtCore.QObject, str, result=str)
+    def press(self, session, name):
+        if "<" in COMMANDS[name][0]:
+            return f"/{name} "
+        self._run(session, f"/{name}")
+        return ""
+
+    def _run(self, session, text):
         name, *arguments = text[1:].split()
         if name == "clear":
             session.clear()
@@ -81,8 +93,8 @@ class Highlighter(PySide6.QtGui.QSyntaxHighlighter):
 
 
 # Completes meta-commands on Tab, listing them when several fit, and offers a lone one as ghost text, in every mode. The
-# rest is left to the session's own completion, like the terminal's zsh, if it has one; but not a meta-command's
-# arguments.
+# rest is left to the session's own completion, like the terminal's zsh, if it has one, even a meta-command's arguments,
+# which it may complete, like the file of the terminal's /cat.
 class Completion(PySide6.QtCore.QObject):
     ghost_changed = PySide6.QtCore.Signal()
     options_changed = PySide6.QtCore.Signal()
@@ -178,15 +190,14 @@ class Completion(PySide6.QtCore.QObject):
             self._session.dismiss()
 
     # While the text is the start of a meta-command, with the cursor at its end: where the name starts, after the slash,
-    # and the names it could be. Once past a whole name, none, since arguments aren't completed. None while the text is
-    # the session's.
+    # and the names it could be. None while the text is the session's, as it is once past a whole name.
     def _matches(self):
         typing = re.fullmatch(r"\s*/(\S*)", self._text)
         if typing and self._cursor == len(self._text):
             names = [name for name in COMMANDS if name.startswith(typing.group(1))]
             if names:
                 return typing.start(1), names
-        return (0, []) if name_span(self._text) else None
+        return None
 
     # Lists the meta-commands it could be as soon as a slash starts one, but not once it's a whole name, so Enter runs it,
     # nor while they're dismissed.

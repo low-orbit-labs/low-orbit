@@ -1,6 +1,7 @@
 import collections
 import html
 import pathlib
+import shlex
 import time
 
 import PySide6.QtCore
@@ -8,6 +9,7 @@ import PySide6.QtGui
 import PySide6.QtQuick
 
 import ai.llm
+import gui.code
 import gui.history
 import gui.response_blocks
 import gui.status
@@ -17,6 +19,11 @@ import terminal.keys
 import terminal.output
 import terminal.shell
 import terminal.status
+
+# The terminal's own meta-commands, besides those every app has.
+COMMANDS = {"cat": ("/cat <file>", "Show a file, colored by its language")}
+# The most bytes of a file that /cat shows.
+CAT_LIMIT = 250_000
 
 
 class Session(PySide6.QtCore.QObject):
@@ -207,6 +214,28 @@ class Session(PySide6.QtCore.QObject):
                 document.setHtml(output)
                 return document.toPlainText()
         return ""
+
+    # /cat shows a file as a command's output, colored by its language, which the app reads it to find. The file is one
+    # word, quoted or escaped as the shell's are, since zsh completes it. It can't show one that's missing, a folder,
+    # binary or too big to color quickly.
+    def command(self, name, argument):
+        try:
+            words = shlex.split(argument)
+            if name != "cat" or len(words) != 1:
+                return False
+            path = self._folder / pathlib.Path(words[0]).expanduser()
+            if not path.is_file() or path.stat().st_size > CAT_LIMIT:
+                return False
+            text = path.read_text(encoding="utf-8")
+        # Splitting fails on a quote left open, reading on text that isn't UTF-8, and expanding on a ~ before a name
+        # that isn't a user's.
+        except OSError, ValueError, RuntimeError:
+            return False
+        if "\0" in text:
+            return False
+        output = terminal.output.file_html(text, gui.code.file_colors(path.name, text), self._theme)
+        self._blocks.append({"command": f"/cat {argument}", "output": output, "status": 0, "duration": ""})
+        return True
 
     def _show_usage(self):
         self._status.right.show(gui.status.usage(self._choice.model, self._choice.effort_used(), self._llm.tokens))

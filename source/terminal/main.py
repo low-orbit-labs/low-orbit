@@ -11,7 +11,9 @@ def main():
         directory = pathlib.Path(target.toLocalFile()) if target.isLocalFile() else pathlib.Path.home()
         return terminal.session.Session(directory, theme, providers, parent)
 
-    return gui.app.run("Low-Orbit Terminal", "terminal", pathlib.Path(__file__).parent, new_session)
+    return gui.app.run(
+        "Low-Orbit Terminal", "terminal", pathlib.Path(__file__).parent, new_session, terminal.session.COMMANDS
+    )
 
 
 if __name__ == "__main__":

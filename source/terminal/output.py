@@ -17,6 +17,37 @@ def palette(theme):
     return colors
 
 
+# A file's text shown as output is, with the runs that gui.code.file_colors gives it in the theme's colors. Tabs are
+# expanded as a terminal shows them only once it's colored, since some languages, like make's, are known by their tabs.
+def file_html(text, runs, theme):
+    def expand(part):
+        nonlocal column
+        lines = part.split("\n")
+        for index, line in enumerate(lines):
+            if index:
+                column = 0
+            if "\t" in line:
+                line = (" " * column + line).expandtabs(8)[column:]
+            column += len(line)
+            lines[index] = html.escape(line)
+        return "<br>".join(lines)
+
+    # Blank lines at the end aren't shown, as a command's aren't.
+    text = text.rstrip("\n")
+    column = 0
+    colors = {}
+    pieces = []
+    position = 0
+    for start, end, name in runs:
+        if name not in colors:
+            colors[name] = theme.color(name).name()
+        pieces.append(expand(text[position:start]))
+        pieces.append(f'<span style="color: {colors[name]}">{expand(text[start:end])}</span>')
+        position = end
+    pieces.append(expand(text[position:]))
+    return '<div style="white-space: pre-wrap">' + "".join(pieces) + "</div>" if text else ""
+
+
 class Output(pyte.Screen):
     def __init__(self, columns, lines, colors, reply):
         super().__init__(columns, lines)
