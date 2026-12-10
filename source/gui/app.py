@@ -20,7 +20,7 @@ import gui.tabs
 import gui.theme
 
 
-# Runs one of the apps, like the terminal, as name. Its folder holds its assets and its own parts of the window: its
+# Runs one of the apps, like the terminal, as name. Its folder holds its own parts of the window: its
 # Start.qml, and if it has them, its StatusPopups.qml, which its status bar's segments open, and its AISection.qml, which
 # the AI page shows. Each new tab gets the session that new_session makes from what the tab opens, like a folder.
 # Commands are the app's own meta-commands, besides those every app has. Targets are what the first tabs open, like the
@@ -32,7 +32,11 @@ def run(name, app_id, folder, new_session, commands=None, targets=(), assistant=
     app = PySide6.QtGui.QGuiApplication(sys.argv[:1])
     app.setApplicationName(name)
     app.setDesktopFileName(f"low-orbit-{app_id}")
-    app.setWindowIcon(PySide6.QtGui.QIcon(str(folder / "assets" / "icon.svg")))
+    # A built app has its assets in its folder; run from source, they're in the project's.
+    assets = folder / "assets"
+    if not assets.is_dir():
+        assets = folder.parent.parent / "assets" / app_id
+    app.setWindowIcon(PySide6.QtGui.QIcon(str(assets / "icon.svg")))
 
     # All the apps share one settings file. The terminal once had its own.
     path = pathlib.Path.home() / ".config" / "low-orbit" / "settings.toml"
@@ -77,7 +81,7 @@ def run(name, app_id, folder, new_session, commands=None, targets=(), assistant=
 
     engine = PySide6.QtQml.QQmlApplicationEngine()
     engine.addImportPath(gui.qml.IMPORT_PATH)
-    logo = PySide6.QtCore.QUrl.fromLocalFile(str(folder / "assets" / "logo.svg"))
+    logo = PySide6.QtCore.QUrl.fromLocalFile(str(assets / "logo.svg"))
     tab_targets = {action: target for action, (_, _, target) in tab_keys.items()}
     properties = {"tabs": tabs, "logo": logo, "tabTargets": tab_targets}
     for key, file in (("start", "Start.qml"), ("statusPopups", "StatusPopups.qml"), ("aiSection", "AISection.qml")):
