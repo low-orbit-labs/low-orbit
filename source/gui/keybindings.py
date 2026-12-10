@@ -25,8 +25,12 @@ EDITING = {
     "swap_characters": ("Swap characters", "Ctrl+Shift+T"),
 }
 
+# Meta-commands run by keys, which none has until set, by "commands." and their name; app.py adds them once the app's
+# own are known.
+COMMANDS = {}
+
 # As the Keybindings page shows them.
-SECTIONS = {"General": ACTIONS, "Input box": EDITING}
+SECTIONS = {"General": ACTIONS, "Input box": EDITING, "Meta-commands": COMMANDS}
 
 
 class Keybindings(PySide6.QtCore.QObject):
@@ -40,8 +44,13 @@ class Keybindings(PySide6.QtCore.QObject):
     def keys(self):
         return {
             action: self._settings.get(f"keys.{action}", default)
-            for action, (_, default) in (ACTIONS | EDITING).items()
+            for action, (_, default) in (ACTIONS | EDITING | COMMANDS).items()
         }
+
+    # The names of the meta-commands that can be run by keys.
+    @PySide6.QtCore.Property(list, constant=True)
+    def commands(self):
+        return [action.removeprefix("commands.") for action in COMMANDS]
 
     # The input box's edits, by the keys set for them.
     @PySide6.QtCore.Property(dict, notify=changed)
@@ -72,7 +81,7 @@ class Keybindings(PySide6.QtCore.QObject):
         for other, current in self.keys.items():
             if keys and other != action and current == keys:
                 self._settings.set(f"keys.{other}", "", own=own)
-        default = (ACTIONS | EDITING)[action][1]
+        default = (ACTIONS | EDITING | COMMANDS)[action][1]
         self._settings.set(f"keys.{action}", None if keys == default and not own else keys)
         self.changed.emit()
 
