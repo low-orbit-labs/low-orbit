@@ -139,7 +139,7 @@ def main():
 
         commit = subprocess.run(["git", "rev-parse", "HEAD"], cwd=project, capture_output=True, text=True, check=True)
         commit = commit.stdout.strip()
-        changed = ["git", "status", "--porcelain", "--", "source", "tools", "LICENSE", "pyproject.toml"]
+        changed = ["git", "status", "--porcelain", "--", "source", "buildtools", "LICENSE", "pyproject.toml"]
         if subprocess.run(changed, cwd=project, capture_output=True, text=True, check=True).stdout:
             print(f"Some changes aren't committed, so this installer's source isn't all at {commit}.", file=sys.stderr)
         header = f"Third-party notices for {title}\n\n" + textwrap.fill(
@@ -207,7 +207,7 @@ def main():
 
     (project / "build" / f"{app}.dist" / "THIRD-PARTY-NOTICES.txt").write_text(notices())
     installer = project / "build" / f"install-{name}.sh"
-    script = (project / "tools" / "install.sh").read_text()
+    script = (project / "buildtools" / "install.sh").read_text()
     script = script.replace("name=low-orbit-terminal\n", f"name={name}\n", 1)
     script = script.replace('title="Low-Orbit Terminal"\n', f'title="{title}"\n', 1)
     with installer.open("wb") as file:

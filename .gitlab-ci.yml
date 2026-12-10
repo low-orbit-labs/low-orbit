@@ -14,7 +14,7 @@ installer:
     - pip install uv
   script:
     - uv sync
-    - uv run python tools/build.py
+    - uv run python buildtools/build.py
   artifacts:
     name: low-orbit-terminal
     paths:
