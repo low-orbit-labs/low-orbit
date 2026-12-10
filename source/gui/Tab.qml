@@ -27,6 +27,15 @@ FocusScope {
         findBar.show();
     }
 
+    // Runs a meta-command by its keys, or one that needs more, like /rename's name, is put in the input box to finish.
+    function command(name) {
+        const text = Commands.press(tab.session, name);
+        if (text !== "") {
+            inputBox.fill(text);
+            inputBox.forceActiveFocus();
+        }
+    }
+
     // Scrolls the search's current match to the middle, unless it's in view already.
     function showMatch() {
         // While it scrolls, the view mustn't follow output to the end.

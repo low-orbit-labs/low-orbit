@@ -402,6 +402,20 @@ ApplicationWindow {
         onActivated: session.toggle_mode()
     }
 
+    // Meta-commands bound to keys, like /rename's, in a tab with a session, not a page like Settings, which has no history;
+    // not while a program you work in, like vim, runs, so it gets the keys.
+    Instantiator {
+        model: Keybindings.commands
+
+        Shortcut {
+            required property string modelData
+            readonly property var session: tabBar.currentItem ? tabBar.currentItem.session : null
+            sequence: Keybindings.keys["commands." + modelData]
+            enabled: !!session && !!session.history && !session.interactive
+            onActivated: pages.itemAt(tabBar.currentIndex).command(modelData)
+        }
+    }
+
     // Without the system's frame, the window resizes from its own edges and corners.
     Repeater {
         model: [

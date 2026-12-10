@@ -64,6 +64,10 @@ def run(name, app_id, folder, new_session, commands=None, restore=False, assista
     PySide6.QtQml.qmlRegisterType(gui.commands.Completion, "gui", 1, 0, "CommandCompletion")
 
     gui.commands.COMMANDS.update(commands or {})
+    # Every meta-command can be bound to keys but /close, which Close tab does.
+    gui.keybindings.COMMANDS.update(
+        {f"commands.{name}": (f"/{name}", "") for name in gui.commands.COMMANDS if name != "close"}
+    )
     tab_keys = tab_keys or {}
     gui.keybindings.ACTIONS.update({action: (label, keys) for action, (label, keys, _) in tab_keys.items()})
 
