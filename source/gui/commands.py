@@ -10,6 +10,7 @@ COMMANDS = {
     "close": ("/close", "Close the tab"),
     "rename": ("/rename <name>", "Rename the tab"),
     "copy": ("/copy", "Copy the last output"),
+    "stop": ("/stop", "Stop what's running, like the stop button"),
 }
 
 
@@ -21,7 +22,7 @@ def name_span(text):
 
 
 # Meta-commands work the same in every app's tabs. What a tab holds is its session's, which gives clear, last_output,
-# notice and rename for them.
+# notice, rename and kill for them.
 class Commands(PySide6.QtCore.QObject):
     def __init__(self, tabs, parent=None):
         super().__init__(parent)
@@ -57,6 +58,9 @@ class Commands(PySide6.QtCore.QObject):
             session.rename(" ".join(arguments))
         elif name == "copy" and (output := session.last_output()):
             PySide6.QtGui.QGuiApplication.clipboard().setText(output)
+        elif name == "stop":
+            if not session.kill():
+                return "failed"
         # Or one of the app's own, like the chat's /retry, which its session runs with the text after the name, and says
         # whether it could.
         elif name in ("rename", "copy") or not session.command(name, text[1 + len(name) :].strip()):

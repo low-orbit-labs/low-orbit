@@ -297,10 +297,13 @@ class Session(PySide6.QtCore.QObject):
         if self._output is not None:
             self._shell.write(terminal.keys.encode(key, modifiers, text, self._output.application_keys))
 
-    @PySide6.QtCore.Slot()
+    # Interrupts the running command, and gives whether one was running.
+    @PySide6.QtCore.Slot(result=bool)
     def kill(self):
-        if self._running is not None:
-            self._shell.kill()
+        if self._running is None:
+            return False
+        self._shell.kill()
+        return True
 
     def _start_block(self):
         self._running = self._queued.popleft() if self._queued else None

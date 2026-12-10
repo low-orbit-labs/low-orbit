@@ -357,10 +357,13 @@ class Session(PySide6.QtCore.QObject):
         else:
             self._refill(self._stop())
 
-    # The stop button stops a reply, keeping what came of it, and puts the messages waiting for it back in the input.
-    @PySide6.QtCore.Slot()
+    # The stop button stops a reply, keeping what came of it, and puts the messages waiting for it back in the input. It
+    # gives whether a reply or compacting was going.
+    @PySide6.QtCore.Slot(result=bool)
     def kill(self):
+        busy = self.busy
         self._refill(self._stop())
+        return busy
 
     # A message's or a reply's button was clicked, on the turn at row.
     @PySide6.QtCore.Slot(str, int)
