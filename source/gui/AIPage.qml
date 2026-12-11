@@ -10,7 +10,7 @@ PageView {
     property url models
     title: "AI"
 
-    Section {
+    PageSection {
         title: "Default models"
 
         Repeater {
@@ -42,8 +42,7 @@ PageView {
             id: picker
         }
 
-        // What hears voice input: one of Whisper's models, downloaded the first time it's used, or a provider set up
-        // below.
+        // What hears voice input: Whisper, or a provider set up below.
         RowLayout {
             Layout.fillWidth: true
 
@@ -64,13 +63,6 @@ PageView {
             id: speechPicker
         }
 
-        Label {
-            Layout.fillWidth: true
-            visible: Speech.download !== ""
-            text: Speech.download
-            color: Theme.muted
-        }
-
         Loader {
             Layout.fillWidth: true
             visible: item !== null
@@ -84,7 +76,7 @@ PageView {
         source: page.section
     }
 
-    Section {
+    PageSection {
         Repeater {
             model: AI.catalog
 

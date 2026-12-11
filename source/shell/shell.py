@@ -16,7 +16,7 @@ if sys.platform == "win32":
     import psutil
 
 # The shell integration, which zsh starts from: it marks where each command's output starts and ends, and the folder.
-INTEGRATION = pathlib.Path(__file__).parent / "zsh"
+INTEGRATION = pathlib.Path(__file__).parent / "rc" / "zsh"
 
 
 # The environment that starts zsh from the integration, which loads the user's own startup files from where they were.
@@ -28,7 +28,7 @@ def environment():
     }
 
 
-# A shell's name, by its program: zsh, bash or fish, which each have an integration in the folder of that name.
+# A shell's name, by its program: zsh, bash or fish, which each have an integration in rc/<name>.
 def kind(program):
     name = pathlib.Path(program).name
     return name.lower().removesuffix(".exe") if sys.platform == "win32" else name
@@ -50,7 +50,7 @@ def default():
 
 # The command line and environment that start a shell from its integration.
 def startup(program):
-    folder = pathlib.Path(__file__).parent
+    folder = pathlib.Path(__file__).parent / "rc"
     variables = os.environ | {"TERM": "xterm-256color"}
     match kind(program):
         case "bash":

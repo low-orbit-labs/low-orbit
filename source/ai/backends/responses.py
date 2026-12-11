@@ -1,7 +1,10 @@
 import base64
 import json
+import re
 
-import ai.exchange
+import openai
+
+import ai.backends.exchange
 import ai.llm
 
 
@@ -9,7 +12,7 @@ import ai.llm
 # draw on in their text.
 def ask(request, reply):
     def content(message):
-        text, files = ai.exchange.split(message)
+        text, files = ai.backends.exchange.split(message)
         parts = []
         for file in files:
             url = f"data:{file['type']};base64,{base64.b64encode(file['data']).decode()}"
@@ -119,8 +122,35 @@ def ask(request, reply):
                 reply.native = {"provider": request.provider, "model": request.model, "items": items}
                 if event.type == "response.completed":
                     reply.calls.extend(
-                        {"id": item.call_id, "name": item.name, "arguments": ai.exchange.parsed(item.arguments)}
+                        {
+                            "id": item.call_id,
+                            "name": item.name,
+                            "arguments": ai.backends.exchange.parsed(item.arguments),
+                        }
                         for item in output
                         if item.type == "function_call"
                     )
     return reply.text()
+
+
+# Their APIs don't say which models take an effort, so "default" sends none.
+EFFORTS = ["default", "low", "medium", "high"]
+
+
+def client(key, url):
+    return openai.OpenAI(api_key=key, base_url=url, timeout=60.0)
+
+
+def models(client):
+    # OpenAI and xAI list every model, including those for images, speech and embeddings, and dated copies.
+    unusable = re.compile(
+        r"audio|realtime|tts|transcribe|whisper|image|dall-e|sora|embed|moderation|search|computer-use|"
+        r"codex|instruct|davinci|babbage|-pro\b|-\d{4}-\d{2}-\d{2}$"
+    )
+    listed = sorted(client.models.list(), key=lambda model: getattr(model, "created", 0) or 0, reverse=True)
+    # They don't say which models can search; one that can't fails when it's asked to.
+    return [
+        {"id": model.id, "name": model.id, "efforts": EFFORTS, "adaptive": False, "search": True}
+        for model in listed
+        if not unusable.search(model.id)
+    ]

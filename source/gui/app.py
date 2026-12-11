@@ -5,13 +5,14 @@ import PySide6.QtCore
 import PySide6.QtGui
 import PySide6.QtQml
 
-import ai.providers
-import ai.speech
+import ai.backendaccounts
+import ai.backendchoice
+import ai.backends.router
+import ai.inputspeech
 import gui.clipboard
 import gui.code
 import gui.commands
 import gui.editing
-import gui.folders
 import gui.font
 import gui.keybindings
 import gui.qml
@@ -21,11 +22,12 @@ import gui.sounds
 import gui.tabs
 import gui.theme
 import gui.voice
+import places
 
 
-# Runs an app. Its folder holds its own QML: Start.qml, and optionally StatusPopups.qml, AISection.qml, AIModels.qml
+# Runs an app. Its folder holds its own QML: Start.qml, and optionally StatusPopups.qml, Popups.qml, AISection.qml, AIModels.qml
 # and SettingsSection.qml. Tab keys are its keybindings that open a tab with a target, each as (label, default keys, target)
-# by its action, and popup keys those that open or close a status bar popup, each as (label, default keys, popup). Setup is called with the settings and providers before any tab opens, and quitting with the tabs'
+# by its action, and popup keys those that open or close a status bar popup, each as (label, default keys, popup). Setup is called with the settings and accounts before any tab opens, and quitting with the tabs'
 # sessions as the app quits. Command keys are the default keys of its meta-commands that have any, like the chat's /read,
 # by name.
 def run(
@@ -53,8 +55,8 @@ def run(
     app.setWindowIcon(PySide6.QtGui.QIcon(str(assets / "icon.svg")))
 
     # All the apps share one settings file. The terminal once had its own.
-    path = gui.folders.CONFIG / "settings.toml"
-    old = gui.folders.CONFIG.with_name("low-orbit-terminal") / "settings.toml"
+    path = places.CONFIG / "settings.toml"
+    old = places.CONFIG.with_name("low-orbit-terminal") / "settings.toml"
     if old.exists() and not path.exists():
         path.parent.mkdir(parents=True, exist_ok=True)
         old.replace(path)
@@ -66,20 +68,18 @@ def run(
     PySide6.QtQml.qmlRegisterSingletonInstance(gui.theme.Theme, "gui", 1, 0, "Theme", theme)
     fonts = gui.font.Fonts(settings, app)
     PySide6.QtQml.qmlRegisterSingletonInstance(gui.font.Fonts, "gui", 1, 0, "Fonts", fonts)
-    keybindings = gui.keybindings.Keybindings(settings, app)
-    PySide6.QtQml.qmlRegisterSingletonInstance(gui.keybindings.Keybindings, "gui", 1, 0, "Keybindings", keybindings)
     editing = gui.editing.Editing(app)
     PySide6.QtQml.qmlRegisterSingletonInstance(gui.editing.Editing, "gui", 1, 0, "Editing", editing)
-    providers = ai.providers.Providers(settings, app_id, assistant, app)
-    PySide6.QtQml.qmlRegisterSingletonInstance(ai.providers.Providers, "gui", 1, 0, "AI", providers)
+    accounts = ai.backendaccounts.Accounts(settings, app_id, assistant, app)
+    PySide6.QtQml.qmlRegisterSingletonInstance(ai.backendaccounts.Accounts, "gui", 1, 0, "AI", accounts)
     clipboard = gui.clipboard.Clipboard(app)
     PySide6.QtQml.qmlRegisterSingletonInstance(gui.clipboard.Clipboard, "gui", 1, 0, "Clipboard", clipboard)
     glyphs = gui.font.Glyphs(app)
     PySide6.QtQml.qmlRegisterSingletonInstance(gui.font.Glyphs, "gui", 1, 0, "Glyphs", glyphs)
     sounds = gui.sounds.Sounds(settings, app)
     PySide6.QtQml.qmlRegisterSingletonInstance(gui.sounds.Sounds, "gui", 1, 0, "Sounds", sounds)
-    speech = ai.speech.Speech(settings, providers, app)
-    PySide6.QtQml.qmlRegisterSingletonInstance(ai.speech.Speech, "gui", 1, 0, "Speech", speech)
+    speech = ai.inputspeech.Speech(settings, accounts, app)
+    PySide6.QtQml.qmlRegisterSingletonInstance(ai.inputspeech.Speech, "gui", 1, 0, "Speech", speech)
     voice = gui.voice.Voice(speech, app)
     PySide6.QtQml.qmlRegisterSingletonInstance(gui.voice.Voice, "gui", 1, 0, "Voice", voice)
     PySide6.QtQml.qmlRegisterType(gui.search.Search, "gui", 1, 0, "Search")
@@ -87,25 +87,23 @@ def run(
     PySide6.QtQml.qmlRegisterType(gui.code.CodeBlocks, "gui", 1, 0, "CodeBlocks")
     PySide6.QtQml.qmlRegisterType(gui.commands.Completion, "gui", 1, 0, "CommandCompletion")
     if setup is not None:
-        setup(settings, providers)
+        setup(settings, accounts)
 
     gui.commands.COMMANDS.update(commands or {})
     # Every meta-command can be bound to keys but /close, which Close tab does.
     command_keys = command_keys or {}
-    gui.keybindings.COMMANDS.update(
-        {
-            f"commands.{name}": (f"/{name}", command_keys.get(name, ""))
-            for name in gui.commands.COMMANDS
-            if name != "close"
-        }
-    )
+    bound = {
+        f"commands.{name}": (f"/{name}", command_keys.get(name, ""))
+        for name in gui.commands.COMMANDS
+        if name != "close"
+    }
     tab_keys = tab_keys or {}
     popup_keys = popup_keys or {}
-    gui.keybindings.ACTIONS.update(
-        {action: (label, keys) for action, (label, keys, _) in (tab_keys | popup_keys).items()}
-    )
+    actions = {action: (label, keys) for action, (label, keys, _) in (tab_keys | popup_keys).items()}
+    keybindings = gui.keybindings.Keybindings(settings, actions, bound, app)
+    PySide6.QtQml.qmlRegisterSingletonInstance(gui.keybindings.Keybindings, "gui", 1, 0, "Keybindings", keybindings)
 
-    tabs = gui.tabs.Tabs(lambda target, parent: new_session(target, theme, fonts, providers, parent), targets)
+    tabs = gui.tabs.Tabs(lambda target, parent: new_session(target, theme, fonts, accounts, parent), targets, sounds)
     commands = gui.commands.Commands(tabs, sounds, app)
     PySide6.QtQml.qmlRegisterSingletonInstance(gui.commands.Commands, "gui", 1, 0, "Commands", commands)
 
@@ -118,6 +116,7 @@ def run(
     parts = {
         "start": "Start.qml",
         "statusPopups": "StatusPopups.qml",
+        "popups": "Popups.qml",
         "aiSection": "AISection.qml",
         "aiModels": "AIModels.qml",
         "settingsSection": "SettingsSection.qml",

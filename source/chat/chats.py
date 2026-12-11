@@ -7,11 +7,11 @@ import secrets
 import PySide6.QtCore
 
 import ai.attachments
-import gui.folders
 import gui.saved
 import gui.status
+import places
 
-FOLDER = gui.folders.DATA / "chats"
+FOLDER = places.DATA / "chats"
 # An attachment's id, which its file in its chat's folder is named: a hash of what's in it, and its kind's suffix.
 ATTACHMENT_ID = re.compile(r"[0-9a-f]{64}\.[a-z]+")
 
@@ -80,13 +80,13 @@ class Chats(gui.saved.Saved):
             if all(word in self._texts[path] for word in words)
         ]
         if words:
-            return rows or [gui.status.popup_row("note", "No chats match.", style="muted")]
+            return rows or [gui.status.row("note", "No chats match.", style="muted")]
         if len(self._pinned) < len(self._names):
             text = "Delete all but the pinned" if self._pinned else "Delete all"
             question = "Delete every chat that isn't pinned?" if self._pinned else "Delete every chat?"
             confirm = {"text": question, "button": "Delete all"}
             # Codicons' trash.
-            rows.append(gui.status.popup_row("item", text, "\uea81", "red", action="delete_all", confirm=confirm))
+            rows.append(gui.status.row("item", text, "\uea81", "red", action="delete_all", confirm=confirm))
         return rows
 
     # Keeps an incognito chat for a new tab to open, and gives the target that opens it. Its attachments are held, so

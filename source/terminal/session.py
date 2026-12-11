@@ -52,7 +52,7 @@ class Session(PySide6.QtCore.QObject):
     # A command's exit status when it ends, unless it ended as a program you work in, like python or vim.
     finished = PySide6.QtCore.Signal(int)
 
-    def __init__(self, directory, apps, theme, providers, parent=None):
+    def __init__(self, directory, apps, theme, accounts, parent=None):
         super().__init__(parent)
         self._apps = apps
         # The tab is named for the shell's folder until /rename gives it a name.
@@ -85,7 +85,7 @@ class Session(PySide6.QtCore.QObject):
             "Reply with only the command: no explanation, no comments and no code fences."
         )
         # The tab's own model, which the status bar's picker changes.
-        self._choice = providers.tab_choice(self)
+        self._choice = accounts.tab_choice(self)
         self._llm = ai.llm.LLM(self._choice, instructions, self)
         self._llm.answered.connect(self._show_answer)
         self._llm.failed.connect(self._show_failure)
@@ -199,11 +199,6 @@ class Session(PySide6.QtCore.QObject):
     @PySide6.QtCore.Property(str, notify=mode_changed)
     def mode_style(self):
         return {"Staged": "accent3", "Failed": "red"}.get(self._mode, "accent2")
-
-    # The mode breathes while the AI is thinking.
-    @PySide6.QtCore.Property(bool, notify=mode_changed)
-    def mode_pulsing(self):
-        return self._mode == "Thinking"
 
     @PySide6.QtCore.Property(PySide6.QtCore.QObject, notify=mode_changed)
     def history(self):

@@ -6,19 +6,21 @@ import QtQuick.Layouts
 // steps up to the match before, as terminals search back from the newest output, and Shift+Enter steps down.
 Popup {
     id: bar
-    required property var search
-    readonly property alias text: field.text
+    // The tab that shows, or null for a page, like Settings, with no text to find. Each tab keeps whether the bar is
+    // open for it, and its text there, for when the tab comes back.
+    property Item tab: null
+    readonly property var search: tab ? tab.matches : null
+    readonly property int count: search ? search.count : 0
     readonly property bool focused: field.activeFocus
-    // Whether it's open in its tab, which it stays while another tab shows, for when its tab comes back.
-    property bool shown: false
     x: parent ? parent.width - width : 0
     y: parent ? parent.height : 0
     padding: 4
     closePolicy: Popup.NoAutoClose
+    visible: !!tab && tab.finding
+    onTabChanged: field.text = tab ? tab.findText : ""
 
-    // Opens it, or with it open, selects its text to type over.
-    function show() {
-        shown = true;
+    // Selects its text to type over, and takes the keys.
+    function take() {
         field.selectAll();
         field.forceActiveFocus();
     }
@@ -44,16 +46,17 @@ Popup {
     RowLayout {
         spacing: 2
 
-        FindField {
+        Field {
             id: field
             Layout.preferredWidth: 220
+            onTextChanged: if (bar.tab) bar.tab.findText = text
 
             Keys.onPressed: event => {
                 if (event.key === Qt.Key_Return || event.key === Qt.Key_Enter) {
                     bar.search.step(event.modifiers & Qt.ShiftModifier ? 1 : -1);
                     event.accepted = true;
                 } else if (event.key === Qt.Key_Escape) {
-                    bar.shown = false;
+                    bar.tab.finding = false;
                     event.accepted = true;
                 }
             }
@@ -66,8 +69,8 @@ Popup {
             Layout.rightMargin: 4
             Layout.minimumWidth: noResults.advanceWidth
             horizontalAlignment: Text.AlignHCenter
-            text: field.text === "" ? "" : bar.search.count === 0 ? noResults.text : `${bar.search.index + 1} of ${bar.search.count}`
-            color: bar.search.count === 0 ? Theme.red : Theme.muted
+            text: field.text === "" ? "" : bar.count === 0 ? noResults.text : `${bar.search.index + 1} of ${bar.count}`
+            color: bar.count === 0 ? Theme.red : Theme.muted
 
             TextMetrics {
                 id: noResults
@@ -79,19 +82,19 @@ Popup {
         // Codicons' arrow-up, arrow-down and close.
         BarButton {
             text: ""
-            enabled: bar.search.count > 0
+            enabled: bar.count > 0
             onClicked: bar.search.step(-1)
         }
 
         BarButton {
             text: ""
-            enabled: bar.search.count > 0
+            enabled: bar.count > 0
             onClicked: bar.search.step(1)
         }
 
         BarButton {
             text: ""
-            onClicked: bar.shown = false
+            onClicked: bar.tab.finding = false
         }
     }
 }

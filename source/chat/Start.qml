@@ -57,7 +57,7 @@ Item {
                 anchors.margins: 4
                 spacing: 4
 
-                FindField {
+                Field {
                     id: search
                     Layout.fillWidth: true
                     KeyNavigation.up: newChat
@@ -69,7 +69,7 @@ Item {
                     }
                 }
 
-                PopupList {
+                RowList {
                     id: saved
                     above: search
                     rows: {

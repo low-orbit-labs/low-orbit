@@ -5,9 +5,9 @@ def segment(icon, text, style, action=""):
     return {"icon": icon, "text": text, "style": style, "action": action}
 
 
-# A row of a status bar popup: a "heading", a "note" or an "item". Style names a theme color; expanded is a tree
-# folder's, None for none. Anything extra is passed back when it's clicked.
-def popup_row(kind, text, icon="", style="", chosen=False, current=False, depth=0, expanded=None, **extra):
+# A row of a list, like a status bar popup's or a start page's: a "heading", a "note" or an "item". Style names a theme
+# color; expanded is a tree folder's, None for none. Anything extra is passed back when it's clicked.
+def row(kind, text, icon="", style="", chosen=False, current=False, depth=0, expanded=None, **extra):
     return {
         "kind": kind,
         "text": text,

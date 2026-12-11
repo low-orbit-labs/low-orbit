@@ -15,7 +15,7 @@ import terminal.session
 
 def main():
     parser = argparse.ArgumentParser(
-        prog="low-orbit-terminal", description="A terminal that shows commands and their output in boxes."
+        prog="lo-terminal", description="A terminal that shows commands and their output in boxes."
     )
     parser.add_argument(
         "directory",
@@ -31,16 +31,16 @@ def main():
 
     # A tab opens in the folder it's given, or else the home folder. One opened from a tab on another machine logs in to
     # it the same way, and goes on there.
-    def new_session(target, theme, fonts, providers, parent):
+    def new_session(target, theme, fonts, accounts, parent):
         directory = pathlib.Path(target.toLocalFile()) if target.isLocalFile() else pathlib.Path.home()
-        session = terminal.session.Session(directory, made["apps"], theme, providers, parent)
+        session = terminal.session.Session(directory, made["apps"], theme, accounts, parent)
         if target.scheme() == "ssh":
             encoded = target.path(PySide6.QtCore.QUrl.ComponentFormattingOption.FullyEncoded)
             with contextlib.suppress(OSError, ValueError):
                 session.ssh(shlex.split(urllib.parse.unquote(encoded)))
         return session
 
-    def setup(settings, providers):
+    def setup(settings, accounts):
         apps = terminal.apps.Apps(settings)
         PySide6.QtQml.qmlRegisterSingletonInstance(terminal.apps.Apps, "terminal", 1, 0, "Apps", apps)
         made.update(apps=apps)

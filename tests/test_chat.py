@@ -1,15 +1,15 @@
 import json
 
+import fakes
 import pytest
 
+import ai.backends.kokoro
+import ai.outputspeech
 import chat.chats
-import chat.kokoro
 import chat.session
-import chat.speaker
 import gui.commands
 import gui.settings
 import gui.sounds
-import test_harness
 
 
 @pytest.fixture
@@ -19,13 +19,13 @@ def chats(tmp_path, monkeypatch):
 
 
 def start(qtbot, chats, answers):
-    providers = test_harness.Providers(answers)
-    speaker = chat.speaker.Speaker(test_harness.Settings({}), providers)
-    session = chat.session.Session(chats, speaker, None, test_harness.Theme(), test_harness.Fonts(), providers)
-    return session, providers
+    accounts = fakes.Accounts(answers)
+    speaker = ai.outputspeech.Speaker(fakes.Settings({}), accounts, gui.sounds.Player())
+    session = chat.session.Session(chats, speaker, None, fakes.Theme(), fakes.Fonts(), accounts)
+    return session, accounts
 
 
-# Kokoro, the voice the chat reads with until another is picked, keeping what it's asked to say, and playing nothing,
+# Kokoro, which the chat reads with until another is picked, keeping what it's asked to say, and playing nothing,
 # at once.
 @pytest.fixture
 def said(monkeypatch):
@@ -35,7 +35,7 @@ def said(monkeypatch):
         texts.append(text)
         return b"\0\0", 24000
 
-    monkeypatch.setattr(chat.kokoro.Kokoro, "saying", lambda kokoro, voice: say)
+    monkeypatch.setattr(ai.backends.kokoro.Kokoro, "saying", lambda kokoro, voice: say)
     monkeypatch.setattr(gui.sounds.Player, "play", lambda player, pcm, rate: player.finished.emit())
     return texts
 
@@ -46,7 +46,7 @@ def send(qtbot, session, text):
 
 
 def test_a_chat_is_named_counted_and_saved(qtbot, chats):
-    session, providers = start(qtbot, chats, [test_harness.reply("Hello.", tokens=7)])
+    session, accounts = start(qtbot, chats, [fakes.reply("Hello.", tokens=7)])
     send(qtbot, session, "Hi")
     qtbot.waitUntil(lambda: session.name == "A title", timeout=5000)
     saved = json.loads(next(chat.chats.FOLDER.glob("*.json")).read_text())
@@ -56,22 +56,22 @@ def test_a_chat_is_named_counted_and_saved(qtbot, chats):
 
 
 def test_compacting_by_command_and_by_itself(qtbot, chats):
-    session, providers = start(qtbot, chats, [test_harness.reply("One."), test_harness.reply("Two.", tokens=200_000)])
+    session, accounts = start(qtbot, chats, [fakes.reply("One."), fakes.reply("Two.", tokens=200_000)])
     send(qtbot, session, "First")
     assert session.command("compact", "")
     qtbot.waitUntil(lambda: session._compactor.summary == {"text": "A title", "turns": 1}, timeout=5000)
     assert not session.command("compact", "")
     send(qtbot, session, "Second")
-    assert "compacted to this summary:\n\nA title" in providers.choice.instructions[-1]
-    assert [message["content"] for message in providers.choice.asked[-1]] == ["Second"]
-    providers.choice.answers.append(test_harness.reply("Three."))
+    assert "compacted to this summary:\n\nA title" in accounts.choice.instructions[-1]
+    assert [message["content"] for message in accounts.choice.asked[-1]] == ["Second"]
+    accounts.choice.answers.append(fakes.reply("Three."))
     send(qtbot, session, "Third")
     assert session._compactor.summary["turns"] == 2
-    assert [message["content"] for message in providers.choice.asked[-1]] == ["Third"]
+    assert [message["content"] for message in accounts.choice.asked[-1]] == ["Third"]
 
 
 def test_attachments_go_with_the_next_message(qtbot, chats, tmp_path):
-    session, providers = start(qtbot, chats, [test_harness.reply("Read.")])
+    session, accounts = start(qtbot, chats, [fakes.reply("Read.")])
     note = tmp_path / "note.txt"
     note.write_text("Remember this.")
     session.attach([note.as_uri(), "https://example.com/a.txt"])
@@ -81,13 +81,11 @@ def test_attachments_go_with_the_next_message(qtbot, chats, tmp_path):
     session.attach([note.as_uri()])
     send(qtbot, session, "")
     assert session.attachments == []
-    assert "Remember this." in str(providers.choice.asked[-1])
+    assert "Remember this." in str(accounts.choice.asked[-1])
 
 
 def test_replies_are_read_aloud(qtbot, chats, said):
-    session, _ = start(
-        qtbot, chats, [test_harness.reply("# Hi\n\nOne. Two.\n\n```\ncode\n```"), test_harness.reply("Three.")]
-    )
+    session, _ = start(qtbot, chats, [fakes.reply("# Hi\n\nOne. Two.\n\n```\ncode\n```"), fakes.reply("Three.")])
     # Nothing has replied yet.
     assert not session.command("read", "")
     assert session.command("voice", "")
@@ -128,16 +126,16 @@ def test_meta_commands_the_app_hasnt_got_are_kept(qtbot, chats, tmp_path):
     assert "nonsense" not in gui.commands.COMMANDS
     assert commands.run(session, "/nonsense") == "failed"
     assert commands.run(session, "/nonsense with words") == "failed"
-    assert commands.run(session, "/usr/bin/ls -l") == ""
-    assert commands.run(session, "/tmp is full") == ""
+    assert commands.run(session, "/usr/bin/ls -l") == "other"
+    assert commands.run(session, "/tmp is full") == "other"
     assert commands.run(session, "/rename A name") == "done"
     assert session.blocks.rowCount() == 0
 
 
-# Kokoro reads aloud until another voice is picked, and a voice it no longer has is its default.
-def test_kokoro_is_the_voice_until_another_is_picked(qtbot, tmp_path):
+# Kokoro reads aloud until another is picked, and a voice of its that it no longer has is its default.
+def test_kokoro_reads_until_another_is_picked(qtbot, tmp_path):
     settings = gui.settings.Settings(tmp_path / "settings.toml", "chat")
-    speaker = chat.speaker.Speaker(settings, test_harness.Providers([]))
+    speaker = ai.outputspeech.Speaker(settings, fakes.Accounts([]), gui.sounds.Player())
     assert speaker.summary == "Kokoro · Heart"
     speaker.choose_voice("bm_george")
     assert speaker.summary == "Kokoro · George"

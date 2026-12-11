@@ -177,7 +177,7 @@ class Status(PySide6.QtCore.QObject):
     # the input, as an @ include. git gives paths from the repository's top, which may be above the workspace.
     @PySide6.QtCore.Property(list, notify=changes_changed)
     def changes(self):
-        row = gui.status.popup_row
+        row = gui.status.row
         styles = {"Conflicts": "red", "Staged": "green", "Changes": "yellow", "Untracked": "muted"}
         paths = self._session.changed_files
         rows = []
@@ -208,13 +208,13 @@ class Status(PySide6.QtCore.QObject):
             )
         else:
             text = "Commands run in a sandbox."
-        return [gui.status.popup_row("note", text)]
+        return [gui.status.row("note", text)]
 
     # The folders added, each with a button that removes it.
     @PySide6.QtCore.Property(list, notify=left_changed)
     def folders(self):
         return [
-            gui.status.popup_row(
+            gui.status.row(
                 "item",
                 harness.sessions.shown(folder),
                 FOLDER_ICON,
@@ -231,14 +231,15 @@ class Status(PySide6.QtCore.QObject):
     def commands(self):
         running = self._commands.running
         if not running:
-            return [gui.status.popup_row("note", "No command is running.", style="muted")]
+            return [gui.status.row("note", "No command is running.", style="muted")]
         kill = {"name": "kill", "icon": "\uead7", "tip": "Kill"}
         rows = []
-        for step in running:
+        for run in running:
+            step = run.step
             typed = " ".join(step["arguments"]["command"].split())
             name = step.get("label") or (typed if len(typed) <= 60 else typed[:59] + "…")
-            took = gui.response_blocks.duration(time.monotonic() - step["started"])
-            row = gui.status.popup_row(
+            took = gui.response_blocks.duration(time.monotonic() - run.started)
+            row = gui.status.row(
                 "item", name, harness.transcript.TERMINAL_ICON, "green", target=step["id"], buttons=[kill], detail=took
             )
             rows.append(row)
@@ -250,7 +251,7 @@ class Status(PySide6.QtCore.QObject):
     def subagents(self):
         working = self._subagents.working
         if not working:
-            return [gui.status.popup_row("note", "No subagent is working.", style="muted")]
+            return [gui.status.row("note", "No subagent is working.", style="muted")]
         stop = {"name": "stop_subagent", "icon": "\uead7", "tip": "Stop"}
         rows = []
         for subagent in working:
@@ -259,7 +260,7 @@ class Status(PySide6.QtCore.QObject):
             target = subagent.target.toString()
             took = gui.response_blocks.duration(time.monotonic() - subagent.asked)
             detail = f"{took} · {gui.status.count(subagent.tokens)} tokens"
-            row = gui.status.popup_row(
+            row = gui.status.row(
                 "item", text, harness.transcript.SUBAGENT_ICON, style, target=target, buttons=[stop], detail=detail
             )
             rows.append(row)

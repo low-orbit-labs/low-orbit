@@ -70,8 +70,9 @@ def changed(turn, path, before, after):
     turn["changes"].setdefault(path, {"before": before})["after"] = after
 
 
-# A call as a line in its reply, as (text, style, href): red if it failed, yellow while it waits to be allowed.
-def line(step, files, subagents):
+# A call as a line in its reply, as (text, style, href): red if it failed, yellow while it waits to be allowed. Printed
+# and preview are as details takes them.
+def line(step, subagents, printed=None, preview=None):
     arguments = step["arguments"] or {}
     state = step["state"]
     command = " ".join(str(arguments.get("command", "")).split())
@@ -142,18 +143,19 @@ def line(step, files, subagents):
     elif step.get("artifact"):
         href = pathlib.Path(step["artifact"]).as_uri()
     else:
-        href = f"action:details:{step['id']}" if details(step, files) else ""
+        href = f"action:details:{step['id']}" if details(step, printed, preview) else ""
     return f"{icon} {line}", style, href
 
 
-# What a call's line shows when it's clicked, as Markdown, or "" for nothing.
-def details(step, files):
+# What a call's line shows when it's clicked, as Markdown, or "" for nothing. Printed is what its command has printed so
+# far, if that's known; preview is what a call waiting to be allowed would change, as a diff.
+def details(step, printed=None, preview=None):
     arguments = step["arguments"] or {}
     name = step["name"]
     if name in harness.tools.EDITING:
         diff = step.get("diff")
         if diff is None and step["state"] == "asking":
-            diff = harness.tools.preview(files, name, arguments)
+            diff = preview
         if not diff:
             return ""
         lines = diff.split("\n")
@@ -161,10 +163,10 @@ def details(step, files):
     if name == "run":
         if step["state"] == "asking":
             return fenced(str(arguments.get("command", "")), "sh")
-        printed = plain(step["data"]) if "data" in step else step["content"]
-        if not printed.strip():
+        text = step["content"] if printed is None else plain(printed)
+        if not text.strip():
             return ""
-        return fenced("\n".join(printed.split("\n")[-DETAIL_LINES:]))
+        return fenced("\n".join(text.split("\n")[-DETAIL_LINES:]))
     if name == "task":
         return step.get("reply") or ""
     # A memory saved shows what it holds now.

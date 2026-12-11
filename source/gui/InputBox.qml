@@ -14,10 +14,6 @@ TextArea {
     // accent2 if it gives none.
     property string modeStyle: ""
     readonly property color modeColor: modeStyle !== "" ? Theme[modeStyle] ?? Theme.color(modeStyle) : Theme.accent2
-    // Whether the mode breathes slowly, like the terminal's while its AI is thinking.
-    property bool modePulsing: false
-    // How strongly the mode shows, which changes as it breathes.
-    property real pulse: 1
     // Outlined red while it holds a meta-command that couldn't be done, until it's changed.
     property bool rejected: false
     // Edits, like delete line, by the keys set for them on the Keybindings page; kept here, so a key press doesn't
@@ -44,7 +40,7 @@ TextArea {
     background: Rectangle {
         color: Theme.base
         // The default mode keeps to the plain border; others are dimmed, so they show the mode without drawing the eye.
-        border.color: input.rejected ? Theme.red : input.mode === "" ? Theme.border : Qt.rgba(input.modeColor.r, input.modeColor.g, input.modeColor.b, 0.5 * input.pulse)
+        border.color: input.rejected ? Theme.red : input.mode === "" ? Theme.border : Qt.rgba(input.modeColor.r, input.modeColor.g, input.modeColor.b, 0.5)
         radius: 12
     }
 
@@ -84,14 +80,6 @@ TextArea {
         }
     }
 
-    SequentialAnimation on pulse {
-        running: input.modePulsing
-        loops: Animation.Infinite
-        onRunningChanged: if (!running) input.pulse = 1
-        NumberAnimation { to: 0.4; duration: 3000; easing.type: Easing.InOutSine }
-        NumberAnimation { to: 1; duration: 3000; easing.type: Easing.InOutSine }
-    }
-
     // Sits on the bottom border, cutting it like a legend, with its text aligned to the input's.
     Label {
         id: modeLabel
@@ -101,8 +89,7 @@ TextArea {
         rightPadding: 4
         visible: input.mode !== ""
         text: input.mode
-        // Only the text fades, so the backing still cuts the border.
-        color: Qt.rgba(input.modeColor.r, input.modeColor.g, input.modeColor.b, input.pulse)
+        color: input.modeColor
         font.bold: true
         background: Rectangle {
             color: Theme.base

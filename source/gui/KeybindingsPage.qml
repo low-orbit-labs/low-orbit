@@ -11,7 +11,7 @@ PageView {
     Repeater {
         model: Keybindings.sections
 
-        Section {
+        PageSection {
             id: section
             required property var modelData
             title: modelData.title

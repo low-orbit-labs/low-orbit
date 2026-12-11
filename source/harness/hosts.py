@@ -41,11 +41,9 @@ class Hosts(PySide6.QtCore.QObject):
         for arguments in shell.ssh.connections():
             user, server = shell.ssh.fields(arguments)
             # Font Awesome's globe.
-            rows.append(
-                gui.status.popup_row("item", shell.ssh.shown(arguments), "", "yellow", user=user, server=server)
-            )
+            rows.append(gui.status.row("item", shell.ssh.shown(arguments), "", "yellow", user=user, server=server))
         # Codicons' add.
-        return [*rows, gui.status.popup_row("item", "New connection", "", "muted", new=True)]
+        return [*rows, gui.status.row("item", "New connection", "", "muted", new=True)]
 
     # A recent folder's target, as the login box's user, server and folder.
     @PySide6.QtCore.Slot(str, result="QVariantMap")

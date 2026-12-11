@@ -92,7 +92,7 @@ def run(folder, name, arguments):
 
     if name == "recall":
         content = search(folder, get("query", ""))
-        return {"content": content, "output": content, "changed": None}
+        return {"content": content, "changed": None}
     given = get("name").strip().removesuffix(".md")
     if not given or given.startswith(".") or "/" in given or "\0" in given or len(given) > 100:
         raise harness.files.ToolError(
@@ -102,14 +102,14 @@ def run(folder, name, arguments):
     try:
         if name == "remember":
             text = path.read_text(encoding="utf-8", errors="replace")
-            return {"content": text or "(It's empty.)", "output": text, "changed": None}
+            return {"content": text or "(It's empty.)", "changed": None}
         if name == "memorize":
             folder.mkdir(parents=True, exist_ok=True)
             path.write_text(get("content"), encoding="utf-8")
-            return {"content": f"Saved {given}.", "output": "", "changed": None}
+            return {"content": f"Saved {given}.", "changed": None}
         if name == "forget":
             path.unlink()
-            return {"content": f"Deleted {given}.", "output": "", "changed": None}
+            return {"content": f"Deleted {given}.", "changed": None}
     except FileNotFoundError:
         raise harness.files.ToolError(f"There's no memory named {given}. Find them with recall.") from None
     except OSError as error:

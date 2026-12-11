@@ -42,14 +42,14 @@ class Commands(PySide6.QtCore.QObject):
         self._tabs = tabs
         self._sounds = sounds
 
-    # Runs the text if it's a meta-command, which says nothing, but only acts. Gives "" if it isn't one; "failed" if it
+    # Runs the text if it's a meta-command, which says nothing, but only acts. Gives "other" if it isn't one; "failed" if it
     # couldn't be done, like /rename with no name, or only looks like one the app doesn't have, like /voice outside the
     # chat, which the tab keeps to fix; or else "done".
     @PySide6.QtCore.Slot(PySide6.QtCore.QObject, str, result=str)
     def run(self, session, text):
         text = text.strip()
         if name_span(text) is None:
-            return "" if named(text) is None else "failed"
+            return "other" if named(text) is None else "failed"
         session.history.add(text)
         return self._run(session, text)
 
@@ -67,6 +67,7 @@ class Commands(PySide6.QtCore.QObject):
         if name == "clear":
             session.clear()
         elif name == "close":
+            self._sounds.play("closed")
             # Later, so the tab isn't removed while the key that submitted this is still being handled.
             PySide6.QtCore.QTimer.singleShot(0, lambda: self._tabs.close(self._tabs.sessions.index(session)))
         elif name == "rename" and arguments:

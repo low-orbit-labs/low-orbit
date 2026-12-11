@@ -2,26 +2,30 @@ import os
 import pathlib
 import subprocess
 
+import fakes
 import PySide6.QtCore
 import pytest
-import test_harness
 
 import harness.files
 import harness.hosts
+import harness.prompts
 import harness.sandbox
 import harness.session
 import harness.sessions
 import shell.ssh
 import terminal.status
 
-# The harness tests' folders, kept out of the user's own.
-places = test_harness.places
-
 # Stands in for ssh: runs the remote command with sh, as the machine's own shell would, in a home of its own, with none
-# of this machine's zsh setup, as a login there has none. The shared login's own commands do nothing.
+# of this machine's zsh setup, as a login there has none. The shared login's own commands do nothing, but its check fails
+# for the destination in FAKE_ENDED.
 FAKE_SSH = """#!/bin/sh
-for argument; do case $argument in -Ocheck|-fN) exit 0 ;; esac; done
 for last; do :; done
+for argument; do
+    case $argument in
+    -Ocheck) [ "$last" != "$FAKE_ENDED" ]; exit ;;
+    -fN) exit 0 ;;
+    esac
+done
 unset ZDOTDIR LOW_ORBIT_ZDOTDIR
 [ -n "$FAKE_PATH" ] && PATH=$FAKE_PATH:$PATH
 HOME=$FAKE_HOME
@@ -93,7 +97,7 @@ def test_instructions_come_from_the_host(tmp_path, host):
     (repository / "AGENTS.md").write_text("Use tabs.")
     (workspace / "CLAUDE.md").write_text("Be brief.")
     host.connect(workspace)
-    told = harness.session.instructions(pathlib.Path(workspace), host)
+    told = harness.prompts.instructions(pathlib.Path(workspace), host)
     assert told.index("Use tabs.") < told.index("Be brief.")
     assert f"Instructions from box:{repository}/AGENTS.md" in told
 
@@ -101,21 +105,21 @@ def test_instructions_come_from_the_host(tmp_path, host):
 # A harness session on the stand-in host, which ran a command and read what it wrote: what the model was told of it.
 def work_on(qtbot, workspace, host, command, mode=None):
     answers = [
-        test_harness.reply("", test_harness.call(1, "run", command=command)),
-        test_harness.reply("", test_harness.call(2, "read_file", path="where.txt")),
-        test_harness.reply("Done."),
+        fakes.reply("", fakes.call(1, "run", command=command)),
+        fakes.reply("", fakes.call(2, "read_file", path="where.txt")),
+        fakes.reply("Done."),
     ]
-    providers = test_harness.Providers(answers)
-    settings = test_harness.Settings({"harness.permissions": "auto"})
+    accounts = fakes.Accounts(answers)
+    settings = fakes.Settings({"harness.permissions": "auto"})
     folder = host.connect(workspace)
     session = harness.session.Session(
         harness.sessions.Sessions(),
         folder,
         None,
         settings,
-        test_harness.Theme(),
-        test_harness.Fonts(),
-        providers,
+        fakes.Theme(),
+        fakes.Fonts(),
+        accounts,
         host=host,
     )
     if mode is not None:
@@ -123,7 +127,7 @@ def work_on(qtbot, workspace, host, command, mode=None):
     with qtbot.waitSignal(session.finished, timeout=30000):
         session.submit("Where are you?")
     session.close()
-    return session, providers.choice
+    return session, accounts.choice
 
 
 def test_the_harness_works_on_a_host_that_cant_sandbox(qtbot, places, host, tmp_path, monkeypatch):
@@ -165,8 +169,13 @@ def test_the_login_box_gives_ssh_its_arguments(qtbot, tmp_path):
     assert shell.ssh.shown(["-p", "2222", "box"]) == "box:2222"
 
 
-def test_connections_last_as_long_as_their_logins(host):
+def test_connections_last_as_long_as_their_logins(host, monkeypatch):
     shell.ssh.remember(["me@box"])
+    shell.ssh.remember(["-p", "2222", "me@gone"])
+    monkeypatch.setenv("FAKE_ENDED", "me@gone")
+    assert shell.ssh.connections() == [["me@box"]]
+    # Once forgotten, it isn't found again, though its machine answers now.
+    monkeypatch.delenv("FAKE_ENDED")
     assert shell.ssh.connections() == [["me@box"]]
 
 

@@ -12,9 +12,10 @@ ApplicationWindow {
     // The app's own view for once every tab is closed, which asks for a tab with its newTab signal. One with a workspace
     // property is given the window's, below, to offer a new tab in.
     required property url start
-    // The app's own popups for its status bars, which their segments open, and its own sections of the AI and Settings
-    // pages; each empty if it has none.
+    // The app's own popups for its status bars, which their segments open, its other popups, like the terminal's for
+    // /ssh, and its own sections of the AI and Settings pages; each empty if it has none.
     required property url statusPopups
+    required property url popups
     required property url aiSection
     // The app's own rows below the AI page's default models, like the chat's voice for reading aloud; empty if it has
     // none.
@@ -46,9 +47,14 @@ ApplicationWindow {
     // New tabs open right of the current one. With no target, one opens what the current tab's session gives for new
     // tabs, like the harness's folder, or with no tab, the window's workspace.
     function newTab(target) {
-        const session = tabBar.currentItem ? tabBar.currentItem.session : null;
-        const opened = target ?? (session ? session.new_tab_target : window.workspace) ?? "";
+        const opened = target ?? (tabBar.currentItem ? window.session?.new_tab_target : window.workspace) ?? "";
         tabBar.currentIndex = window.tabs.add(tabBar.currentIndex + 1, opened);
+    }
+
+    // A tab you close, which sounds, unlike one replaced or one whose session ended.
+    function closeTab(row) {
+        Sounds.play("closed");
+        window.tabs.close(row);
     }
 
     // Opens the target in place of the tab at row, like a start page's once a folder is picked there.
@@ -62,11 +68,18 @@ ApplicationWindow {
         tabBar.currentIndex = window.tabs.open_page(kind, tabBar.currentIndex + 1);
     }
 
-    // Whether the current tab has text to find, which pages, like Settings, don't.
-    readonly property bool findable: !!tabBar.currentItem && !!tabBar.currentItem.session.blocks
+    // The current tab's session, or null on a page, like Settings, which has none, or with no tab.
+    readonly property var session: tabBar.currentItem && tabBar.currentItem.kind === "session" ? tabBar.currentItem.session : null
+    // Whether the window's own keys work there: not while a program you work in, like vim or less, runs, so it gets
+    // them: Ctrl+F pages down in both.
+    readonly property bool keysFree: !!session && !session.interactive
+    // The session's tab that shows, or null on a page or with no tab.
+    property Item tab: null
 
+    // Opens the find bar for the tab, or with it open, selects its text to type over.
     function find() {
-        pages.itemAt(tabBar.currentIndex).find();
+        window.tab.finding = true;
+        findBar.take();
     }
 
     // Text is set for each group, since setting it for all at once would cover the disabled group's, below.
@@ -100,10 +113,10 @@ ApplicationWindow {
             id: titleBar
             Layout.fillWidth: true
             logo: window.logo
-            findable: window.findable
+            findable: !!window.session
             // Only some sessions work in something to show, like the harness's folder, which stays once every tab is
             // closed.
-            location: tabBar.currentItem ? tabBar.currentItem.session.location || "" : window.location
+            location: tabBar.currentItem ? window.session?.location ?? "" : window.location
             onOpenPage: kind => window.openPage(kind)
             onFind: window.find()
         }
@@ -124,8 +137,13 @@ ApplicationWindow {
                 background: null
                 // Closing the first tab while it's current keeps the index, but TabBar doesn't check the tab that takes its
                 // place.
-                onCountChanged: if (currentItem && !currentItem.checked) currentItem.checked = true
+                onCountChanged: {
+                    if (currentItem && !currentItem.checked)
+                        currentItem.checked = true;
+                    window.tabs.show(currentIndex);
+                }
                 onCurrentItemChanged: {
+                    window.tabs.show(currentIndex);
                     const session = currentItem ? currentItem.session : null;
                     if (session && session.location) {
                         window.location = session.location;
@@ -139,9 +157,11 @@ ApplicationWindow {
                     TabButton {
                         id: tabButton
                         required property var session
+                        // "session", or a page's, like "settings".
+                        required property string kind
                         required property int index
                         // The exit status of a command that ended while you were in another tab, until you come back; -1 for none.
-                        property int unseen: -1
+                        required property int unseen
                         // Whether it's the tab shown, by the tab bar's index rather than checked, which can lag behind it,
                         // as when a tab closes.
                         readonly property bool current: tabBar.currentIndex === index
@@ -150,25 +170,6 @@ ApplicationWindow {
                         verticalPadding: 4
                         horizontalPadding: 8
                         focusPolicy: Qt.NoFocus
-                        onCurrentChanged: if (current) unseen = -1
-
-                        // Only sessions that run commands, like the terminal's, say when one ends.
-                        Connections {
-                            target: tabButton.session
-                            ignoreUnknownSignals: true
-
-                            // A failure sounds wherever it is; what's done sounds only while you're not there to see
-                            // it, in another tab or another window.
-                            function onFinished(status) {
-                                // A failure stays until you've seen it, even if a later command succeeds.
-                                if (!tabButton.current && tabButton.unseen <= 0)
-                                    tabButton.unseen = status;
-                                if (status !== 0)
-                                    Sounds.play("failed");
-                                else if (!tabButton.current || !window.active)
-                                    Sounds.play("done");
-                            }
-                        }
 
                         // No fill, only a line between it and the tab before, and lines above and below the current tab.
                         background: Item {
@@ -264,7 +265,7 @@ ApplicationWindow {
                                 text: "×"
                                 padding: 2
                                 focusPolicy: Qt.NoFocus
-                                onClicked: window.tabs.close(tabButton.index)
+                                onClicked: window.closeTab(tabButton.index)
                             }
                         }
                     }
@@ -274,7 +275,7 @@ ApplicationWindow {
             ToolButton {
                 id: newTab
                 // A start page is the new tab already, alone or in a tab.
-                visible: tabBar.count > 0 && tabBar.currentItem?.session.kind !== "start"
+                visible: tabBar.count > 0 && tabBar.currentItem?.kind !== "start"
                 Layout.topMargin: tabBar.topPadding
                 Layout.preferredHeight: tabBar.height - tabBar.topPadding - 4
                 Layout.preferredWidth: Layout.preferredHeight
@@ -327,9 +328,20 @@ ApplicationWindow {
                         roleValue: "session"
 
                         Tab {
-                            focus: StackLayout.isCurrentItem
-                            windowButtons: titleBar.windowButtons
+                            id: page
+                            readonly property bool showing: StackLayout.isCurrentItem
+                            focus: showing
+                            findFocused: showing && findBar.focused
+                            onShowingChanged: {
+                                if (showing)
+                                    window.tab = page;
+                                else if (window.tab === page)
+                                    window.tab = null;
+                            }
+                            Component.onCompleted: if (showing) window.tab = page
+                            Component.onDestruction: if (window.tab === page) window.tab = null
                             statusPopups: window.statusPopups
+                            popups: window.popups
                             onOpenPage: kind => window.openPage(kind)
                             onOpenTab: target => window.newTab(target)
                         }
@@ -380,6 +392,13 @@ ApplicationWindow {
         }
     }
 
+    // Finds text in the tab that shows, dropping from the title bar's buttons.
+    FindBar {
+        id: findBar
+        parent: titleBar.windowButtons
+        tab: window.tab
+    }
+
     // The keys for these are set on the Keybindings page.
     Shortcut {
         sequence: Keybindings.keys.new_tab
@@ -401,54 +420,28 @@ ApplicationWindow {
 
         Shortcut {
             required property string modelData
-            readonly property var session: tabBar.currentItem ? tabBar.currentItem.session : null
             sequence: Keybindings.keys[modelData]
-            enabled: !!session && !!session.history && !session.interactive
-            onActivated: pages.itemAt(tabBar.currentIndex).popup(window.popupActions[modelData])
+            enabled: window.keysFree
+            onActivated: window.tab.popup(window.popupActions[modelData])
         }
     }
 
     Shortcut {
         sequence: Keybindings.keys.close_tab
         enabled: tabBar.count > 0
-        onActivated: window.tabs.close(tabBar.currentIndex)
-    }
-
-    // While you go through the tabs by key, the full title of the one you're on shows under it until the keys rest.
-    ToolTip {
-        id: tabTitle
-        parent: tabBar.currentItem ?? tabBar
-        y: parent.height + 4
-        text: tabBar.currentItem ? tabBar.currentItem.text : ""
-
-        function flash() {
-            open();
-            tabTitleTimer.restart();
-        }
-
-        Timer {
-            id: tabTitleTimer
-            interval: 1200
-            onTriggered: tabTitle.close()
-        }
+        onActivated: window.closeTab(tabBar.currentIndex)
     }
 
     Shortcut {
         sequence: Keybindings.keys.next_tab
         enabled: tabBar.count > 0
-        onActivated: {
-            tabBar.currentIndex = (tabBar.currentIndex + 1) % tabBar.count;
-            tabTitle.flash();
-        }
+        onActivated: tabBar.currentIndex = (tabBar.currentIndex + 1) % tabBar.count
     }
 
     Shortcut {
         sequence: Keybindings.keys.previous_tab
         enabled: tabBar.count > 0
-        onActivated: {
-            tabBar.currentIndex = (tabBar.currentIndex + tabBar.count - 1) % tabBar.count;
-            tabTitle.flash();
-        }
+        onActivated: tabBar.currentIndex = (tabBar.currentIndex + tabBar.count - 1) % tabBar.count
     }
 
     Shortcut {
@@ -461,35 +454,34 @@ ApplicationWindow {
         onActivated: window.tabs.move(tabBar.currentIndex, tabBar.currentIndex + 1)
     }
 
-    // Not while a program you work in, like vim or less, runs, so it gets the keys: Ctrl+F pages down in both.
     Shortcut {
         sequence: Keybindings.keys.find
-        enabled: window.findable && !tabBar.currentItem.session.interactive
+        enabled: window.keysFree
         onActivated: window.find()
     }
 
     Shortcut {
         sequence: Keybindings.keys.previous_block
-        enabled: window.findable && !tabBar.currentItem.session.interactive
-        onActivated: pages.itemAt(tabBar.currentIndex).scrollToBlock(-1)
+        enabled: window.keysFree
+        onActivated: window.tab.scrollToBlock(-1)
     }
 
     Shortcut {
         sequence: Keybindings.keys.next_block
-        enabled: window.findable && !tabBar.currentItem.session.interactive
-        onActivated: pages.itemAt(tabBar.currentIndex).scrollToBlock(1)
+        enabled: window.keysFree
+        onActivated: window.tab.scrollToBlock(1)
     }
 
     Shortcut {
         sequence: Keybindings.keys.first_block
-        enabled: window.findable && !tabBar.currentItem.session.interactive
-        onActivated: pages.itemAt(tabBar.currentIndex).scrollToTop()
+        enabled: window.keysFree
+        onActivated: window.tab.scrollToTop()
     }
 
     Shortcut {
         sequence: Keybindings.keys.last_block
-        enabled: window.findable && !tabBar.currentItem.session.interactive
-        onActivated: pages.itemAt(tabBar.currentIndex).scrollToBottom()
+        enabled: window.keysFree
+        onActivated: window.tab.scrollToBottom()
     }
 
     // Zooming is the font size setting, a point at a time, within what the Settings page allows.
@@ -510,32 +502,26 @@ ApplicationWindow {
 
     // Only in a tab with modes, like the terminal's, and not while a command runs, so the command gets the keys.
     Shortcut {
-        readonly property var session: tabBar.currentItem ? tabBar.currentItem.session : null
         sequence: Keybindings.keys.switch_mode
-        enabled: !!session && !!session.toggle_mode && !session.running
-        onActivated: session.toggle_mode()
+        enabled: !!window.session && !!window.session.toggle_mode && !window.session.running
+        onActivated: window.session.toggle_mode()
     }
 
-    // Voice input, in a tab with a session, not a page like Settings, which has no history; not while a program you work
-    // in, like vim, runs, so it gets the keys.
     Shortcut {
-        readonly property var session: tabBar.currentItem ? tabBar.currentItem.session : null
         sequence: Keybindings.keys.voice_input
-        enabled: !!session && !!session.history && !session.interactive
-        onActivated: pages.itemAt(tabBar.currentIndex).toggleVoice()
+        enabled: window.keysFree
+        onActivated: window.tab.toggleVoice()
     }
 
-    // Meta-commands bound to keys, like /rename's, in a tab with a session, not a page like Settings, which has no history;
-    // not while a program you work in, like vim, runs, so it gets the keys.
+    // Meta-commands bound to keys, like /rename's.
     Instantiator {
         model: Keybindings.commands
 
         Shortcut {
             required property string modelData
-            readonly property var session: tabBar.currentItem ? tabBar.currentItem.session : null
             sequence: Keybindings.keys["commands." + modelData]
-            enabled: !!session && !!session.history && !session.interactive
-            onActivated: pages.itemAt(tabBar.currentIndex).command(modelData)
+            enabled: window.keysFree
+            onActivated: window.tab.command(modelData)
         }
     }
 

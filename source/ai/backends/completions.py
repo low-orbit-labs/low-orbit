@@ -2,7 +2,9 @@ import base64
 import json
 import secrets
 
-import ai.exchange
+import openai
+
+import ai.backends.exchange
 import ai.llm
 
 
@@ -10,7 +12,7 @@ import ai.llm
 # Completions, which can't search.
 def ask(request, reply):
     def content(message):
-        text, files = ai.exchange.split(message)
+        text, files = ai.backends.exchange.split(message)
         parts = []
         for file in files:
             url = f"data:{file['type']};base64,{base64.b64encode(file['data']).decode()}"
@@ -90,8 +92,26 @@ def ask(request, reply):
             {
                 "id": call["id"] or f"call-{secrets.token_hex(4)}",
                 "name": call["name"],
-                "arguments": ai.exchange.parsed(call["arguments"]),
+                "arguments": ai.backends.exchange.parsed(call["arguments"]),
             }
             for _, call in sorted(coming.items())
         )
     return reply.text()
+
+
+# Such servers don't say which models take an effort, so "default" sends none.
+EFFORTS = ["default", "low", "medium", "high"]
+
+
+# A server that needs no key still has to be sent one.
+def client(key, url):
+    return openai.OpenAI(api_key=key or "none", base_url=url, timeout=60.0)
+
+
+# Every model the server has, the newest first, though some servers, like LM Studio, don't say when a model was made.
+# None is taken to search.
+def models(client):
+    listed = sorted(client.models.list(), key=lambda model: getattr(model, "created", 0) or 0, reverse=True)
+    return [
+        {"id": model.id, "name": model.id, "efforts": EFFORTS, "adaptive": False, "search": False} for model in listed
+    ]

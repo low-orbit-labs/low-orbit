@@ -136,12 +136,12 @@ class Apps(PySide6.QtCore.QObject):
         # A built terminal has none of the harness's code, so it starts the installed harness. -P keeps the folder it
         # starts in off the module path.
         if "__compiled__" in globals():
-            return start(["low-orbit-harness", str(folder)], folder)
+            return start(["lo-harness", str(folder)], folder)
         return start([sys.executable, "-P", "-m", "harness.main", str(folder)], folder)
 
     # Low-Orbit's harness on a folder on another machine, logged in to with ssh's arguments.
     def open_remote_harness(self, arguments, folder):
         given = ["--ssh", shlex.join(arguments), os.path.normpath(folder)]
         if "__compiled__" in globals():
-            return start(["low-orbit-harness", *given], pathlib.Path.home())
+            return start(["lo-harness", *given], pathlib.Path.home())
         return start([sys.executable, "-P", "-m", "harness.main", *given], pathlib.Path.home())

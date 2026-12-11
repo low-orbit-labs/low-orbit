@@ -1,10 +1,14 @@
+import base64
 import contextlib
 import json
+import re
 import secrets
 
+import google.genai
 import google.genai.types
 
-import ai.exchange
+import ai.backends.exchange
+import ai.backends.wav
 import ai.llm
 
 
@@ -12,7 +16,7 @@ import ai.llm
 # give.
 def ask(request, reply):
     def content(message):
-        text, files = ai.exchange.split(message)
+        text, files = ai.backends.exchange.split(message)
         parts = [{"inline_data": {"mime_type": file["type"], "data": file["data"]}} for file in files]
         return [*parts, {"text": text}] if text else parts
 
@@ -119,3 +123,108 @@ def ask(request, reply):
             if part.function_call
         )
     return reply.cited(sources)
+
+
+# Its API doesn't say which of its levels a model takes, so "default" sends none.
+EFFORTS = ["default", "minimal", "low", "medium", "high", "xhigh"]
+
+
+def client(key, url):
+    # Its timeout is in milliseconds.
+    return google.genai.Client(api_key=key, vertexai=False, http_options={"timeout": 60_000})
+
+
+def models(client):
+    # Google lists models for images, speech, music, video and embeddings too, and pinned copies of others. Gemma's
+    # take no instructions, which every question is sent.
+    unusable = re.compile(r"image|veo|lyria|tts|audio|live|embed|aqa|robotics|computer-use|gemma|-\d{3}$")
+    # Google doesn't say when a model was made, so the newest are found by their version, like the 3.1 in
+    # gemini-3.1-pro.
+    version = re.compile(r"-(\d+(?:\.\d+)?)-")
+    listed = sorted(
+        client.models.list(),
+        key=lambda info: float(found[1]) if (found := version.search(info.name or "")) else 0,
+        reverse=True,
+    )
+    models = []
+    for info in listed:
+        model = (info.name or "").removeprefix("models/")
+        if "generateContent" not in (info.supported_actions or []) or unusable.search(model):
+            continue
+        # Gemini 2.5 and older are given a budget of tokens to think with, not a level, so they're sent none.
+        levels = info.thinking and not re.match(r"gemini-[12]\.", model)
+        models.append(
+            {
+                "id": model,
+                "name": info.display_name or model,
+                "efforts": EFFORTS if levels else [],
+                "adaptive": False,
+                "search": True,
+                "context": info.input_token_limit,
+            }
+        )
+    return models
+
+
+VOICES = [
+    "Achernar",
+    "Achird",
+    "Algenib",
+    "Algieba",
+    "Alnilam",
+    "Aoede",
+    "Autonoe",
+    "Callirrhoe",
+    "Charon",
+    "Despina",
+    "Enceladus",
+    "Erinome",
+    "Fenrir",
+    "Gacrux",
+    "Iapetus",
+    "Kore",
+    "Laomedeia",
+    "Leda",
+    "Orus",
+    "Puck",
+    "Pulcherrima",
+    "Rasalgethi",
+    "Sadachbia",
+    "Sadaltager",
+    "Schedar",
+    "Sulafat",
+    "Umbriel",
+    "Vindemiatrix",
+    "Zephyr",
+    "Zubenelgenubi",
+]
+# What it's asked with speech, to hear it.
+TRANSCRIBING = (
+    "Transcribe the speech in this audio exactly as it's said. Reply with only the transcript, or with nothing if no "
+    "one speaks."
+)
+
+
+# What was said in a WAV file.
+def hear(client, key, model, language, data):
+    audio = google.genai.types.Part.from_bytes(data=data, mime_type="audio/wav")
+    reply = client.models.generate_content(model=model, contents=[audio, TRANSCRIBING])
+    return (reply.text or "").strip()
+
+
+# Text said in a voice, as mono 16-bit samples and their rate.
+def say(client, key, model, voice, text):
+    interaction = client.interactions.create(
+        model=model,
+        input=text,
+        response_format={"type": "audio"},
+        generation_config={"speech_config": [{"voice": voice}]},
+        api_version="v1beta",
+    )
+    audio = interaction.output_audio
+    if audio is None or not audio.data:
+        raise ai.llm.AIError("Google gave no voice.")
+    data = base64.b64decode(audio.data)
+    if data[:4] == b"RIFF":
+        return ai.backends.wav.read(data)
+    return data, audio.sample_rate or 24000

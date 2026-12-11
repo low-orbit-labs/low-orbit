@@ -7,7 +7,7 @@ import terminal
 
 // The terminal's own settings on the Settings page: the shell that new tabs run and the programs that /editor and
 // /harness open, from those found installed or any other picked with Other….
-Section {
+PageSection {
     title: "Apps"
 
     component AppRow: RowLayout {

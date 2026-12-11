@@ -5,8 +5,8 @@ import pathlib
 import re
 import sys
 
-import gui.folders
 import harness.bubblewrap
+import places
 import shell.shell
 
 # What enforces the policy on commands. Another backend, like nono, gives the same three functions: available(),
@@ -120,7 +120,7 @@ if sys.platform == "win32":
         "Documents/WindowsPowerShell",
         "AppData/Roaming/Microsoft/Windows/Start Menu/Programs/Startup",
     ]
-    APP += [gui.folders.CONFIG, gui.folders.DATA / "harness"]
+    APP += [places.CONFIG, places.DATA / "harness"]
 # Files in a workspace kept read-only: git's, since you do git, and among them its hooks and config, which run commands
 # later, outside the sandbox, as .envrc does. Those deeper in it are too, like a submodule's.
 PROTECTED = [".git", ".envrc"]

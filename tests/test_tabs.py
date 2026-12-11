@@ -25,3 +25,42 @@ def test_a_tab_without_a_target_is_the_start_page(qtbot):
     assert tabs.add(1, PySide6.QtCore.QUrl()) == row
     folder = PySide6.QtCore.QUrl.fromLocalFile("/tmp")
     assert tabs.sessions[tabs.add(1, folder)].target == folder
+
+
+class Working(Session):
+    finished = PySide6.QtCore.Signal(int)
+
+    def close(self):
+        pass
+
+
+class Sounds:
+    def __init__(self):
+        self.played = []
+
+    def play(self, name):
+        self.played.append(name)
+
+
+def test_what_ends_in_another_tab_sounds_and_stays_on_it(qtbot):
+    sounds = Sounds()
+    tabs = gui.tabs.Tabs(lambda target, parent: Working(target, parent), sounds=sounds)
+    first, second = (tabs.sessions[tabs.add(row, PySide6.QtCore.QUrl(f"file:///{row}"))] for row in range(2))
+
+    def unseen():
+        return [tabs.data(tabs.index(row), tabs.UNSEEN) for row in range(2)]
+
+    tabs.show(1)
+    first.finished.emit(0)
+    assert sounds.played == ["done"] and unseen() == [0, -1]
+    # A failure stays, even if a later command succeeds, and sounds in the tab that shows too.
+    first.finished.emit(2)
+    first.finished.emit(0)
+    second.finished.emit(1)
+    assert sounds.played == ["done", "failed", "done", "failed"] and unseen() == [2, -1]
+    tabs.show(0)
+    assert unseen() == [-1, -1]
+    # A closed tab's session no longer sounds.
+    tabs.close(1)
+    second.finished.emit(1)
+    assert len(sounds.played) == 4

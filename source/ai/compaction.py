@@ -16,10 +16,10 @@ class Compactor(PySide6.QtCore.QObject):
     failed = PySide6.QtCore.Signal(int, str)
     tokens_changed = PySide6.QtCore.Signal()
 
-    def __init__(self, choice, assistant_choice, providers, instructions, parent=None):
+    def __init__(self, choice, assistant_choice, accounts, instructions, parent=None):
         super().__init__(parent)
         self._choice = choice
-        self._providers = providers
+        self._accounts = accounts
         self._llm = ai.llm.LLM(assistant_choice, instructions, self)
         self._llm.answered.connect(self._take)
         self._llm.failed.connect(self._fail)
@@ -58,7 +58,7 @@ class Compactor(PySide6.QtCore.QObject):
     # Whether count turns, the last of which took tokens, are compacted by themselves before the next.
     def due(self, count, tokens):
         limit = COMPACT_AT * (self._choice.context() or CONTEXT)
-        return self._providers.auto_compact and count > self.covered and tokens >= limit and count != self._failed
+        return self._accounts.auto_compact and count > self.covered and tokens >= limit and count != self._failed
 
     # Parts are the turns since the summary, up to count, as text.
     def start(self, count, parts):

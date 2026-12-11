@@ -1,3 +1,4 @@
+import dataclasses
 import pathlib
 import time
 
@@ -21,8 +22,28 @@ COMMAND_TIMEOUT = 10 * 60
 DROPPED = "Its turn was dropped."
 
 
+# A command as it runs, and one in the background after it has: its call's step, the turn its changes count as, when it
+# started, by time.monotonic and by time.time_ns, the policy of its layer, if it has one, and what it printed.
+@dataclasses.dataclass
+class Run:
+    step: dict
+    turn: dict
+    started: float
+    since: int
+    layered: object = None
+    data: bytes = b""
+    # The one the agent waits for has a screen, which answers the terminal queries it makes; one in the scratchpad
+    # has the tab's zsh, which it stands in for, to give back; and whether you killed it.
+    screen: object = None
+    scratch: bool = False
+    tab_shell: object = None
+    killed: bool = False
+    # One in the background has a zsh of its own.
+    shell: object = None
+
+
 # A tab's commands: the one the agent waits for, in the tab's zsh, and those in the background, each in a zsh of its
-# own. A command is its call's step, and what it changes in files counts as its turn's changes.
+# own. What a command changes in files counts as its turn's changes.
 class Commands(PySide6.QtCore.QObject):
     # What's running changed.
     changed = PySide6.QtCore.Signal()
@@ -57,7 +78,7 @@ class Commands(PySide6.QtCore.QObject):
         )
         self._shell = None
         self._command = None
-        # Those in the background, by their names, like bg-1, as their steps.
+        # Those in the background, by their names, like bg-1.
         self._background = {}
         self._columns = 80
         self._lines = 24
@@ -76,21 +97,22 @@ class Commands(PySide6.QtCore.QObject):
     def sandboxed(self):
         return not self.problem and not self.unsandboxed
 
-    # The commands running, as their steps.
+    # The commands running.
     @property
     def running(self):
-        running = [step for step in self._background.values() if step.get("code") is None]
+        running = [run for run in self._background.values() if run.step.get("code") is None]
         return [self._command, *running] if self._command is not None else running
-
-    # Every command that may still print, as its step.
-    @property
-    def steps(self):
-        return [*filter(None, [self._command]), *self._background.values()]
 
     # Whether something works in the background that ends by itself; a direct command, like a server, may never.
     @property
     def working(self):
-        return any(s.get("code") is None and not s["arguments"].get("direct") for s in self._background.values())
+        steps = [run.step for run in self._background.values()]
+        return any(step.get("code") is None and not step["arguments"].get("direct") for step in steps)
+
+    # What a step's command has printed, if it's running, or ran in the background; or else None.
+    def output(self, step):
+        runs = [*filter(None, [self._command]), *self._background.values()]
+        return next((run.data for run in runs if run.step is step), None)
 
     # Whether a step is a command in the background that's still running.
     def runs(self, step):
@@ -125,7 +147,7 @@ class Commands(PySide6.QtCore.QObject):
     # Ends a command in the background without telling the agent, as when its turn is dropped.
     def drop(self, step):
         if self.runs(step):
-            self._end_background(step, 137, DROPPED, now=True)
+            self._end_background(self._background[step["background"]], 137, DROPPED, now=True)
 
     def close(self):
         self.end_backgrounds()
@@ -136,10 +158,10 @@ class Commands(PySide6.QtCore.QObject):
     def name(self):
         if self._labeling is not None:
             return
-        for step in self.running:
-            if not step.get("label"):
-                self._labeling = step
-                self.labeler.ask([{"role": "user", "content": step["arguments"]["command"]}])
+        for run in self.running:
+            if not run.step.get("label"):
+                self._labeling = run.step
+                self.labeler.ask([{"role": "user", "content": run.step["arguments"]["command"]}])
                 return
 
     def _take_label(self, label):
@@ -152,16 +174,16 @@ class Commands(PySide6.QtCore.QObject):
     # Kills a command running, by its call's id; the agent is told, and goes on. It's tried again until the command has
     # ended, since one zsh has only just started, or not yet, isn't in the foreground to kill.
     def kill(self, call):
-        if (step := self._background_step(call)) is not None:
-            self._end_background(step, 137, "The user killed it.")
+        if (run := self._background_run(call)) is not None:
+            self._end_background(run, 137, "The user killed it.")
             return
-        if self._command is not None and self._command["id"] == call and self._shell is not None:
-            self._command["killed"] = True
+        if self._command is not None and self._command.step["id"] == call and self._shell is not None:
+            self._command.killed = True
             self._shell.kill()
             self._kill_timer.start()
 
     def _kill_again(self):
-        if self._command is not None and self._command.get("killed") and self._shell is not None:
+        if self._command is not None and self._command.killed and self._shell is not None:
             self._shell.kill()
         else:
             self._kill_timer.stop()
@@ -186,31 +208,25 @@ class Commands(PySide6.QtCore.QObject):
         # A command runs in a zsh of its own, over a fresh layer; without them, commands share the tab's zsh. One in
         # the scratchpad runs in a zsh of its own either way, and the tab's, if it has one, waits for the next.
         sandboxed = self.sandboxed
-        step["since"] = time.time_ns()
-        step["layered"] = None
+        run = Run(step, turn, time.monotonic(), time.time_ns(), scratch=scratch)
         if scratch:
-            step["tab_shell"] = self._shell
+            run.tab_shell = self._shell
             self._shell = None
         elif self._pending is not None:
-            step["layered"] = self._pending.policy(
-                self.policy if sandboxed else harness.sandbox.unconfined(self.policy)
-            )
+            run.layered = self._pending.policy(self.policy if sandboxed else harness.sandbox.unconfined(self.policy))
             if self._shell is not None:
                 self._shell.close()
                 self._shell = None
         if self._shell is None:
-            self._shell = self._new_shell(harness.sandbox.in_scratch(self.policy) if scratch else step["layered"])
+            self._shell = self._new_shell(harness.sandbox.in_scratch(self.policy) if scratch else run.layered)
             self._shell.sandboxed = sandboxed
             self._shell.output.connect(self._take_output)
             self._shell.finished.connect(self._end_command)
             self._shell.exited.connect(self._lose_shell)
-        self._command = step
-        step["turn"] = turn
-        step["data"] = b""
-        step["screen"] = shell.output.Output(
+        self._command = run
+        run.screen = shell.output.Output(
             self._columns, self._lines, shell.output.palette(self._theme), self._shell.write
         )
-        step["started"] = time.monotonic()
         self._command_timer.start()
         self.changed.emit()
         self._shell.run(command)
@@ -229,40 +245,38 @@ class Commands(PySide6.QtCore.QObject):
 
     def _take_output(self, data):
         if self._command is not None:
-            self._command["data"] += data
-            self._command["screen"].feed(data)
-            self.printed.emit(self._command)
+            self._command.data += data
+            self._command.screen.feed(data)
+            self.printed.emit(self._command.step)
 
     def _end_command(self, code, note=""):
-        step = self._command
-        if step is None:
+        run = self._command
+        if run is None:
             return
+        step = run.step
         self._command = None
         self._command_timer.stop()
         self._kill_timer.stop()
         self.changed.emit()
-        step["duration"] = gui.response_blocks.duration(time.monotonic() - step.pop("started"))
+        step["duration"] = gui.response_blocks.duration(time.monotonic() - run.started)
         step["code"] = code
-        text = harness.transcript.plain(step.pop("data"))
-        # Its screen only answered the terminal queries it made.
-        step.pop("screen")
-        if step.pop("killed", False):
+        text = harness.transcript.plain(run.data)
+        if run.killed:
             note = note or "The user killed it."
         content = f"{text}\n\n(Exit status {code}.{' ' + note if note else ''})".strip()
-        since = step.pop("since")
         # What a layered command wrote is applied once its zsh, and all it started, has ended.
-        if (layered := step.pop("layered")) is not None:
+        if run.layered is not None:
             if self._shell is not None:
                 self._shell.close()
                 self._shell.deleteLater()
                 self._shell = None
-            if kept := self._apply_layer(layered, since, step.pop("turn")):
+            if kept := self._apply_layer(run.layered, run.since, run.turn):
                 content += f"\n\nThese of its changes weren't kept:\n{kept}"
-        if "tab_shell" in step:
+        if run.scratch:
             if self._shell is not None:
                 self._shell.close()
                 self._shell.deleteLater()
-            self._shell = step.pop("tab_shell")
+            self._shell = run.tab_shell
         self.renew()
         self.finished.emit(step, content, "", code if code else 0)
 
@@ -319,12 +333,12 @@ class Commands(PySide6.QtCore.QObject):
             open_policy = self.policy if sandboxed else harness.sandbox.unconfined(self.policy)
             layered = self._pending.policy(open_policy, saves=False)
         background = self._new_shell(harness.sandbox.in_scratch(self.policy) if scratch else layered)
-        step.update(background=name, shell=background, data=b"", started=time.monotonic(), code=None)
-        step.update(layered=layered, since=since, turn=turn)
-        self._background[name] = step
-        background.output.connect(lambda data: self._take_background(step, data))
-        background.finished.connect(lambda code: self._end_background(step, code))
-        background.exited.connect(lambda: self._end_background(step, 1, "The shell ended."))
+        step.update(background=name, code=None)
+        run = Run(step, turn, time.monotonic(), since, layered, shell=background)
+        self._background[name] = run
+        background.output.connect(lambda data: self._take_background(run, data))
+        background.finished.connect(lambda code: self._end_background(run, code))
+        background.exited.connect(lambda: self._end_background(run, 1, "The shell ended."))
         background.run(command)
         self.changed.emit()
         told = (
@@ -334,32 +348,31 @@ class Commands(PySide6.QtCore.QObject):
         self.finished.emit(step, told, "", 0)
 
     # What's printed is kept to its last megabyte, and shown, plainly, to its last lines, since it can go on for long.
-    def _take_background(self, step, data):
-        if step.get("code") is None:
-            step["data"] = (step["data"] + data)[-1_000_000:]
-            self.printed.emit(step)
+    def _take_background(self, run, data):
+        if run.step.get("code") is None:
+            run.data = (run.data + data)[-1_000_000:]
+            self.printed.emit(run.step)
 
     # Ends a command in the background, as when it ended by itself, or was killed, which its shell's closing does. Its
     # layer is applied once it's closed; now, as when the tab closes, or else later.
-    def _end_background(self, step, code, note="", now=False):
+    def _end_background(self, run, code, note="", now=False):
+        step = run.step
         if step.get("code") is not None:
             return
         step["code"] = code
         step["note"] = note
-        step["duration"] = gui.response_blocks.duration(time.monotonic() - step["started"])
-        background = step.pop("shell")
-        layered, since, turn = step.pop("layered", None), step.pop("since", None), step.pop("turn", None)
+        step["duration"] = gui.response_blocks.duration(time.monotonic() - run.started)
 
         def finish():
-            background.close()
-            if layered is not None:
-                if kept := self._apply_layer(layered, since, turn):
+            run.shell.close()
+            if run.layered is not None:
+                if kept := self._apply_layer(run.layered, run.since, run.turn):
                     step["note"] = f"{step['note']} These of its changes weren't kept:\n{kept}".strip()
-                self.applied.emit(turn)
+                self.applied.emit(run.turn)
             # The agent is told once what it wrote is in the workspace, unless it stopped it itself, or it's no longer
             # wanted.
             if note not in ("The agent killed it.", "The tab closed.", DROPPED):
-                output = harness.transcript.plain(step["data"])[-4000:] or "(It printed nothing.)"
+                output = harness.transcript.plain(run.data)[-4000:] or "(It printed nothing.)"
                 if step["note"]:
                     output += f"\n\n({step['note']})"
                 name = step["background"]
@@ -379,31 +392,32 @@ class Commands(PySide6.QtCore.QObject):
         self.changed.emit()
 
     def end_backgrounds(self):
-        for step in list(self._background.values()):
-            self._end_background(step, 137, "The tab closed.", now=True)
+        for run in list(self._background.values()):
+            self._end_background(run, 137, "The tab closed.", now=True)
         self._background = {}
 
     # A command in the background by its name, or by the id of the call that started it, as the status bar has it.
-    def _background_step(self, key):
-        return self._background.get(key) or next((s for s in self._background.values() if s["id"] == key), None)
+    def _background_run(self, key):
+        return self._background.get(key) or next((r for r in self._background.values() if r.step["id"] == key), None)
 
     # The agent looks at a command in the background, or stops it.
     def look(self, step):
         name = step["arguments"].get("id")
-        found = self._background_step(name) if isinstance(name, str) else None
+        found = self._background_run(name) if isinstance(name, str) else None
         if found is None:
             told = f"There's no command in the background called {name}."
             self.finished.emit(step, told, told, 1)
             return
         if step["name"] == "kill_command":
-            ended = found.get("code") is not None
+            ended = found.step.get("code") is not None
             self._end_background(found, 137, "The agent killed it.")
             told = "It had already ended." if ended else "Killed it."
             self.finished.emit(step, told, told, 0)
             return
-        if found.get("code") is None:
+        if found.step.get("code") is None:
             state = "(It's still running.)"
         else:
-            state = f"(It ended with exit status {found['code']}.{' ' + found['note'] if found['note'] else ''})"
-        text = harness.transcript.plain(found["data"])
+            note = found.step["note"]
+            state = f"(It ended with exit status {found.step['code']}.{' ' + note if note else ''})"
+        text = harness.transcript.plain(found.data)
         self.finished.emit(step, f"{text}\n\n{state}".strip(), "\n".join(text.split("\n")[-40:]), 0)

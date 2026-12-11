@@ -1,0 +1,145 @@
+import functools
+
+import PySide6.QtCore
+
+import ai.backends.router
+import ai.llm
+
+
+# A model picked from the providers set up, and its effort. An app's default is in the settings under key; a tab's
+# follows its base until one is picked in the tab.
+class Choice(PySide6.QtCore.QObject):
+    changed = PySide6.QtCore.Signal()
+
+    def __init__(self, accounts, key="", fallback=None, base=None, settings=None, parent=None):
+        super().__init__(parent)
+        self._accounts = accounts
+        self._key = key
+        self._fallback = base._fallback if base is not None else fallback
+        self._base = base
+        # The settings a tab's default is read from, in place of the app's.
+        self._settings = settings
+        # What was picked in the tab, if it has a base.
+        self._picked = {}
+        accounts.changed.connect(self.changed)
+        if base is not None:
+            base.changed.connect(self.changed)
+
+    @PySide6.QtCore.Property(str, notify=changed)
+    def provider(self):
+        provider = self._read("provider")
+        return provider if provider in ai.backends.router.PROVIDERS else "anthropic"
+
+    @PySide6.QtCore.Property(str, notify=changed)
+    def model(self):
+        model = self._read("model")
+        if model:
+            return model
+        if self.provider == "anthropic":
+            return self._fallback[0]
+        listed = self._accounts.models.get(self.provider)
+        return listed[0]["id"] if listed else ""
+
+    @PySide6.QtCore.Property(str, notify=changed)
+    def effort(self):
+        return self._read("effort") or self._fallback[1]
+
+    @PySide6.QtCore.Property(list, notify=changed)
+    def efforts(self):
+        info = self._info()
+        return info["efforts"] if info else []
+
+    # The model and the effort it's sent, as the status bar words them.
+    @PySide6.QtCore.Property(str, notify=changed)
+    def summary(self):
+        effort = self.effort_used()
+        return f"{self.model} · {effort}" if effort else self.model
+
+    @PySide6.QtCore.Slot(str, str)
+    def choose(self, provider, model):
+        self.write(provider=provider, model=model)
+
+    @PySide6.QtCore.Slot(str)
+    def set_effort(self, effort):
+        self.write(effort=effort)
+
+    # Chooses the model with this id or name, its own provider's first, or else the only one with every word, as
+    # /model does. Gives whether it found one.
+    def pick(self, words):
+        wanted = words.casefold()
+        models = [
+            (provider["id"], model["id"], model["name"])
+            for provider in self._accounts.listing
+            for model in provider["models"]
+        ]
+        models.sort(key=lambda model: model[0] != self.provider)
+        found = [model for model in models if wanted in (model[1].casefold(), model[2].casefold())][:1]
+        if not found:
+            found = [
+                model for model in models if all(word in f"{model[1]} {model[2]}".casefold() for word in wanted.split())
+            ]
+        if len(found) != 1:
+            return False
+        self.choose(found[0][0], found[0][1])
+        return True
+
+    # What was picked in the tab, to save with it, as a chat does, and to pick again once it's opened.
+    @property
+    def picked(self):
+        return dict(self._picked)
+
+    def restore(self, picked):
+        self._picked = {name: value for name, value in picked.items() if name in ("provider", "model", "effort")}
+        self.changed.emit()
+
+    # Picks, with None for what falls back.
+    def write(self, **values):
+        for name, value in values.items():
+            if self._base is None:
+                self._accounts.settings.set(f"{self._key}.{name}", value, own=True)
+            elif value is None:
+                self._picked.pop(name, None)
+            else:
+                self._picked[name] = value
+        self.changed.emit()
+
+    def effort_used(self):
+        effort = self.effort
+        info = self._info()
+        if effort == "default" or (info is not None and effort not in info["efforts"]):
+            return ""
+        return effort
+
+    # Whether the model can search the web: not a custom server's, nor an Anthropic one that says it can't.
+    def can_search(self):
+        info = self._info()
+        return self.provider != "custom" and (info is None or info["search"])
+
+    # How many tokens the model takes in, if its provider says.
+    def context(self):
+        info = self._info()
+        return info.get("context") if info else None
+
+    def prepare(self, thinking=True):
+        accounts = self._accounts
+        provider = self.provider
+        client = accounts.connect(provider)
+        if not self.model:
+            raise ai.llm.AIError("No model is picked. Pick one from the model in the status bar.")
+        effort, info = self.effort_used(), self._info()
+        # Without thinking, it's asked with the least effort the model takes, and no adaptive thinking.
+        if not thinking:
+            efforts = [level for level in (info["efforts"] if info else []) if level != "default"]
+            effort = efforts[0] if efforts else None
+            info = info and info | {"adaptive": False}
+        return functools.partial(ai.backends.router.answer, provider, client, self.model, effort, info)
+
+    def _read(self, name, settings=None):
+        if self._base is not None:
+            return self._picked.get(name) or self._base._read(name, self._settings)
+        return (settings or self._accounts.settings).get(f"{self._key}.{name}")
+
+    def _info(self):
+        return next(
+            (entry for entry in self._accounts.models.get(self.provider, []) if entry["id"] == self.model), None
+        )

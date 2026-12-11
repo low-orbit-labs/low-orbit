@@ -12,35 +12,32 @@ StatusPopup {
     onAboutToShow: AI.refresh()
 
     // A heading for each provider that's set up, then its models, or a note while it has none.
-    PopupList {
-        id: list
-        rows: {
-            const row = (kind, text, extra) => Object.assign(
-                { kind: kind, text: text, icon: "", style: "", chosen: false, current: false }, extra);
-            const rows = [];
-            for (const provider of AI.listing) {
-                rows.push(row("heading", provider.name));
-                if (provider.problem) {
-                    rows.push(row("note", provider.problem, { style: "red" }));
-                } else if (provider.loading) {
-                    rows.push(row("note", "Loading models…", { style: "muted" }));
-                } else if (provider.models.length === 0) {
-                    rows.push(row("note", "It has no models.", { style: "muted" }));
-                } else {
-                    for (const model of provider.models) {
-                        const chosen = provider.id === picker.choice.provider && model.id === picker.choice.model;
-                        rows.push(row("item", model.name, { chosen: chosen, provider: provider.id, model: model.id }));
-                    }
+    rows: {
+        const row = (kind, text, extra) => Object.assign(
+            { kind: kind, text: text, icon: "", style: "", chosen: false, current: false }, extra);
+        const rows = [];
+        for (const provider of AI.listing) {
+            rows.push(row("heading", provider.name));
+            if (provider.problem) {
+                rows.push(row("note", provider.problem, { style: "red" }));
+            } else if (provider.loading) {
+                rows.push(row("note", "Loading models…", { style: "muted" }));
+            } else if (provider.models.length === 0) {
+                rows.push(row("note", "It has no models.", { style: "muted" }));
+            } else {
+                for (const model of provider.models) {
+                    const chosen = provider.id === picker.choice.provider && model.id === picker.choice.model;
+                    rows.push(row("item", model.name, { chosen: chosen, provider: provider.id, model: model.id }));
                 }
             }
-            return rows;
         }
-        onPicked: row => picker.choice.choose(row.provider, row.model)
+        return rows;
     }
+    onPicked: row => picker.choice.choose(row.provider, row.model)
 
     Label {
         Layout.fillWidth: true
-        visible: list.count === 0
+        visible: picker.rows.length === 0
         padding: 8
         text: "No provider is set up yet. Set one up under AI."
         wrapMode: Text.Wrap
