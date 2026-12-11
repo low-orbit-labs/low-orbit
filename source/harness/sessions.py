@@ -5,22 +5,22 @@ import re
 
 import PySide6.QtCore
 
-import gui.folders
 import gui.saved
 import gui.status
 import harness.pending
 import harness.review
 import harness.sandbox
+import places
 import shell.ssh
 
 # Where each workspace has a folder of its own, as workspace_folder names it.
-FOLDER = gui.folders.DATA / "harness"
+FOLDER = places.DATA / "harness"
 # The folders worked in, the last first, which the start screen lists.
-RECENT = gui.folders.STATE / "harness-folders.json"
+RECENT = places.STATE / "harness-folders.json"
 RECENT_COUNT = 12
 # The saved sessions open in tabs in each folder when the harness last quit with a tab there, as their paths, by the
 # folder as they're saved with it. Opening the harness on the folder opens them again.
-TABS = gui.folders.STATE / "harness-tabs.json"
+TABS = places.STATE / "harness-tabs.json"
 
 
 def kept_tabs():
@@ -160,11 +160,11 @@ class Sessions(gui.saved.Saved):
             # One on another machine, as its target, which the start page logs in to first.
             if shell.ssh.parse(folder) is not None:
                 # Font Awesome's globe.
-                rows.append(gui.status.popup_row("item", shown(folder), "\uf0ac", "yellow", target=folder, remote=True))
+                rows.append(gui.status.row("item", shown(folder), "\uf0ac", "yellow", target=folder, remote=True))
             elif pathlib.Path(folder).is_dir() and not harness.sandbox.unusable(folder):
                 target = PySide6.QtCore.QUrl.fromLocalFile(folder).toString()
                 # Codicons' folder.
-                rows.append(gui.status.popup_row("item", shown(folder), "", "accent", target=target))
+                rows.append(gui.status.row("item", shown(folder), "", "accent", target=target))
         return rows
 
     # Why a folder picked can't be worked in, or else "".
@@ -202,7 +202,7 @@ class Sessions(gui.saved.Saved):
             # Codicons' history.
             rows.append(self.row(path, "", "muted", current=target == current))
         if not rows:
-            return [gui.status.popup_row("note", "No sessions match." if words else "No sessions are saved here yet.")]
+            return [gui.status.row("note", "No sessions match." if words else "No sessions are saved here yet.")]
         here = [path for path in self.paths() if self._workspaces[path] == str(folder)]
         if not words and not all(self.pinned(path) for path in here):
             some = any(self.pinned(path) for path in here)
@@ -210,7 +210,7 @@ class Sessions(gui.saved.Saved):
             question = "Delete every session here that isn't pinned?" if some else "Delete every session here?"
             confirm = {"text": question, "button": "Delete all"}
             # Codicons' trash.
-            row = gui.status.popup_row("item", text, "\uea81", "red", action="delete_all", confirm=confirm)
+            row = gui.status.row("item", text, "\uea81", "red", action="delete_all", confirm=confirm)
             rows.append(row | {"workspace": str(folder)})
         return rows
 

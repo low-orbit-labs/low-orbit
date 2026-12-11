@@ -1,7 +1,6 @@
 import PySide6.QtCore
 import PySide6.QtGui
 
-# An app adds its own when it starts, like the chat's new incognito tab.
 ACTIONS = {
     "new_tab": ("New tab", "Ctrl+T"),
     "close_tab": ("Close tab", "Ctrl+W"),
@@ -32,32 +31,27 @@ EDITING = {
     "swap_characters": ("Swap characters", "Ctrl+Shift+T"),
 }
 
-# Meta-commands run by keys, which none has until set, by "commands." and their name; app.py adds them once the app's
-# own are known.
-COMMANDS = {}
 
-# As the Keybindings page shows them.
-SECTIONS = {"General": ACTIONS, "Input box": EDITING, "Meta-commands": COMMANDS}
-
-
+# Actions are the app's own, besides those every app has, like the chat's new incognito tab. Commands are the
+# meta-commands run by keys, which none has until set, by "commands." and their name. Each is (label, default keys).
 class Keybindings(PySide6.QtCore.QObject):
     changed = PySide6.QtCore.Signal()
 
-    def __init__(self, settings, parent=None):
+    def __init__(self, settings, actions, commands, parent=None):
         super().__init__(parent)
         self._settings = settings
+        # As the Keybindings page shows them.
+        self._sections = {"General": ACTIONS | actions, "Input box": EDITING, "Meta-commands": commands}
+        self._all = ACTIONS | actions | EDITING | commands
 
     @PySide6.QtCore.Property(dict, notify=changed)
     def keys(self):
-        return {
-            action: self._settings.get(f"keys.{action}", default)
-            for action, (_, default) in (ACTIONS | EDITING | COMMANDS).items()
-        }
+        return {action: self._settings.get(f"keys.{action}", default) for action, (_, default) in self._all.items()}
 
     # The names of the meta-commands that can be run by keys.
     @PySide6.QtCore.Property(list, constant=True)
     def commands(self):
-        return [action.removeprefix("commands.") for action in COMMANDS]
+        return [action.removeprefix("commands.") for action in self._sections["Meta-commands"]]
 
     # The input box's edits, by the keys set for them.
     @PySide6.QtCore.Property(dict, notify=changed)
@@ -76,7 +70,7 @@ class Keybindings(PySide6.QtCore.QObject):
                     for action, (label, default) in actions.items()
                 ],
             }
-            for title, actions in SECTIONS.items()
+            for title, actions in self._sections.items()
         ]
 
     # Keys taken from another action leave it unbound, since Qt runs neither of two shortcuts with the same keys. In the
@@ -87,7 +81,7 @@ class Keybindings(PySide6.QtCore.QObject):
         for other, current in self.keys.items():
             if keys and other != action and current == keys:
                 self._settings.set(f"keys.{other}", "", own=own)
-        default = (ACTIONS | EDITING | COMMANDS)[action][1]
+        default = self._all[action][1]
         self._settings.set(f"keys.{action}", None if keys == default and not own else keys)
         self.changed.emit()
 

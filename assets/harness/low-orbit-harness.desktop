@@ -2,7 +2,7 @@
 Type=Application
 Name=Low-Orbit Harness
 Comment=An AI agent that works in a folder of your choice
-Exec=low-orbit-harness
+Exec=lo-harness
 Icon=low-orbit-harness
 Terminal=false
 Categories=Development;

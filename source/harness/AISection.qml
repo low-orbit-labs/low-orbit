@@ -5,7 +5,7 @@ import gui
 import harness
 
 // The harness's own settings on the AI page.
-Section {
+PageSection {
     title: "Agent"
 
     RowLayout {
@@ -33,7 +33,7 @@ Section {
             text: "Search the web"
         }
 
-        Toggle {
+        SettingsSwitch {
             checked: AI.search
             onToggled: AI.set_search(checked)
         }
@@ -47,7 +47,7 @@ Section {
             text: "Compact automatically"
         }
 
-        Toggle {
+        SettingsSwitch {
             checked: AI.auto_compact
             onToggled: AI.set_auto_compact(checked)
         }

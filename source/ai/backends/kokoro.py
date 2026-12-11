@@ -3,9 +3,8 @@ import threading
 
 import numpy
 
-import ai.speech
+import ai.backends.local
 
-URL = "https://github.com/thewh1teagle/kokoro-onnx/releases/download/model-files-v1.1/{}"
 # Its model at half precision, which runs about as fast as the full one at half the size, and its voices.
 MODEL = "kokoro-v1.0.fp16.onnx"
 VOICES_FILE = "voices-v1.0.bin"
@@ -36,12 +35,9 @@ VOICES = {
 DEFAULT = "af_heart"
 
 
-# Kokoro, which speaks on this computer. The chat comes with its model, which is downloaded the first time it's used
-# when it's run from source. Progress is told how much of a file has downloaded as it does, from 0 to 1, and None once
-# it's done.
+# Kokoro, which speaks on this computer, with the model the chat comes with.
 class Kokoro:
-    def __init__(self, progress):
-        self._progress = progress
+    def __init__(self):
         self._lock = threading.Lock()
         self._model = None
 
@@ -53,10 +49,9 @@ class Kokoro:
     def _say(self, voice, text):
         with self._lock:
             if self._model is None:
-                paths = [ai.speech.model_path("kokoro", name) for name in (MODEL, VOICES_FILE)]
-                for name, path in zip((MODEL, VOICES_FILE), paths, strict=True):
-                    if not path.exists():
-                        ai.speech.download(URL.format(name), path, "Kokoro's voice", self._progress)
+                paths = [
+                    ai.backends.local.model_path("kokoro", name, "Kokoro's model") for name in (MODEL, VOICES_FILE)
+                ]
                 # Only once it's used, since loading it takes a moment that the chat would wait for as it starts.
                 import kokoro_onnx
 

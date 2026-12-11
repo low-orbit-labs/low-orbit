@@ -185,7 +185,7 @@ def test_edits_keep_bytes_that_arent_utf8(places):
     result = harness.tools.run(tools, "edit_file", {"path": "latin.txt", "old_text": "the end", "new_text": "THE END"})
     assert (workspace / "latin.txt").read_bytes() == b"caf\xe9 au lait\nTHE END\n"
     assert result["changed"] == ("latin.txt", harness.files.kept(original)) and "data" in result["changed"][1]
-    assert "\ufffd" in result["output"] and "\udce9" not in result["output"]
+    assert "\ufffd" in result["diff"] and "\udce9" not in result["diff"]
     # A replacement character stands for the bytes it was shown for, and keeps them.
     edit = {"path": "latin.txt", "old_text": "caf\ufffd au", "new_text": "caf\ufffd AU"}
     harness.tools.run(tools, "edit_file", edit)

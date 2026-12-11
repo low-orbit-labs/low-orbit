@@ -1,7 +1,8 @@
-FiraCode Nerd Font and JetBrainsMono Nerd Font are Fira Code and JetBrains Mono with icons added by Nerd Fonts 3.5.1
-(https://www.nerdfonts.com), Copyright (c) 2014, Ryan L McIntyre (https://ryanlmcintyre.com), which scaled and placed
-the icons to fit. The fonts are under the SIL Open Font License, Version 1.1, in FiraCode-OFL.txt and
-JetBrainsMono-OFL.txt. The icons come from the sets below, each under its own license.
+The fonts named Nerd Font are Fira Code, JetBrains Mono, Cascadia Code, Hack and Source Code Pro with icons added by
+Nerd Fonts 3.5.1 (https://www.nerdfonts.com), Copyright (c) 2014, Ryan L McIntyre (https://ryanlmcintyre.com), which
+scaled and placed the icons to fit, and renamed Cascadia Code to CaskaydiaCove and Source Code Pro to SauceCodePro.
+Each font is under its own license, in FiraCode-OFL.txt, JetBrainsMono-OFL.txt, CascadiaCode-OFL.txt, Hack-MIT.txt and
+SourceCodePro-OFL.txt. The icons come from the sets below, each under its own license.
 
 Codicons, by Microsoft (https://github.com/microsoft/vscode-codicons), under the Creative Commons Attribution 4.0
 International license, https://creativecommons.org/licenses/by/4.0/

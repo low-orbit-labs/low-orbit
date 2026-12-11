@@ -7,7 +7,7 @@ import ai.llm
 # and asked again, until an answer calls none. Whoever runs it runs the tools, on called, and gives their results back.
 class Agent(PySide6.QtCore.QObject):
     streamed = PySide6.QtCore.Signal(str)
-    # Each answer as it's answered, as answer in providers.py returns it, before its calls, if it has any.
+    # Each answer as it's answered, as answer in ai.backends.router returns it, before its calls, if it has any.
     answered = PySide6.QtCore.Signal(object)
     # The calls of an answer, each as {id, name, arguments}, whose results give takes.
     called = PySide6.QtCore.Signal(object)
@@ -19,7 +19,7 @@ class Agent(PySide6.QtCore.QObject):
     tokens_changed = PySide6.QtCore.Signal()
     spent = PySide6.QtCore.Signal(int)
 
-    # Tools are those it may call, as answer in providers.py takes them.
+    # Tools are those it may call, as answer in ai.backends.router takes them.
     def __init__(self, choice, instructions, tools, parent=None):
         super().__init__(parent)
         self._llm = ai.llm.LLM(choice, instructions, self, cache=True)

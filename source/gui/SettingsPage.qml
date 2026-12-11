@@ -14,7 +14,7 @@ PageView {
         source: page.section
     }
 
-    Section {
+    PageSection {
         title: "Sounds"
 
         RowLayout {
@@ -25,7 +25,7 @@ PageView {
                 text: "Sound effects"
             }
 
-            Toggle {
+            SettingsSwitch {
                 checked: Sounds.enabled
                 onToggled: Sounds.set_enabled(checked)
             }
@@ -60,7 +60,7 @@ PageView {
         }
     }
 
-    Section {
+    PageSection {
         title: "Appearance"
 
         RowLayout {

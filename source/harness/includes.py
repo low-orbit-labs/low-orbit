@@ -50,7 +50,7 @@ def collect(files, text):
     return included, problems
 
 
-# A turn's included files as a message's attachments, as answer in providers.py takes them.
+# A turn's included files as a message's attachments, as answer in ai.backends.router takes them.
 def attachments(included):
     return [{"name": item["name"], "type": item["type"], "data": base64.b64decode(item["data"])} for item in included]
 

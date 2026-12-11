@@ -38,4 +38,4 @@ def run(folder, arguments):
     except OSError as error:
         raise harness.files.ToolError(f"Couldn't make it: {error.strerror}.") from None
     PySide6.QtGui.QDesktopServices.openUrl(PySide6.QtCore.QUrl.fromLocalFile(str(path)))
-    return {"content": f"Made {path}, and opened it in the user's browser.", "output": "", "changed": None}, path
+    return {"content": f"Made {path}, and opened it in the user's browser.", "changed": None}, path

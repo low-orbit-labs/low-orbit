@@ -8,7 +8,7 @@ import PySide6.QtQuick
 import ai.attachments
 import ai.compaction
 import ai.llm
-import ai.speech
+import ai.outputspeech
 import gui.history
 import gui.markdown
 import gui.response_blocks
@@ -98,7 +98,7 @@ class Session(PySide6.QtCore.QObject):
 
     # An incognito tab opens the chat kept for it, like a fork's, if it's given one. The speaker reads replies aloud for
     # every tab.
-    def __init__(self, chats, speaker, path, theme, fonts, providers, parent=None, incognito=False, kept=None):
+    def __init__(self, chats, speaker, path, theme, fonts, accounts, parent=None, incognito=False, kept=None):
         super().__init__(parent)
         self._chats = chats
         self._speaker = speaker
@@ -127,13 +127,13 @@ class Session(PySide6.QtCore.QObject):
         # The tab's own model, which the status bar's picker changes and the chat saves; None for what was saved while
         # the chat is opened, when it's being picked from what was saved.
         self._saved_choice = None
-        self._choice = providers.tab_choice(self)
+        self._choice = accounts.tab_choice(self)
         self._choice.changed.connect(self._follow_choice)
-        self._assistant_choice = providers.tab_choice(self, assistant=True)
+        self._assistant_choice = accounts.tab_choice(self, assistant=True)
         self._assistant_choice.changed.connect(self._follow_choice)
         # Whether its replies can search the web, which /search turns on or off. It's saved with the chat, and kept
         # when the tab starts a new one.
-        self._search = providers.search
+        self._search = accounts.search
         self._status = Status(self, chats, self)
         self._llm = ai.llm.LLM(self._choice, INSTRUCTIONS, self, cache=True)
         self._llm.streamed.connect(self._take_piece)
@@ -145,7 +145,7 @@ class Session(PySide6.QtCore.QObject):
         # The assistant's work: naming the chat, and compacting it.
         self._namer = ai.llm.LLM(self._assistant_choice, NAMING, self)
         self._namer.answered.connect(self._take_title)
-        self._compactor = ai.compaction.Compactor(self._choice, self._assistant_choice, providers, SUMMARIZING, self)
+        self._compactor = ai.compaction.Compactor(self._choice, self._assistant_choice, accounts, SUMMARIZING, self)
         self._compactor.finished.connect(self._take_summary)
         self._compactor.failed.connect(self._fail_compacting)
         self._usage = ai.llm.Usage([self._llm, self._namer, self._compactor], self)
@@ -738,7 +738,7 @@ class Session(PySide6.QtCore.QObject):
             return ""
         error = self._speaker.start(self, index)
         if not error:
-            self._speaker.add(ai.speech.pieces(self._turns[index]["reply"]))
+            self._speaker.add(ai.outputspeech.pieces(self._turns[index]["reply"]))
             self._speaker.end()
         return error
 
@@ -1021,4 +1021,4 @@ class Status(PySide6.QtCore.QObject):
     def find(self, query):
         mine = self._session.target.toString()
         rows = [row | {"current": row.get("target") == mine} for row in self._chats.find(query)]
-        return rows or [gui.status.popup_row("note", "No chats are saved yet.", style="muted")]
+        return rows or [gui.status.row("note", "No chats are saved yet.", style="muted")]

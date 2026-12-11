@@ -40,7 +40,7 @@ class Usage(PySide6.QtCore.QObject):
 
 class LLM(PySide6.QtCore.QObject):
     answered = PySide6.QtCore.Signal(str)
-    # The whole answer, as answer in providers.py returns it, with the tools it calls, just after it's answered.
+    # The whole answer, as answer in ai.backends.router returns it, with the tools it calls, just after it's answered.
     replied = PySide6.QtCore.Signal(object)
     failed = PySide6.QtCore.Signal(str)
     # A piece of the answer, as it streams in before it's answered.
@@ -58,7 +58,7 @@ class LLM(PySide6.QtCore.QObject):
     _searched = PySide6.QtCore.Signal(int, str, bool)
     _truncated = PySide6.QtCore.Signal(int)
 
-    # Asks the model of choice, a Choice in providers.py. With cache, Anthropic keeps the conversation for the next
+    # Asks the model of choice, an ai.backendchoice.Choice. With cache, Anthropic keeps the conversation for the next
     # question; without thinking, it thinks the least the model allows.
     def __init__(self, choice, instructions, parent=None, cache=False, thinking=True):
         super().__init__(parent)
@@ -78,7 +78,7 @@ class LLM(PySide6.QtCore.QObject):
     def tokens(self):
         return self._tokens
 
-    # Messages and tools are as answer in providers.py takes them. Instructions, if given, replace the LLM's own.
+    # Messages and tools are as answer in ai.backends.router takes them. Instructions, if given, replace the LLM's own.
     def ask(self, messages, instructions=None, search=False, tools=()):
         self._current += 1
         number = self._current

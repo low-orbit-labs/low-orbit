@@ -1,33 +1,31 @@
 import base64
 import contextlib
-import copy
-import html
 import os
 import pathlib
-import platform
 import shutil
 import time
 
 import PySide6.QtCore
 import PySide6.QtQuick
 
-import ai.agent
 import ai.attachments
 import ai.compaction
 import ai.llm
-import gui.folders
 import gui.history
 import gui.markdown
 import gui.response_blocks
 import gui.saved
 import gui.status
+import harness.agent
 import harness.artifacts
 import harness.calls
 import harness.commands
+import harness.conversation
 import harness.diffs
 import harness.files
 import harness.includes
 import harness.memories
+import harness.prompts
 import harness.queue
 import harness.review
 import harness.sandbox
@@ -36,47 +34,9 @@ import harness.status
 import harness.subagents
 import harness.tools
 import harness.transcript
-import shell.shell
+import harness.view
 import shell.ssh
 
-INSTRUCTIONS = (
-    "You're the agent in Low-Orbit Harness, a desktop app, working in the folder {workspace} on {system}. Do what "
-    "you're asked with your tools: read, write and edit the folder's files, list and search them, and run commands "
-    "in {shell}. Paths are relative to the folder, and nothing outside it can be reached. Commands run in a sandbox with "
-    "an empty home folder. Keep going until the work is done, and then say briefly what you did. Replies are shown "
-    "as Markdown.\n\n"
-    "Understand what you're changing before you change it: read the code involved, and what uses it, until you know "
-    "how it works and what your change will affect. Don't guess at what a file holds or how something behaves; look.\n\n"
-    "Make precision changes, not whole files: change only what the work needs, with edit_file, in the style of the "
-    "code around it, and leave the rest as it was. Use write_file only for new files, or when asked to rewrite one.\n\n"
-    "Find files with list_files and text with search_files, not with find or grep. Read big files in parts, with "
-    "offset and limit. Make calls that don't depend on each other together, in one answer. Run anything that may "
-    "take a while, like tests, builds, installs and servers, in the background, and hand separate pieces of work to "
-    "subagents, and go on: you're told when they end. Messages that start with (Background) come from the harness, "
-    "not the user, saying that something you started has ended; carry on if there's more to do, and tell the user "
-    "only what they'd care about, briefly. Never wait for it with sleep, or by checking on it again and again.\n\n"
-    ".git is read-only, to commands and to the file tools: commits, branches and every other change to the "
-    "repository are the user's to make, so don't try them."
-)
-# Instruction files, read from the workspace and each folder above it up to its repository's root, the outermost first;
-# a folder's CLAUDE.md only when it has no AGENTS.md. Personal ones, for every project, come before them.
-INSTRUCTION_FILES = ("AGENTS.md", "CLAUDE.md")
-PERSONAL = gui.folders.CONFIG / "AGENTS.md"
-# What a subagent is told, besides what any agent is.
-SUBAGENT = (
-    "You're a subagent: another agent handed you this work. Do it alone, without asking the user anything, and end with "
-    "a reply that gives the other agent everything it needs, since your reply is all it gets. You have no subagents of "
-    "your own."
-)
-NAMING = (
-    "You name an agent's work sessions. Given how one starts, reply with only a short title for it, of two to five "
-    "words, with no quotes and no ending punctuation."
-)
-# What a /btw question comes after, since it's asked in the agent's conversation, as the agent would be asked.
-BTW = (
-    "The user asks a side question with /btw, which doesn't change the work. Answer it briefly from what you already "
-    "know, without calling any tools. Your answer isn't kept in the session."
-)
 # The harness's own meta-commands, besides those every app has.
 COMMANDS = {
     "retry": ("/retry", "Ask again for the last reply"),
@@ -102,146 +62,6 @@ MODES = {
     "chat": {"name": "Chat", "style": "blue"},
     "dangerous": {"name": "Dangerous", "style": "red"},
 }
-CHAT = (
-    "This is Chat mode: talk it over with the user and plan. Read and search all you need, but change no files, and run "
-    "commands only in your scratchpad, if you have one; the rest are turned down."
-)
-# A waiting call's buttons, Codicons' check and close; and a message's, refresh and discard.
-APPROVE = {"name": "approve", "icon": "", "tip": "Allow", "shown": True, "style": "green"}
-DENY = {"name": "deny", "icon": "", "tip": "Don't allow", "shown": True, "style": "red"}
-MESSAGE_BUTTONS = [
-    {"name": "retry", "icon": "\ueb37", "tip": "Retry"},
-    {"name": "rewind", "icon": "\ueae2", "tip": "Rewind this message"},
-    {"name": "fork", "icon": "\uea63", "tip": "Fork from here"},
-]
-# What the assistant is told, to compact a session that has grown long.
-SUMMARIZING = (
-    "You compact an agent's work sessions. Summarize the session you're given so the work can go on without it: keep "
-    "what was asked, what was found, every file changed and how, and every decision, name, number and command that "
-    "later work may need, and what's still to do. Write it as notes."
-)
-# What the agent is told while outside mode is on, besides what it always is.
-OUTSIDE = (
-    "The file tools aren't confined to the folder now: they can reach files outside it too, by absolute paths or "
-    "from ~, but commands still can't. What runs commands later, like shell startup files, stays read-only, and "
-    "secrets stay hidden."
-)
-# What the agent is told while its commands aren't sandboxed, besides what it always is.
-UNSANDBOXED = (
-    "The sandbox is off: commands run outside it, as the user, and reach everything the user can but secrets. Take "
-    "care with them."
-)
-# What the agent is told of its scratchpad, where it has one.
-SCRATCH = (
-    "Besides the folder, you have a scratchpad, {scratch}, for trying things out apart from the work, like code to see "
-    "how something behaves. The file tools and commands reach it by its path. A command run with scratch set runs in "
-    "it, sandboxed even when the sandbox is off: it can read the folder, but write only in the scratchpad and your "
-    "artifacts, and it starts there.{network} Since it can change nothing else, it runs without the user's asking to "
-    "allow it, even in Chat mode. Your subagents share it. It's kept with the session, and the user doesn't review it, "
-    "so what's to be kept with the work goes in the folder."
-)
-ARTIFACTS = (
-    "To show the user what's better seen than told, like logos to pick from, a diagram or a chart, make a web page, an "
-    "artifact, with make_artifact, which opens it in their browser. Your artifacts are kept in {artifacts}, with the "
-    "session, and the user doesn't review them. Your subagents share them. {reach}"
-)
-# What the agent is told of its memories of the workspace, before they're listed as the session started.
-MEMORIES = (
-    "You keep memories of this folder for later sessions: recall searches them, remember reads one in full, memorize "
-    "saves one, and forget deletes one. Each is a short Markdown note, named in a few words in lowercase joined by "
-    "dashes, like tabs-not-spaces, that starts with a line summing it up, then says what to do, why, and when it "
-    "applies. Memorize what a later session would need and couldn't find in the folder, like what the user prefers, a "
-    "correction they made, or a decision and why; not what only this session needs, or what the folder's files or its "
-    "history already say. Update a memory before saving another like it, and fix or forget one that turns out wrong. "
-    "They're your own: changing them never asks the user, even in Chat mode, and isn't reviewed or undone with the "
-    "work. Your subagents share them. Here they are as this session started, with their first lines; remember one in "
-    "full when it bears on the work."
-)
-# What a message sent while the agent works starts with, as it's given to it.
-SENT_WHILE_WORKING = "(The user sent this while you worked. Take it into account from here on.)"
-# Shown above the first message after the session was compacted, and while it's being compacted.
-DIVIDER = "Compacted conversation"
-COMPACTING = "Compacting conversation…"
-FIELDS = (
-    "command",
-    "output",
-    "status",
-    "duration",
-    "command_actions",
-    "output_actions",
-    "output_note",
-    "divider",
-    "attachments",
-)
-STOPPED = "The user stopped this."
-
-
-def block(command="", output="", status=0, **fields):
-    empty = {field: "" for field in FIELDS} | {"command_actions": [], "output_actions": [], "attachments": []}
-    return empty | {"command": command, "output": output, "status": status} | fields
-
-
-# A turn as it starts, with these of its fields.
-def new_turn(**fields):
-    turn = {"note": False, "message": "", "steps": [], "messages": [], "error": None, "duration": "", "model": ""}
-    turn |= {"tokens": 0, "truncated": False, "changes": {}, "attached": [], "included": [], "context": 0}
-    return turn | fields
-
-
-def instructions(workspace, host=None):
-    # The system, and each folder's instructions from the top down, as (where they're from, their text).
-    def local():
-        folders = [workspace]
-        while not (folders[-1] / ".git").exists() and folders[-1].parent != folders[-1]:
-            folders.append(folders[-1].parent)
-        # Without a repository, only the workspace's own.
-        if not (folders[-1] / ".git").exists():
-            folders = [workspace]
-        found = []
-        for folder in reversed(folders):
-            file = next((folder / name for name in INSTRUCTION_FILES if (folder / name).is_file()), None)
-            try:
-                if file is not None:
-                    found.append((harness.sessions.shown(file), file.read_text(encoding="utf-8", errors="replace")))
-            except OSError:
-                pass
-        return f"{platform.system()} {platform.release()}".strip(), found
-
-    # The same from another machine, in one trip: its system, then for each folder from the workspace up, whether it's
-    # a repository's top, and its instructions' path and text.
-    def remote():
-        names = " ".join(INSTRUCTION_FILES)
-        script = (
-            "uname -sr | tr -d '\\n'; printf '\\0'\n"
-            "for folder; do\n"
-            "    if [ -e \"$folder/.git\" ]; then printf '1\\0'; else printf '0\\0'; fi\n"
-            f'    found=; for name in {names}; do [ -f "$folder/$name" ] && {{ found=$folder/$name; break; }}; done\n'
-            "    printf '%s\\0' \"$found\"; [ -n \"$found\" ] && tr -d '\\0' < \"$found\"; printf '\\0'\n"
-            "done\n"
-        )
-        folders = [workspace, *workspace.parents]
-        parts = os.fsdecode(host.run(script, *map(str, folders)).stdout).split("\0")
-        entries = [parts[index : index + 3] for index in range(1, 3 * len(folders) + 1, 3)]
-        top = next((index for index, entry in enumerate(entries) if entry[:1] == ["1"]), 0)
-        found = [
-            (f"{host.name}:{entry[1]}", entry[2])
-            for entry in reversed(entries[: top + 1])
-            if len(entry) == 3 and entry[1]
-        ]
-        return parts[0], found
-
-    system, found = local() if host is None else remote()
-    # Another machine's shell is always zsh.
-    named = shell.shell.kind(shell.shell.default()) if host is None else "zsh"
-    texts = [INSTRUCTIONS.format(workspace=workspace, system=system, shell=named)]
-    try:
-        found.insert(0, (harness.sessions.shown(PERSONAL), PERSONAL.read_text(encoding="utf-8", errors="replace")))
-    except OSError:
-        pass
-    for where, text in found:
-        if text.strip():
-            texts.append(f"Instructions from {where}:\n\n{text.strip()}")
-    return "\n\n".join(texts)
 
 
 # The mode new tabs start with, set only in the settings file; the setting the AI page changes, which model checks
@@ -273,10 +93,7 @@ class Defaults(PySide6.QtCore.QObject):
         return harness.sandbox.available() or ""
 
 
-# A tab's agent. A turn is {message, steps, messages, error, duration, model, tokens, truncated, changes, attached,
-# included, context, note}: messages are what later turns are sent, changes are {path: {before, after}}. A step is
-# {kind: "text", text, searches}, {kind: "call", id, name, arguments, state, content, failed, reason, duration}, or
-# {kind: "message", text, attached, included, user}, a message given with the calls' results.
+# A tab's agent, which works through its conversation's turns.
 class Session(PySide6.QtCore.QObject):
     ended = PySide6.QtCore.Signal()
     fill = PySide6.QtCore.Signal(str)
@@ -295,6 +112,8 @@ class Session(PySide6.QtCore.QObject):
     subagents_changed = PySide6.QtCore.Signal()
     # A call started or stopped waiting to be allowed.
     waiting_changed = PySide6.QtCore.Signal()
+    # A call started waiting to be allowed, in this session or a subagent of it, given as the session it's in.
+    needs_you = PySide6.QtCore.Signal(PySide6.QtCore.QObject)
     finished = PySide6.QtCore.Signal(int)
     search_changed = PySide6.QtCore.Signal()
     outside_changed = PySide6.QtCore.Signal()
@@ -306,7 +125,7 @@ class Session(PySide6.QtCore.QObject):
     # A subagent is given as {key, name, choice, assistant, mode}; it isn't saved, and its tab has no input. Host is a
     # connected shell.ssh.Host, for a workspace on another machine.
     def __init__(
-        self, sessions, workspace, path, settings, theme, fonts, providers, parent=None, subagent=None, host=None
+        self, sessions, workspace, path, settings, theme, fonts, accounts, parent=None, subagent=None, host=None
     ):
         super().__init__(parent)
         self._subagent = subagent
@@ -337,7 +156,16 @@ class Session(PySide6.QtCore.QObject):
             self._policy = harness.sandbox.remote(self._workspace, self._host.home, settings)
             self._files = harness.files.RemoteFiles(self._policy, self._host)
         self._mode = subagent["mode"] if subagent else Defaults(settings).permissions
-        self._blocks = gui.response_blocks.ResponseBlocks(FIELDS, self)
+        self._conversation = harness.conversation.Conversation()
+        self._view = harness.view.View(
+            self._conversation,
+            self._files,
+            theme,
+            fonts,
+            lambda: self._queue.start,
+            lambda step: self._commands.output(step),
+            self,
+        )
         self._history = gui.history.History(self, take_back=lambda: "\n\n".join(self._unqueue()))
         self._highlighter = harness.includes.Highlighter(theme, self._files, self)
         self._completer = harness.includes.Completer(self._files, self)
@@ -347,9 +175,9 @@ class Session(PySide6.QtCore.QObject):
         )
         self._pending.changed.connect(self.attachments_changed)
         self._pending.failed.connect(lambda error: self.notice(error, True))
-        self._choice = subagent["choice"] if subagent else providers.tab_choice(self, settings=settings)
+        self._choice = subagent["choice"] if subagent else accounts.tab_choice(self, settings=settings)
         self._assistant_choice = (
-            subagent["assistant"] if subagent else providers.tab_choice(self, assistant=True, settings=settings)
+            subagent["assistant"] if subagent else accounts.tab_choice(self, assistant=True, settings=settings)
         )
         self._tools = [
             *harness.tools.TOOLS,
@@ -357,17 +185,26 @@ class Session(PySide6.QtCore.QObject):
             harness.artifacts.TOOL,
             *([] if subagent else [harness.tools.TASK]),
         ]
-        self._agent = ai.agent.Agent(self._choice, "", self._tools, self)
+        self._agent = harness.agent.Agent(self._choice, "", self._tools, self)
         self._calls = harness.calls.Calls(
             self._checker, self._mode, self._run, self._check_request, self._working_in_background, self
         )
-        self._calls.changed.connect(self._show_step)
+        self._calls.changed.connect(self._view.show)
         self._calls.waiting_changed.connect(self.waiting_changed)
+        asked = False
+
+        def ask():
+            nonlocal asked
+            if self._calls.asking and not asked:
+                self.needs_you.emit(self)
+            asked = self._calls.asking
+
+        self._calls.waiting_changed.connect(ask)
         self._calls.done.connect(self._give)
         self._subagents = harness.subagents.Subagents(self._new_subagent, self)
         self._subagents.changed.connect(self.subagents_changed)
         self._subagents.finished.connect(self._calls.finish)
-        self._subagents.ended.connect(self._show_ended)
+        self._subagents.ended.connect(self._view.show)
         self._subagents.ended.connect(lambda step: self._save())
         self._subagents.told.connect(self._tell)
         self._agent.streamed.connect(self._take_piece)
@@ -376,9 +213,9 @@ class Session(PySide6.QtCore.QObject):
         self._agent.finished.connect(lambda: self._end(None))
         self._agent.failed.connect(self._end)
         self._agent.searched.connect(self._take_search)
-        self._agent.truncated.connect(self._take_truncation)
-        self._agent.spent.connect(self._take_tokens)
-        self._namer = ai.llm.LLM(self._assistant_choice, NAMING, self)
+        self._agent.truncated.connect(self._conversation.truncate)
+        self._agent.spent.connect(self._conversation.spend)
+        self._namer = ai.llm.LLM(self._assistant_choice, harness.prompts.NAMING, self)
         self._namer.answered.connect(self._take_title)
         self._commands = harness.commands.Commands(
             self._workspace,
@@ -389,18 +226,20 @@ class Session(PySide6.QtCore.QObject):
             harness.sessions.workspace_folder(self.key),
             self,
         )
-        self._commands.printed.connect(self._show_soon)
+        self._commands.printed.connect(self._view.show_soon)
         self._commands.finished.connect(self._calls.finish)
-        self._commands.ended.connect(self._show_ended)
+        self._commands.ended.connect(self._view.show)
         self._commands.applied.connect(self._save_applied)
         self._commands.told.connect(self._tell)
         self._queue = harness.queue.Queue(
-            self._blocks,
+            self._view.blocks,
             self._assistant_choice,
-            lambda: self._turn,
+            lambda: self._conversation.turn,
             self,
         )
-        self._compactor = ai.compaction.Compactor(self._choice, self._assistant_choice, providers, SUMMARIZING, self)
+        self._compactor = ai.compaction.Compactor(
+            self._choice, self._assistant_choice, accounts, harness.prompts.SUMMARIZING, self
+        )
         self._compactor.finished.connect(self._take_summary)
         self._compactor.failed.connect(self._fail_compacting)
         # Answers /btw questions on the tab's model, asked as the agent is, with its tools, so the provider's cache of
@@ -422,36 +261,24 @@ class Session(PySide6.QtCore.QObject):
         ]
         self._usage = ai.llm.Usage(models, self)
         self._usage.changed.connect(self._show_usage)
-        self._providers = providers
-        # The row of the /compact that asked for the compacting, if one did; the row of the /compact that compacted it
-        # last, which shows the divider in place of the next message; and the turn waiting for it, if a message is.
-        self._compact_row = None
-        self._divider_row = None
+        self._accounts = accounts
+        # The turn waiting for the compacting, if a message is.
         self._waiting = None
         self._choice.changed.connect(self._show_usage)
         self._assistant_choice.changed.connect(self._show_usage)
-        # The turn being worked on, the text step coming in, and when it was asked.
-        self._replying = None
-        self._text = None
+        # When the turn being worked on was asked.
         self._asked = 0.0
         # How many messages its agent was started with, which the turn's own follow.
         self._started_with = 0
         # The harness's notes to the agent that wait for it, each {text, included}.
         self._notes = []
-        self._show_timer = PySide6.QtCore.QTimer(self, singleShot=True)
-        self._show_timer.timeout.connect(self._show_unshown)
-        self._unshown = set()
-        self._clock_timer = PySide6.QtCore.QTimer(self, interval=100)
-        self._clock_timer.timeout.connect(self._show_duration)
-        theme.changed.connect(self._show_texts)
-        fonts.changed.connect(self._show_texts)
         theme.changed.connect(self.btw_changed)
         fonts.changed.connect(self.btw_changed)
         self._deleted = False
         sessions.deleted.connect(self._follow_deletion)
         # Whether the agent can search the web, which /search turns on or off. It's saved with the session, and kept
         # when the tab starts a new one.
-        self._search = providers.search
+        self._search = accounts.search
         # Whether the file tools reach files outside the workspace too, which /confine turns on or off. It's saved with
         # the session; a new one starts without it.
         self._outside = False
@@ -478,7 +305,7 @@ class Session(PySide6.QtCore.QObject):
 
     @PySide6.QtCore.Property(PySide6.QtCore.QObject, constant=True)
     def blocks(self):
-        return self._blocks
+        return self._view.blocks
 
     # Completes @ with the workspace's files and folders.
     @PySide6.QtCore.Property(PySide6.QtCore.QObject, constant=True)
@@ -528,7 +355,7 @@ class Session(PySide6.QtCore.QObject):
 
     @PySide6.QtCore.Property(bool, notify=busy_changed)
     def busy(self):
-        return self._replying is not None or self._compactor.running
+        return self._conversation.replying is not None or self._compactor.running
 
     @PySide6.QtCore.Property(bool, constant=True)
     def prose(self):
@@ -540,9 +367,9 @@ class Session(PySide6.QtCore.QObject):
             return self._name
         if self._title:
             return self._title
-        if not self._turns:
+        if not self._conversation.turns:
             return self._workspace.name or str(self._workspace)
-        first = " ".join(self._turns[0]["message"].split())
+        first = " ".join(self._conversation.turns[0]["message"].split())
         return first if len(first) <= 30 else first[:29].rstrip() + "…"
 
     @PySide6.QtCore.Property(bool, notify=search_changed)
@@ -681,7 +508,7 @@ class Session(PySide6.QtCore.QObject):
     def changed_files(self):
         if self._host is not None:
             return []
-        changes = self._changes(0)
+        changes = self._conversation.changes()
         return sorted(
             path
             for path, change in changes.items()
@@ -705,7 +532,7 @@ class Session(PySide6.QtCore.QObject):
 
     @property
     def running_commands(self):
-        return self._commands.running
+        return [run.step for run in self._commands.running]
 
     def set_permissions(self, mode):
         if mode in MODES:
@@ -740,9 +567,9 @@ class Session(PySide6.QtCore.QObject):
         chips = ai.attachments.chips([*attached, *included])
         # One sent while the agent works can be given to it at once, as the assistant judges or you choose.
         if self.busy:
-            self._queue.add(text, attached, included, block(text, status=-2, attachments=chips))
+            self._queue.add(text, attached, included, harness.view.block(text, status=-2, attachments=chips))
             return
-        self._begin(text, self._add(block(text, attachments=chips)), attached, included)
+        self._begin(text, self._view.add(harness.view.block(text, attachments=chips)), attached, included)
 
     # Attaches files to the next message, like those dropped on the tab or picked, saying why for any that can't be.
     # They can be anywhere, since you picked them.
@@ -778,38 +605,41 @@ class Session(PySide6.QtCore.QObject):
         if name == "send":
             self._queue.send(row)
         elif name in ("approve", "deny"):
-            self._calls.answer(row, name == "approve")
+            if (step := self._view.asking(row)) is not None:
+                self._calls.answer(step, name == "approve")
         # A call's line was clicked: a subagent's opens its transcript, while the tab has it; another's details show or
         # hide.
         elif name.startswith(("details:", "transcript:")):
             kind, _, key = name.partition(":")
-            steps = [step for turn in self._turns for step in turn["steps"] if step["kind"] == "call"]
-            step = next((step for step in steps if step["id"] == key and step.get("row") == row), None)
+            step = self._view.call_at(row, key)
             if step is not None and kind == "transcript" and step.get("subagent") in harness.subagents.SUBAGENTS:
                 self.open.emit(PySide6.QtCore.QUrl(f"subagent:{step['subagent']}"))
             elif step is not None:
-                step["expanded"] = not step.get("expanded")
-                self._show_reply(row)
-        elif row in self._rows and name == "fork":
-            if (error := self._fork(self._rows.index(row))) is not None:
+                self._view.toggle(step)
+        elif row in self._view.rows and name == "fork":
+            if (error := self._fork(self._view.rows.index(row))) is not None:
                 self.notice(error, True)
-        elif row in self._rows:
-            index = self._rows.index(row)
+        elif row in self._view.rows:
+            index = self._view.rows.index(row)
             self._ask_about_changes("retry" if name == "retry" else "rewind", index)
 
     # The answer to a question asked, by its name, as "button" or "other".
     @PySide6.QtCore.Slot(str, str)
     def answer(self, name, choice):
         action, _, index = name.partition(":")
-        if index.isdigit() and int(index) < len(self._turns):
+        if index.isdigit() and int(index) < len(self._conversation.turns):
             self._go_back(action, int(index), choice == "button")
 
     def command(self, name, argument):
-        if name in ("retry", "rewind", "fork", "export") and not self._turns:
+        if name in ("retry", "rewind", "fork", "export") and not self._conversation.turns:
             return False
         # A fork has only turns that have ended, so not one that's still being worked on.
         if name == "fork":
-            last = len(self._turns) - 1 if self._replying is None else self._replying - 1
+            last = (
+                len(self._conversation.turns) - 1
+                if self._conversation.replying is None
+                else self._conversation.replying - 1
+            )
             return last >= 0 and self._fork(last) is None
         if name == "git":
             return self._show_changes()
@@ -818,17 +648,17 @@ class Session(PySide6.QtCore.QObject):
         if name == "btw":
             if not argument:
                 return False
-            if self._replying is None:
-                told, messages = self._context(len(self._turns))
+            if self._conversation.replying is None:
+                told, messages = self._context(len(self._conversation.turns))
             else:
-                told, messages = self._context(self._replying)[0], self._agent.messages
+                told, messages = self._context(self._conversation.replying)[0], self._agent.messages
                 if messages and messages[-1]["role"] == "assistant" and messages[-1].get("calls"):
                     results = [
                         {"id": call["id"], "name": call["name"], "content": "It's still running.", "failed": False}
                         for call in messages[-1]["calls"]
                     ]
                     messages.append({"role": "tool", "results": results})
-            messages.append({"role": "user", "content": f"{BTW}\n\n{argument}"})
+            messages.append({"role": "user", "content": f"{harness.prompts.BTW}\n\n{argument}"})
             self._btw = {"question": argument, "answer": "", "asking": True, "failed": False}
             self.btw_changed.emit()
             self._btw_answerer.ask(messages, told, self._search, self._tools)
@@ -873,13 +703,12 @@ class Session(PySide6.QtCore.QObject):
         if name == "export":
             return self._export(argument)
         if name == "compact":
-            if self.busy or len(self._turns) <= self._compactor.covered:
+            if self.busy or len(self._conversation.turns) <= self._compactor.covered:
                 return False
-            # It shows as the divider while it's compacted.
-            self._compact(len(self._turns), self._add(block(status=-1, divider=COMPACTING)))
+            self._compact(len(self._conversation.turns), asked=True)
             return True
         if name in ("retry", "rewind"):
-            self._ask_about_changes(name, len(self._turns) - 1)
+            self._ask_about_changes(name, len(self._conversation.turns) - 1)
         elif name == "resume" and argument:
             rows = [row for row in self._sessions.find(self.key, argument) if row.get("target")]
             if len(rows) == 1:
@@ -900,7 +729,7 @@ class Session(PySide6.QtCore.QObject):
         return True
 
     def notice(self, text, failed):
-        self._add(block(output=gui.response_blocks.notice(text), status=int(failed)))
+        self._view.notice(text, failed)
 
     # A new session in the tab, in the same folder; the one it had stays saved.
     def clear(self):
@@ -911,11 +740,7 @@ class Session(PySide6.QtCore.QObject):
         self._refill(waiting)
 
     def last_output(self):
-        for turn in reversed(self._turns):
-            for step in reversed(turn["steps"]):
-                if step["kind"] == "text" and step["text"]:
-                    return step["text"]
-        return ""
+        return self._conversation.last_output()
 
     def rename(self, name):
         self._name = name
@@ -926,12 +751,6 @@ class Session(PySide6.QtCore.QObject):
         self._commands.close()
         self._subagents.close()
         self._review.close()
-
-    # Adds a block above those of the messages waiting, and gives its row.
-    def _add(self, entry):
-        row = self._queue.start
-        self._blocks.insert(row, entry)
-        return row
 
     def _open(self, path):
         saved = self._sessions.load(path) if path is not None else None
@@ -975,57 +794,21 @@ class Session(PySide6.QtCore.QObject):
         self._choice.restore(saved.get("choice") or {})
         self._assistant_choice.restore(saved.get("assistant_choice") or {})
         self._usage.restore(saved.get("tokens") if isinstance(saved.get("tokens"), int) else 0)
-        self._turns = [new_turn(**turn) for turn in saved["turns"] if isinstance(turn, dict)]
+        self._conversation.load(saved["turns"])
         self._compactor.restore(saved.get("summary"))
-        self._divider_row = None
         # Files have to be read again before they're changed, in a session opened as in one that went back or was
         # compacted, since what the agent read isn't all in what it's sent.
         self._files.seen.clear()
-        self._rows = []
-        self._blocks.keep([])
-        for turn in self._turns:
-            self._rows.append(self._blocks.rowCount())
-            # A note's turn has no message block: its row is its reply.
-            if turn.get("note"):
-                self._blocks.append(block())
-                previous = {"kind": "text", "row": self._rows[-1]}
-            else:
-                chips = ai.attachments.chips([*turn["attached"], *turn["included"]])
-                status = 1 if turn["error"] else 0
-                self._blocks.append(block(turn["message"], status=status, duration=turn["duration"], attachments=chips))
-                self._blocks.update(self._rows[-1], "command_actions", MESSAGE_BUTTONS)
-                previous = None
-            for step in turn["steps"]:
-                if step["kind"] == "message" and not step.get("user"):
-                    step["row"] = None
-                    continue
-                if step["kind"] == "message":
-                    step["row"] = self._blocks.rowCount()
-                    chips = ai.attachments.chips([*step["attached"], *step["included"]])
-                    self._blocks.append(block(step["text"], attachments=chips))
-                elif previous is not None and previous["kind"] != "message":
-                    step["row"] = previous["row"]
-                else:
-                    step["row"] = self._blocks.rowCount()
-                    self._blocks.append(block())
-                previous = step
-            for row in {step["row"] for step in turn["steps"] if step["kind"] != "message"}:
-                self._show_reply(row)
-            if turn["error"]:
-                self._blocks.append(block(output=html.escape(turn["error"]), status=1))
-        if 0 < self._compactor.covered < len(self._rows):
-            self._blocks.update(self._rows[self._compactor.covered], "divider", DIVIDER)
+        self._view.open(self._compactor.covered)
         self.name_changed.emit()
         self.target_changed.emit()
         self._show_usage()
 
-    # A turn keeps what it was sent with: the files attached, and those its message includes, as they were then.
     def _begin(self, text, row, attached, included, note=False):
-        self._turns.append(new_turn(note=note, message=text, attached=attached, included=included))
-        self._rows.append(row)
-        index = len(self._turns) - 1
+        index = self._conversation.begin(text, attached, included, note)
+        self._view.rows.append(row)
         # A session grown long is compacted first, with the message waiting for it.
-        if self._compactor.due(index, self._turns[index - 1]["context"] if index else 0):
+        if self._compactor.due(index, self._conversation.turns[index - 1]["context"] if index else 0):
             self._waiting = index
             self._compact(index)
         else:
@@ -1037,19 +820,12 @@ class Session(PySide6.QtCore.QObject):
             if folder is not None and not self._subagent:
                 with contextlib.suppress(OSError):
                     folder.mkdir(parents=True, exist_ok=True)
-        turn = self._turns[index]
-        turn.update(steps=[], messages=[], error=None, duration="", model="", tokens=0, truncated=False, context=0)
         if index < self._compactor.covered:
             self._forget_summary()
-        self._replying = index
-        self._text = None
+        self._conversation.start(index)
         self._asked = time.monotonic()
-        row = self._rows[index]
-        self._blocks.update(row, "status", -1)
-        self._blocks.update(row, "duration", "")
-        self._blocks.update(row, "command_actions", [])
+        self._view.start(index, self._asked)
         self.busy_changed.emit()
-        self._clock_timer.start()
         self._save()
         told, messages = self._context(index)
         self._started_with = len(messages)
@@ -1060,31 +836,18 @@ class Session(PySide6.QtCore.QObject):
     # What the agent is told for the turn at index, and the messages it starts on: the turns before it, but for those
     # compacted, which the instructions give the summary of, and then the turn's own message, if it has one yet.
     def _context(self, index):
-        def asked(earlier):
-            files = harness.includes.attachments([*earlier["attached"], *earlier["included"]])
-            return {"role": "user", "content": earlier["message"], "attachments": files}
-
-        # What came of an earlier turn, with the files of the messages sent while it worked, which their steps keep.
-        def followed(earlier):
-            sent = iter(step for step in earlier["steps"] if step["kind"] == "message")
-            messages = []
-            for message in earlier["messages"]:
-                if message["role"] == "user" and (step := next(sent, None)) is not None:
-                    files = harness.includes.attachments([*step["attached"], *step["included"]])
-                    message = message | {"attachments": files}
-                messages.append(message)
-            return messages
-
-        told = instructions(self._workspace, self._host) + (f"\n\n{CHAT}" if self._mode == "chat" else "")
+        told = harness.prompts.instructions(self._workspace, self._host) + (
+            f"\n\n{harness.prompts.CHAT}" if self._mode == "chat" else ""
+        )
         if self._subagent:
-            told += f"\n\n{SUBAGENT}"
+            told += f"\n\n{harness.prompts.SUBAGENT}"
         if self._outside:
-            told += f"\n\n{OUTSIDE}"
+            told += f"\n\n{harness.prompts.OUTSIDE}"
         if not self._commands.sandboxed:
-            told += f"\n\n{UNSANDBOXED}"
+            told += f"\n\n{harness.prompts.UNSANDBOXED}"
         if self._policy.scratch is not None:
             network = "" if self._policy.scratch_network else " It can't reach the network."
-            told += f"\n\n{SCRATCH.format(scratch=self._policy.scratch, network=network)}"
+            told += f"\n\n{harness.prompts.SCRATCH.format(scratch=self._policy.scratch, network=network)}"
         if self._artifacts is not None:
             if self._policy.artifacts is not None:
                 reach = (
@@ -1093,7 +856,7 @@ class Session(PySide6.QtCore.QObject):
                 )
             else:
                 reach = "Only make_artifact reaches them: change a page by making it again, with what it shows in it."
-            told += f"\n\n{ARTIFACTS.format(artifacts=self._artifacts, reach=reach)}"
+            told += f"\n\n{harness.prompts.ARTIFACTS.format(artifacts=self._artifacts, reach=reach)}"
         if self._added:
             listed = "\n".join(f"- {folder}" for folder in self._added)
             told += (
@@ -1104,105 +867,30 @@ class Session(PySide6.QtCore.QObject):
         # cached them.
         if self._remembered is None:
             self._remembered = harness.memories.search(self._memories)
-        told += f"\n\n{MEMORIES}\n\n{self._remembered}"
+        told += f"\n\n{harness.prompts.MEMORIES}\n\n{self._remembered}"
         told += self._compactor.told("session")
-        start = self._compactor.covered
-        messages = []
-        for earlier in self._turns[start:index]:
-            if earlier["messages"]:
-                messages += [asked(earlier), *followed(earlier)]
-        if index < len(self._turns):
-            messages.append(asked(self._turns[index]))
-        return told, messages
-
-    # The turn being worked on, if one is.
-    @property
-    def _turn(self):
-        return None if self._replying is None else self._turns[self._replying]
+        return told, self._conversation.messages(self._compactor.covered, index)
 
     def _take_piece(self, piece):
-        if self._replying is None or (self._text is None and not piece.strip()):
-            return
-        self._start_text()
-        self._text["text"] += piece
-        self._show_soon(self._text)
-
-    # The text step that what the agent says next goes in, which comes after any other.
-    def _start_text(self):
-        if self._text is None:
-            self._text = {"kind": "text", "text": "", "searches": [], "row": self._reply_row()}
-            self._turn["steps"].append(self._text)
-
-    # The row of the reply block that what the agent says or calls next goes in: its last, unless a message came after
-    # it, which a new one follows.
-    def _reply_row(self):
-        turn = self._turn
-        # Your messages break a reply; the harness's notes don't.
-        steps = [step for step in turn["steps"] if step["kind"] != "message" or step.get("user")]
-        if steps and steps[-1]["kind"] != "message" and steps[-1].get("row") is not None:
-            return steps[-1]["row"]
-        if turn.get("note") and not steps:
-            return self._rows[self._replying]
-        return self._add(block())
+        if (step := self._conversation.say(piece)) is not None:
+            self._view.place(step)
+            self._view.show_soon(step)
 
     def _take_search(self, query, finished):
-        if self._replying is None:
-            return
-        self._start_text()
-        searches = self._text["searches"]
-        if not finished:
-            searches.append({"query": query, "at": len(self._text["text"]), "searching": True})
-        elif searches:
-            searches[-1]["searching"] = False
-            if query:
-                searches[-1]["query"] = query
-        self._show_soon(self._text)
+        if (step := self._conversation.search(query, finished)) is not None:
+            self._view.place(step)
+            self._view.show_soon(step)
 
-    def _take_truncation(self):
-        if self._replying is not None:
-            self._turn["truncated"] = True
-
-    # Each request's tokens, which the last of says how much of the model's context the session fills.
-    def _take_tokens(self, count):
-        if self._replying is not None:
-            self._turn["tokens"] += count
-            self._turn["context"] = count
-
-    # An answer's text ends as it was given, which lacks the space it came with at its start, so its searches move up
-    # as much.
     def _take_answer(self, reply):
-        step, self._text = self._text, None
-        if step is None:
-            return
-        lead = len(step["text"]) - len(step["text"].lstrip())
-        for search in step["searches"]:
-            search["at"] = max(0, search["at"] - lead)
-            search.pop("searching", None)
-        step["text"] = reply["content"]
-        self._unshown.discard(id(step))
-        self._show_reply(step["row"])
+        if (step := self._conversation.answer(reply["content"])) is not None:
+            self._view.show(step)
 
     def _take_calls(self, calls):
-        if self._replying is None:
-            return
-        turn = self._turn
-        steps = []
-        for call in calls:
-            step = {
-                "kind": "call",
-                "id": call["id"],
-                "name": call["name"],
-                "arguments": call["arguments"],
-                "state": "waiting",
-                "content": "",
-                "output": "",
-                "failed": False,
-                "duration": "",
-            }
-            step["row"] = self._reply_row()
-            turn["steps"].append(step)
-            steps.append(step)
-        self._calls.take(steps)
+        steps = self._conversation.call(calls)
+        for step in steps:
+            self._view.place(step)
+        if steps:
+            self._calls.take(steps)
 
     # The model that checks commands in Auto mode, the tab's assistant unless the AI page picks its main model. A
     # subagent's is its tab's.
@@ -1214,11 +902,14 @@ class Session(PySide6.QtCore.QObject):
     # What the checker is asked about a command: what the user asked in the turn, what the agent said last, and the
     # command, with where it runs.
     def _check_request(self, step):
-        turn = self._turn
+        turn = self._conversation.turn
         asked = [] if turn.get("note") else [turn["message"]]
         asked += [s["text"] for s in turn["steps"] if s["kind"] == "message" and s.get("user")]
         if not asked:
-            last = next((t for t in reversed(self._turns[: self._replying]) if not t.get("note")), None)
+            last = next(
+                (t for t in reversed(self._conversation.turns[: self._conversation.replying]) if not t.get("note")),
+                None,
+            )
             asked = [last["message"]] if last is not None else ["(Nothing yet.)"]
         said = harness.transcript.last_text(turn)
         arguments = step["arguments"] or {}
@@ -1248,17 +939,19 @@ class Session(PySide6.QtCore.QObject):
             "artifacts": self._artifacts,
             "folder": self._folder,
         }
-        return Session(
+        subagent = Session(
             self._sessions,
             self._workspace,
             None,
             self._settings,
             self._theme,
             self._fonts,
-            self._providers,
+            self._accounts,
             self,
             subagent=given,
         )
+        subagent.needs_you.connect(self.needs_you)
+        return subagent
 
     # Whether its work is all done: its turn, and what it left running in the background, which reports back.
     @property
@@ -1266,30 +959,34 @@ class Session(PySide6.QtCore.QObject):
         return not (self.busy or self._notes or self._working_in_background())
 
     def last_error(self):
-        return next((turn["error"] for turn in reversed(self._turns) if turn["error"]), None)
+        return self._conversation.last_error()
 
     # The files it changed, each as {before, after}.
     def changes(self):
-        return self._changes(0)
+        return self._conversation.changes()
 
     def _working_in_background(self):
         return self._commands.working or self._subagents.busy
 
     # Gives the agent its calls' results.
     def _give(self, results):
-        if self._replying is None:
+        if self._conversation.replying is None:
             return
         # The messages waiting that are to be sent now go with them, as steps of the turn, their blocks moved up after
         # the calls'.
         said = []
         for item, row in self._queue.take_sent():
-            step = {"kind": "message", "text": item["text"], "attached": item["attached"], "included": item["included"]}
-            self._turn["steps"].append(step | {"user": True, "row": row})
+            self._view.sent(self._conversation.tell(item["text"], item["attached"], item["included"], True), row)
             files = harness.includes.attachments([*item["attached"], *item["included"]])
-            said.append({"role": "user", "content": f"{SENT_WHILE_WORKING}\n\n{item['text']}", "attachments": files})
+            said.append(
+                {
+                    "role": "user",
+                    "content": f"{harness.prompts.SENT_WHILE_WORKING}\n\n{item['text']}",
+                    "attachments": files,
+                }
+            )
         for note in self._notes:
-            step = {"kind": "message", "text": note["text"], "attached": [], "included": note["included"]}
-            self._turn["steps"].append(step | {"user": False, "row": None})
+            self._view.sent(self._conversation.tell(note["text"], [], note["included"], False), None)
             files = harness.includes.attachments(note["included"])
             said.append({"role": "user", "content": note["text"], "attachments": files})
         self._notes = []
@@ -1297,21 +994,21 @@ class Session(PySide6.QtCore.QObject):
 
     def _run(self, step):
         step["state"] = "running"
-        self._show_reply(step["row"])
+        self._view.show(step)
         if step["arguments"] is None:
             self._calls.finish(step, "Its arguments weren't valid JSON.", "Its arguments weren't valid JSON.", 1)
             return
         if step["name"] == "run" and step["arguments"].get("background"):
-            self._commands.run_background(step, self._turn)
+            self._commands.run_background(step, self._conversation.turn)
             return
         if step["name"] in ("command_output", "kill_command"):
             self._commands.look(step)
             return
         if step["name"] == "task":
-            self._subagents.start(step, self._turn)
+            self._subagents.start(step, self._conversation.turn)
             return
         if step["name"] == "run":
-            self._commands.run(step, self._turn)
+            self._commands.run(step, self._conversation.turn)
             return
         try:
             if step["name"] in harness.memories.NAMES:
@@ -1335,150 +1032,36 @@ class Session(PySide6.QtCore.QObject):
                 after = self._files.contents(path)
             except harness.files.ToolError:
                 after = None
-            harness.transcript.changed(self._turn, path, before, after)
-        if step["name"] in ("edit_file", "write_file"):
-            step["diff"] = result["output"]
+            harness.transcript.changed(self._conversation.turn, path, before, after)
+        if "diff" in result:
+            step["diff"] = result["diff"]
         self._calls.finish(step, result["content"], "", 0)
-
-    # A command in the background ended: its line says so, if its turn is still there.
-    def _show_ended(self, step):
-        self._unshown.discard(id(step))
-        if any(step in turn["steps"] for turn in self._turns):
-            self._show_reply(step["row"])
-
-    def _show_step(self, step):
-        self._unshown.discard(id(step))
-        self._show_reply(step["row"])
 
     # A turn that has ended was saved without what a command in the background changed since.
     def _save_applied(self, turn):
-        if any(turn is kept for kept in self._turns):
+        if any(turn is kept for kept in self._conversation.turns):
             self._save()
-
-    # Shows a step as it is now, or soon, if it was shown only just now.
-    def _show_soon(self, step):
-        self._unshown.add(id(step))
-        if not self._show_timer.isActive():
-            self._show_unshown()
-
-    # A reply's text shows as it comes, and a call's details while they're shown, as what it prints does.
-    def _show_unshown(self):
-        start = time.perf_counter()
-        rows = set()
-        for step in filter(None, [self._text, *self._commands.steps]):
-            if id(step) in self._unshown and (step["kind"] == "text" or step.get("expanded")):
-                rows.add(step["row"])
-        for row in rows:
-            self._show_reply(row)
-        self._unshown.clear()
-        self._show_timer.start(max(50, round((time.perf_counter() - start) * 5000)))
 
     # With its next calls' results, if it's working, or else in a turn of its own.
     def _tell(self, text, files):
         if self.busy:
             self._notes.append({"text": text, "included": files})
             return
-        self._begin(text, self._add(block()), [], files, note=True)
-
-    def _show_duration(self):
-        if self._replying is not None:
-            took = gui.response_blocks.duration(time.monotonic() - self._asked)
-            self._blocks.update(self._rows[self._replying], "duration", took)
-
-    # Shows the reply block at row as it is now: the text of its steps, with its calls as lines among it, and the
-    # details of those clicked, or waiting to be allowed, which it then has the buttons for.
-    def _show_reply(self, row):
-        turn = next(
-            (t for t in self._turns if any(s.get("row") == row and s["kind"] != "message" for s in t["steps"])), None
-        )
-        if turn is None:
-            return
-        steps = [step for step in turn["steps"] if step["kind"] != "message" and step.get("row") == row]
-        markdown = ""
-        lines = []
-        searching = False
-        for step in steps:
-            if markdown:
-                markdown += "\n\n"
-            if step["kind"] == "text":
-                start = len(markdown)
-                lines += [
-                    {"query": search["query"], "at": start + search["at"]}
-                    for search in step["searches"]
-                    if "query" in search
-                ]
-                searching = (
-                    step is self._text and bool(step["searches"]) and step["searches"][-1].get("searching", False)
-                )
-                markdown += step["text"]
-                continue
-            line, style, href = harness.transcript.line(step, self._files, harness.subagents.SUBAGENTS)
-            lines.append({"line": line, "style": style, "href": href, "at": len(markdown)})
-            if step.get("expanded") or step["state"] == "asking":
-                markdown += harness.transcript.details(step, self._files)
-        last = turn["truncated"] and self._replying is None and turn["steps"][-1] is steps[-1]
-        output = (
-            gui.markdown.render(markdown, self._theme, self._fonts, lines, searching, last) if lines or markdown else ""
-        )
-        asking = any(step["kind"] == "call" and step["state"] == "asking" for step in steps)
-        self._blocks.update(row, "output", output)
-        self._blocks.update(row, "output_actions", [APPROVE, DENY] if asking else [])
-
-    # Replies are shown again in a new theme's colors.
-    def _show_texts(self):
-        for turn in self._turns:
-            for row in {step["row"] for step in turn["steps"] if step["kind"] != "message" and "row" in step}:
-                self._show_reply(row)
+        self._begin(text, self._view.add(harness.view.block()), [], files, note=True)
 
     # Ends the turn being worked on, with an error if it failed. An answer whose calls didn't all run, as when it was
     # stopped, is given that, so the conversation can go on from it.
     def _end(self, error):
-        if self._replying is None:
+        if self._conversation.replying is None:
             return
-        index = self._replying
-        self._replying = None
-        self._clock_timer.stop()
-        self._show_timer.stop()
-        self._unshown.clear()
-        turn = self._turns[index]
-        # The replies whose steps end with it, shown again once it has.
-        shown = {self._text["row"]} if self._text is not None else set()
-        # The messages sent while it worked are kept without their files, which their steps keep.
-        messages = [
-            {key: value for key, value in message.items() if key != "attachments"}
-            for message in self._agent.messages[self._started_with :]
-        ]
-        if self._text is not None and self._text["text"].strip():
-            messages.append({"role": "assistant", "content": self._text["text"].strip()})
-        self._text = None
-        batch = self._calls.stop(STOPPED)
-        if messages and messages[-1]["role"] == "assistant" and messages[-1].get("calls"):
-            ran = {step["id"]: step for step in batch if step["state"] in ("done", "failed")}
-            results = [
-                {
-                    "id": call["id"],
-                    "name": call["name"],
-                    "content": ran[call["id"]]["content"] if call["id"] in ran else STOPPED,
-                    "failed": ran[call["id"]]["failed"] if call["id"] in ran else True,
-                }
-                for call in messages[-1]["calls"]
-            ]
-            messages.append({"role": "tool", "results": results})
-        for row in shown:
-            self._show_reply(row)
-        turn["messages"] = messages
+        index = self._conversation.replying
+        text = self._conversation.text
+        batch = self._calls.stop(harness.conversation.STOPPED)
         took = gui.response_blocks.duration(time.monotonic() - self._asked)
-        turn.update(error=error, duration=took, model=self._choice.model)
-        row = self._rows[index]
-        # A note's turn row is its reply, which an error mustn't color red.
-        if turn.get("note"):
-            self._blocks.update(row, "status", 0)
-        else:
-            self._blocks.update(row, "status", 1 if error else 0)
-            self._blocks.update(row, "duration", took)
-            self._blocks.update(row, "command_actions", MESSAGE_BUTTONS)
-        if error:
-            self._add(block(output=html.escape(error), status=1))
+        sent = self._agent.messages[self._started_with :]
+        turn = self._conversation.end(error, took, self._choice.model, sent, batch)
+        # The replies whose steps end with it show again once it has.
+        self._view.end(index, [*filter(None, [text]), *batch])
         self.busy_changed.emit()
         self._save()
         self.finished.emit(1 if error else 0)
@@ -1497,14 +1080,14 @@ class Session(PySide6.QtCore.QObject):
             count = self._compactor.cancel()
             # The message that waited for it is taken back, with its files.
             if self._waiting is not None:
-                turn = self._turns[self._waiting]
+                turn = self._conversation.turns[self._waiting]
                 self._pending.put_back(turn["attached"])
                 waiting = [turn["message"], *waiting]
                 self._drop(self._waiting)
             self._end_compacting(count, "It was stopped.", 1)
-        if self._replying is not None:
+        if self._conversation.replying is not None:
             self._agent.cancel()
-            self._commands.stop(STOPPED)
+            self._commands.stop(harness.conversation.STOPPED)
             self._end(None)
         return waiting
 
@@ -1519,15 +1102,6 @@ class Session(PySide6.QtCore.QObject):
         if messages := [message for message in messages if message]:
             self.fill.emit("\n\n".join(messages))
 
-    # The files the turns from index on changed, each as {before, after}: what it had before the first, and after the
-    # last.
-    def _changes(self, index):
-        changes = {}
-        for turn in self._turns[index:]:
-            for path, change in turn["changes"].items():
-                changes.setdefault(path, {"before": change["before"]})["after"] = change.get("after")
-        return changes
-
     # Opens the session's changes in the app the settings choose: its review worktree, or for an app that can't stage,
     # before and after folders. Gives whether there were any.
     def _show_changes(self):
@@ -1538,7 +1112,9 @@ class Session(PySide6.QtCore.QObject):
             except harness.files.ToolError:
                 return False
 
-        before = {path: change["before"] for path, change in self._changes(0).items() if changed(path, change)}
+        before = {
+            path: change["before"] for path, change in self._conversation.changes().items() if changed(path, change)
+        }
         # An app shows files on this machine.
         if not before or self._host is not None:
             return False
@@ -1548,7 +1124,7 @@ class Session(PySide6.QtCore.QObject):
         paths = [path for path in before if not os.path.isabs(path)]
         if not paths or (patch := self._write_patch()) is None:
             return False
-        changes = self._changes(0)
+        changes = self._conversation.changes()
         made = self._review.make(
             self._folder / "review", patch, changes, self._workspace, paths, self.name, self._files
         )
@@ -1557,7 +1133,7 @@ class Session(PySide6.QtCore.QObject):
     # Writes the session's changes to its folder as a patch, which /git makes its review from, rebased onto what's
     # current; gives its path, or None if it couldn't be written.
     def _write_patch(self):
-        made = harness.diffs.patch(self._changes(0))
+        made = harness.diffs.patch(self._conversation.changes())
         path = self._folder / "changes.patch"
         if made is None:
             return None
@@ -1573,9 +1149,9 @@ class Session(PySide6.QtCore.QObject):
     # Retrying or rewinding the turn at index drops what came after it, so it asks first whether to undo the changes
     # those turns made to files, if they made any.
     def _ask_about_changes(self, action, index):
-        changes = set(self._changes(index))
+        changes = set(self._conversation.changes(index))
         working = False
-        for turn in self._turns[index:]:
+        for turn in self._conversation.turns[index:]:
             for step in turn["steps"]:
                 if (subagent := self._subagents.working_on(step)) is not None:
                     working = True
@@ -1595,9 +1171,9 @@ class Session(PySide6.QtCore.QObject):
 
     def _go_back(self, action, index, undo):
         waiting = self._stop()
-        self._stop_started(self._turns[index:])
+        self._stop_started(self._conversation.turns[index:])
         self._files.seen.clear()
-        changes = self._changes(index)
+        changes = self._conversation.changes(index)
         skipped = []
         if undo:
             # What it changed outside the workspace is undone too, even with outside mode off now.
@@ -1615,17 +1191,11 @@ class Session(PySide6.QtCore.QObject):
             self._files.outside = outside
         # The messages sent while it worked become part of its own: a retry adds them to it, and a rewind takes them
         # back with it.
-        turn = self._turns[index]
-        sent = [step for step in turn["steps"] if step["kind"] == "message" and step.get("user")]
-        message = "\n\n".join(filter(None, [turn["message"], *(step["text"] for step in sent)]))
-        attached = [*turn["attached"], *(file for step in sent for file in step["attached"])]
+        message, attached, included = self._conversation.merged(index)
         if action == "retry":
-            included = [*turn["included"], *(file for step in sent for file in step["included"])]
-            turn.update(message=message, attached=attached, included=included, changes={})
+            self._conversation.turns[index].update(message=message, attached=attached, included=included, changes={})
             self._drop(index + 1)
-            self._blocks.keep(range(self._rows[index] + 1))
-            self._blocks.update(self._rows[index], "command", message)
-            self._blocks.update(self._rows[index], "attachments", ai.attachments.chips([*attached, *included]))
+            self._view.retry(index, message, ai.attachments.chips([*attached, *included]))
             self._ask(index)
             self._refill(waiting)
         else:
@@ -1649,21 +1219,17 @@ class Session(PySide6.QtCore.QObject):
     def _drop(self, count):
         if count < self._compactor.covered:
             self._forget_summary()
-        if count < len(self._turns) and self._divider_row is not None and self._divider_row >= self._rows[count]:
-            self._divider_row = None
         if self._waiting is not None and self._waiting >= count:
             self._waiting = None
         if count == 0:
             self._namer.cancel()
             self._title = None
-        if count < len(self._turns):
-            self._blocks.keep(range(self._rows[count]))
-            del self._turns[count:]
-            del self._rows[count:]
+        del self._conversation.turns[count:]
+        self._view.drop(count)
 
     def _take_title(self, title):
         title = ai.llm.title(title)
-        if title and self._turns:
+        if title and self._conversation.turns:
             self._title = title
             self._save()
 
@@ -1671,7 +1237,7 @@ class Session(PySide6.QtCore.QObject):
         self.name_changed.emit()
         if self._deleted or self._subagent:
             return
-        if not self._turns:
+        if not self._conversation.turns:
             if self._path is not None:
                 self._sessions.delete(self._path)
                 self._path = None
@@ -1682,12 +1248,12 @@ class Session(PySide6.QtCore.QObject):
             self.target_changed.emit()
         try:
             pin, self._pin = self._pin, False
-            self._sessions.save(self._path, self._saved(self._turns), pin)
+            self._sessions.save(self._path, self._saved(self._conversation.turns), pin)
         except OSError as error:
             self.notice(f"Couldn't save the session: {error.strerror}", True)
             return
         # Its changes are kept beside it as a patch, once it has any.
-        if self._changes(0) or (self._folder / "changes.patch").exists():
+        if self._conversation.changes() or (self._folder / "changes.patch").exists():
             self._write_patch()
 
     def _follow_deletion(self, target):
@@ -1698,11 +1264,6 @@ class Session(PySide6.QtCore.QObject):
 
     # The session as it's saved, with these of its turns.
     def _saved(self, turns):
-        transient = ("row", "data", "screen", "started", "shell", "tab_shell", "layered", "since", "turn")
-        kept = []
-        for turn in turns:
-            steps = [{key: value for key, value in step.items() if key not in transient} for step in turn["steps"]]
-            kept.append(copy.deepcopy(turn | {"steps": steps}))
         return {
             "workspace": self.key,
             "name": self.name,
@@ -1716,14 +1277,14 @@ class Session(PySide6.QtCore.QObject):
             "unsandboxed": self._commands.unsandboxed,
             "added": [str(folder) for folder in self._added],
             "summary": self._compactor.saved(len(turns)),
-            "turns": kept,
+            "turns": self._conversation.saved(turns),
         }
 
     # A copy of the session up to the turn at index, saved and opened in a new tab, in the same folder, with a copy of
     # its scratchpad and artifacts, as far as they can be copied; or else why it couldn't be saved. The folder isn't
     # copied, so the fork can't undo what the agent changed before it.
     def _fork(self, index):
-        turns = [turn | {"changes": {}} for turn in self._turns[: index + 1]]
+        turns = [turn | {"changes": {}} for turn in self._conversation.turns[: index + 1]]
         tokens = sum(turn["tokens"] for turn in turns)
         session = self._saved(turns) | {"name": f"{self.name} (fork)", "renamed": True, "tokens": tokens}
         path = self._sessions.new_path(self.key)
@@ -1752,28 +1313,24 @@ class Session(PySide6.QtCore.QObject):
             path = gui.saved.export_path(self.name or "Session")
         try:
             path.write_text(
-                harness.transcript.exported(self.name, harness.sessions.shown(self.key), self._turns), encoding="utf-8"
+                harness.transcript.exported(self.name, harness.sessions.shown(self.key), self._conversation.turns),
+                encoding="utf-8",
             )
         except OSError:
             return False
         return True
 
-    # Asks the assistant to summarize the turns up to count since the last summary, with that summary. Row is the block
-    # of the /compact that asked, if one did, which shows it's compacted; or else the message waiting for it does.
-    def _compact(self, count, row=None):
-        parts = harness.transcript.summarized(self._turns[self._compactor.covered : count])
-        self._compact_row = row
-        if row is None and count < len(self._rows):
-            self._blocks.update(self._rows[count], "divider", COMPACTING)
+    # Asks the assistant to summarize the turns up to count since the last summary, with that summary. Asked is whether
+    # a /compact asked for it.
+    def _compact(self, count, asked=False):
+        parts = harness.transcript.summarized(self._conversation.turns[self._compactor.covered : count])
+        self._view.compacting(count, asked)
         self._compactor.start(count, parts)
         self.busy_changed.emit()
 
     def _take_summary(self):
         count = self._compactor.covered
         self._files.seen.clear()
-        self._divider_row = None
-        if count < len(self._rows):
-            self._blocks.update(self._rows[count], "divider", DIVIDER)
         self._end_compacting(count, "", 0)
         self._save()
         self._go_on()
@@ -1785,44 +1342,26 @@ class Session(PySide6.QtCore.QObject):
     # The message that waited for the compacting goes on, or else the first waiting in the queue.
     def _go_on(self):
         waiting, self._waiting = self._waiting, None
-        if waiting is not None and waiting < len(self._turns):
+        if waiting is not None and waiting < len(self._conversation.turns):
             self._ask(waiting)
-        elif self._queue.items and self._replying is None:
+        elif self._queue.items and self._conversation.replying is None:
             item, row = self._queue.pop()
             self._begin(item["text"], row, item["attached"], item["included"])
-        elif self._notes and self._replying is None:
+        elif self._notes and self._conversation.replying is None:
             notes, self._notes = self._notes, []
             files = [file for note in notes for file in note["included"]]
-            self._begin("\n\n".join(note["text"] for note in notes), self._add(block()), [], files, note=True)
+            self._begin(
+                "\n\n".join(note["text"] for note in notes), self._view.add(harness.view.block()), [], files, note=True
+            )
 
-    # Shows how compacting ended. The block of the /compact that asked becomes the divider once it's done, or else shows
-    # why it isn't. One that came by itself says only if it failed, since the message waiting shows the divider.
     def _end_compacting(self, count, text, status):
-        row, self._compact_row = self._compact_row, None
-        if row is not None and status == 0:
-            self._blocks.update(row, "status", 0)
-            self._blocks.update(row, "divider", DIVIDER)
-            self._divider_row = row
-        elif row is not None:
-            self._blocks.update(row, "divider", "")
-            self._blocks.update(row, "output", html.escape(text))
-            self._blocks.update(row, "status", status)
-        else:
-            if count < len(self._rows) and status:
-                self._blocks.update(self._rows[count], "divider", "")
-            if status:
-                self.notice(text, True)
+        self._view.end_compacting(count, text, status)
         self.busy_changed.emit()
 
     # A summary no longer stands once a turn it covers is asked again or dropped.
     def _forget_summary(self):
-        covered = self._compactor.covered
+        self._view.forget_summary(self._compactor.covered)
         self._compactor.forget()
-        if covered < len(self._rows):
-            self._blocks.update(self._rows[covered], "divider", "")
-        if self._divider_row is not None and self._divider_row < self._blocks.rowCount():
-            self._blocks.update(self._divider_row, "divider", "")
-        self._divider_row = None
 
     def _show_usage(self):
         self._status.right.show(gui.status.usage(self._choice, self._usage.total, self._assistant_choice))

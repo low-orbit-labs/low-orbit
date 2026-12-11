@@ -81,11 +81,8 @@ class Calls(PySide6.QtCore.QObject):
                 self.waiting_changed.emit()
         self._next()
 
-    # You allowed the call asking at row, or didn't.
-    def answer(self, row, allowed):
-        step = next((step for step in self.batch if step.get("row") == row and step["state"] == "asking"), None)
-        if step is None:
-            return
+    # You allowed a call that's asking, or didn't.
+    def answer(self, step, allowed):
         self.waiting_changed.emit()
         if allowed:
             self._run(step)

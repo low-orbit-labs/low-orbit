@@ -2,7 +2,7 @@
 Type=Application
 Name=Low-Orbit Terminal
 Comment=A terminal that shows commands and their output in boxes
-Exec=low-orbit-terminal
+Exec=lo-terminal
 Icon=low-orbit-terminal
 Terminal=false
 Categories=System;TerminalEmulator;

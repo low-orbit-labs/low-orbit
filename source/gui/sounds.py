@@ -3,11 +3,13 @@ import PySide6.QtCore
 import PySide6.QtMultimedia
 
 RATE = 44100
-# Each sound's notes, as (frequency, start, length), in seconds: two rising for work done in another tab, and two
-# falling for a failure.
+# Each sound's notes, as (frequency, start, length), in seconds: two rising for work done in another tab, two falling
+# for a failure, one short and low for a tab you close, and the same high one twice for work that waits on you.
 SOUNDS = {
     "done": ((784, 0.0, 0.3), (1047, 0.09, 0.4)),
     "failed": ((392, 0.0, 0.2), (311, 0.11, 0.35)),
+    "closed": ((523, 0.0, 0.15),),
+    "asking": ((988, 0.0, 0.18), (988, 0.16, 0.35)),
 }
 
 

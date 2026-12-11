@@ -64,7 +64,7 @@ class Status(PySide6.QtCore.QObject):
             # Codicons' folder and file.
             icon = ("\uea83" if folder else "\uea7b") if icon is None else icon
             style = "cyan" if folder else "muted"
-            return gui.status.popup_row(
+            return gui.status.row(
                 "item",
                 name,
                 icon,
@@ -85,7 +85,7 @@ class Status(PySide6.QtCore.QObject):
                     )
             except OSError as error:
                 note = f"Can't read this folder: {error.strerror}"
-                rows.append(gui.status.popup_row("note", note, style="red", depth=depth))
+                rows.append(gui.status.row("note", note, style="red", depth=depth))
                 return
             for is_folder, name in found:
                 if len(rows) >= limit:
@@ -105,12 +105,12 @@ class Status(PySide6.QtCore.QObject):
         rows.append(item(top.name or str(top), top, 0, True, icon=""))
         add(top, 0)
         if len(rows) >= limit:
-            rows.append(gui.status.popup_row("note", "…and more", style="muted"))
+            rows.append(gui.status.row("note", "…and more", style="muted"))
         return rows
 
     @PySide6.QtCore.Property(list, notify=changes_changed)
     def changes(self):
-        row = gui.status.popup_row
+        row = gui.status.row
         if self._root is None or not any(self._changes.values()):
             return [row("note", "No changes", style="muted")]
         styles = {"Conflicts": "red", "Staged": "green", "Changes": "yellow", "Untracked": "muted"}
@@ -127,15 +127,15 @@ class Status(PySide6.QtCore.QObject):
     @PySide6.QtCore.Slot(str, result=list)
     def program(self, name):
         def item(path, icon, style):
-            return gui.status.popup_row("item", path, icon, style, insert=shlex.quote(path))
+            return gui.status.row("item", path, icon, style, insert=shlex.quote(path))
 
         found = next(((entry, command) for each, entry, _, command in self._found if each == name), None)
         if found is None:
-            return [gui.status.popup_row("note", "It's no longer found here.", style="muted")]
+            return [gui.status.row("note", "It's no longer found here.", style="muted")]
         entry, command = found
         path = command[0] if os.path.isabs(command[0]) else shutil.which(command[0])
         if path is None:
-            return [gui.status.popup_row("note", f"{command[0]} isn't on the PATH.", style="red")]
+            return [gui.status.row("note", f"{command[0]} isn't on the PATH.", style="red")]
         rows = [item(path, entry.get("symbol", ""), entry.get("style", "text"))]
         real = os.path.realpath(path)
         if real != path:
@@ -178,10 +178,10 @@ class Status(PySide6.QtCore.QObject):
     def connections(self):
         # Font Awesome's globe, and Codicons' add.
         rows = [
-            gui.status.popup_row("item", shell.ssh.shown(arguments), "\uf0ac", "yellow", arguments=arguments)
+            gui.status.row("item", shell.ssh.shown(arguments), "\uf0ac", "yellow", arguments=arguments)
             for arguments in shell.ssh.connections()
         ]
-        return [*rows, gui.status.popup_row("item", "New connection", "\uea60", "muted", new=True)]
+        return [*rows, gui.status.row("item", "New connection", "\uea60", "muted", new=True)]
 
     @PySide6.QtCore.Slot(list)
     def go_to(self, arguments):

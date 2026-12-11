@@ -2,7 +2,7 @@
 Type=Application
 Name=Low-Orbit Chat
 Comment=Chat with the AI model of your choice
-Exec=low-orbit-chat
+Exec=lo-chat
 Icon=low-orbit-chat
 Terminal=false
 Categories=Utility;

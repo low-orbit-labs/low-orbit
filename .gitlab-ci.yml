@@ -6,9 +6,11 @@ installer:
     UV_CACHE_DIR: $CI_PROJECT_DIR/.cache/uv
     NUITKA_CACHE_DIR: $CI_PROJECT_DIR/.cache/nuitka
   cache:
-    key: installer
+    key: installer-fetched
     paths:
       - .cache/
+      - source/gui/fonts/
+      - source/ai/backends/models/
   before_script:
     - apt-get update && apt-get install -y --no-install-recommends ccache libgl1 libegl1 libxkbcommon0 libfontconfig1 libdbus-1-3 libglib2.0-0t64 libx11-6
     - pip install uv
@@ -16,7 +18,7 @@ installer:
     - uv sync
     - uv run python buildtools/build.py terminal
   artifacts:
-    name: low-orbit-terminal
+    name: lo-terminal
     paths:
-      - build/install-low-orbit-terminal.sh
+      - build/install-lo-terminal.sh
     expire_in: 30 days

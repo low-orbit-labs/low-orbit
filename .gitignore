@@ -6,6 +6,8 @@ wheels/
 *.egg-info
 .venv
 .cache/
+source/gui/fonts/
+source/ai/backends/models/
 uv.lock
 
 AGENTS.md

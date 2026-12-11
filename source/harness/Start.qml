@@ -52,7 +52,7 @@ Item {
                 anchors.margins: 4
                 spacing: 4
 
-                FindField {
+                Field {
                     id: sessionSearch
                     Layout.fillWidth: true
                     KeyNavigation.up: newSession
@@ -64,7 +64,7 @@ Item {
                     }
                 }
 
-                PopupList {
+                RowList {
                     id: savedSessions
                     above: sessionSearch
                     rows: {
@@ -133,7 +133,7 @@ Item {
                 anchors.margins: 4
 
                 // One on another machine logs in first, with no password, which shows the login box only if one's needed.
-                PopupList {
+                RowList {
                     id: recent
                     above: openFolder
                     rows: Sessions.folders
@@ -163,16 +163,12 @@ Item {
 
     // The machines logged in to, then the login box. The box stays open while it logs in; closed before, it gives the
     // login up.
-    StatusPopup {
+    CenteredPopup {
         id: hostList
-        parent: Overlay.overlay
-        x: Math.round((parent.width - width) / 2)
-        y: Math.round((parent.height - height) / 2)
-        focus: true
         onAboutToShow: hostRows.rows = Hosts.connections()
         onOpened: hostRows.forceActiveFocus()
 
-        PopupList {
+        RowList {
             id: hostRows
             onPicked: row => {
                 hostList.close();
@@ -181,15 +177,11 @@ Item {
         }
     }
 
-    StatusPopup {
+    CenteredPopup {
         id: hostForm
         // Whether it's a machine logged in to already, which needs no password.
         property bool known: false
-        parent: Overlay.overlay
-        x: Math.round((parent.width - width) / 2)
-        y: Math.round((parent.height - height) / 2)
         width: 420
-        focus: true
         onOpened: (user.text === "" ? user : known ? folder : password).forceActiveFocus()
         onClosed: if (Hosts.connecting) Hosts.cancel()
 
@@ -218,7 +210,7 @@ Item {
                 spacing: 6
 
                 // The server gets more of the row, as it's usually the longer.
-                FindField {
+                Field {
                     id: user
                     Layout.fillWidth: true
                     Layout.preferredWidth: 2
@@ -232,7 +224,7 @@ Item {
                     color: Theme.muted
                 }
 
-                FindField {
+                Field {
                     id: server
                     Layout.fillWidth: true
                     Layout.preferredWidth: 3
@@ -242,7 +234,7 @@ Item {
                 }
             }
 
-            FindField {
+            Field {
                 id: password
                 Layout.fillWidth: true
                 visible: !hostForm.known
@@ -251,7 +243,7 @@ Item {
                 onAccepted: hostForm.go()
             }
 
-            FindField {
+            Field {
                 id: folder
                 Layout.fillWidth: true
                 placeholderText: "folder there, or home"

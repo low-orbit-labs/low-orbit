@@ -1,7 +1,7 @@
 import QtQuick
 import QtQuick.Controls
 
-// A field to type what to find in, like the find bar's.
+// A one-line field to type in, like the find bar's, or a login's username.
 TextField {
     id: field
 

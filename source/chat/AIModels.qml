@@ -24,24 +24,15 @@ ColumnLayout {
         }
     }
 
-    Label {
-        Layout.fillWidth: true
-        visible: Speaker.download !== ""
-        text: Speaker.download
-        color: Theme.muted
-    }
-
     StatusPopup {
         id: picker
         readonly property color raisedColor: Qt.tint(Theme.surface, Qt.rgba(Theme.border.r, Theme.border.g, Theme.border.b, 0.5))
 
-        PopupList {
-            rows: Speaker.models.map(model => ({
-                kind: "item", text: model.name, icon: "", style: "", chosen: model.id === Speaker.model, current: false,
-                model: model.id
-            }))
-            onPicked: row => Speaker.choose_model(row.model)
-        }
+        rows: Speaker.models.map(model => ({
+            kind: "item", text: model.name, icon: "", style: "", chosen: model.id === Speaker.model, current: false,
+            model: model.id
+        }))
+        onPicked: row => Speaker.choose_model(row.model)
 
         Rectangle {
             Layout.fillWidth: true

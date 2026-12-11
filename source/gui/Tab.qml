@@ -7,10 +7,19 @@ FocusScope {
     id: tab
     required property var session
     property Block selection: null
-    // The title bar's buttons, which the find bar drops from.
-    property Item windowButtons: null
-    // The app's own popups for the status bar, if it has them.
+    // Whether the window's find bar is open for the tab, which it stays while another tab shows, and its text there.
+    property bool finding: false
+    property string findText: ""
+    // Whether the find bar has the keys, which the window says.
+    property bool findFocused: false
+    // What the find bar's text is found by, for the bar to step through and count.
+    readonly property alias matches: search
+    onFindingChanged: if (!finding) focusInput()
+    // The app's own popups for the status bar, and its others, like the terminal's for /ssh, if it has them.
     property url statusPopups
+    property url popups
+    // The input box, which an app's popup can open above, like the harness's /btw answer.
+    readonly property Item input: inputBox
     signal openPage(string kind)
     // Asks for a new tab that opens the target, like a saved chat.
     signal openTab(url target)
@@ -20,11 +29,6 @@ FocusScope {
             selection.deselect();
         selection = block;
         inputBox.deselect();
-    }
-
-    // Opens the find bar, or with it open, selects its text to type over.
-    function find() {
-        findBar.show();
     }
 
     function focusInput() {
@@ -143,6 +147,8 @@ FocusScope {
                 required property string output
                 // The command's exit status, or -1 while it runs and -2 while it waits for the one before it.
                 required property int status
+                readonly property bool running: status === -1
+                readonly property bool waiting: status === -2
                 // How long the command has taken, as the session words it, counting while it runs; empty at first.
                 required property string duration
                 width: ListView.view.width
@@ -187,11 +193,11 @@ FocusScope {
                     text: entry.command
                     attachments: entry.model.attachments ?? []
                     // Grey while it waits for the one before it.
-                    palette.windowText: entry.status === -2 ? Theme.muted : Theme.text
+                    palette.windowText: entry.waiting ? Theme.muted : Theme.text
                     markdown: tab.session.prose ?? false
-                    duration: entry.duration
+                    note: entry.duration
                     // Only sessions that run commands, like the terminal's, can kill one.
-                    killable: entry.status === -1 && !!tab.session.kill
+                    killable: entry.running && !!tab.session.kill
                     onKill: tab.session.kill()
                     actions: entry.model.command_actions ?? []
                     onAct: name => tab.session.act(name, entry.index)
@@ -218,7 +224,7 @@ FocusScope {
                         : entry.status < 0 ? Theme.border : Theme.green
                     actions: entry.model.output_actions ?? []
                     // Only some sessions note something on their output, like the tokens a chat's reply used.
-                    duration: entry.model.output_note ?? ""
+                    note: entry.model.output_note ?? ""
                     onAct: name => tab.session.act(name, entry.index)
                     query: search.query
                     currentMatch: search.row === entry.index && search.field === "output" ? search.start : -1
@@ -260,17 +266,16 @@ FocusScope {
                 + (stopButton.visible ? stopButton.width + 6 : 0)
             takePaste: tab.session.paste ?? null
             // Not while finding, so a command ending doesn't take the keys from the find bar.
-            focus: !tab.session.running && !findBar.focused
+            focus: !tab.session.running && !tab.findFocused
             mode: tab.session.mode
             modeStyle: tab.session.mode_style ?? ""
-            modePulsing: tab.session.mode_pulsing ?? false
             history: tab.session.history
             completion: completion
             // Meta-commands, like /rename, are the same in every app; the rest is the session's. One that couldn't be done
             // stays to fix.
             onSubmitted: text => {
                 const result = Commands.run(tab.session, text);
-                if (result === "")
+                if (result === "other")
                     tab.session.submit(text);
                 else if (result === "failed")
                     inputBox.reject(text);
@@ -351,7 +356,7 @@ FocusScope {
                 focusPolicy: Qt.NoFocus
                 text: voiceState === "listening" ? "\uec1c" : "\uec12"
                 palette.buttonText: voiceState === "listening" || problem !== "" ? Theme.red : hovered ? Theme.text : Theme.muted
-                ToolTip.text: problem || Speech.download || (voiceState === "listening" ? "Stop listening"
+                ToolTip.text: problem || (voiceState === "listening" ? "Stop listening"
                     : voiceState === "hearing" ? "Hearing what was said…" : "Voice input")
                 ToolTip.visible: hovered
                 ToolTip.delay: 500
@@ -380,7 +385,6 @@ FocusScope {
             choice: tab.session.choice ?? null
             assistantChoice: tab.session.assistant_choice ?? null
             popups: tab.statusPopups
-            input: inputBox
             onOpenPage: kind => tab.openPage(kind)
             onRunCommand: command => tab.session.run(command)
             onInsertText: text => inputBox.insertText(text)
@@ -427,8 +431,7 @@ FocusScope {
         anchors.right: parent.right
         anchors.bottom: parent.bottom
         anchors.margins: 16
-        opacity: blockList.following ? 0 : 1
-        visible: opacity > 0
+        visible: !blockList.following
         padding: 8
         implicitWidth: implicitHeight
         focusPolicy: Qt.NoFocus
@@ -437,10 +440,6 @@ FocusScope {
         ToolTip.visible: hovered
         ToolTip.delay: 500
         onClicked: tab.scrollToBottom()
-
-        Behavior on opacity {
-            NumberAnimation { duration: 150 }
-        }
 
         contentItem: Item {
             implicitWidth: arrow.implicitHeight
@@ -474,7 +473,7 @@ FocusScope {
     // While a command runs, keys go to it, but Ctrl+C only copies; the kill button interrupts.
     Item {
         id: programKeys
-        focus: !!tab.session.running && !findBar.focused
+        focus: !!tab.session.running && !tab.findFocused
         Keys.onPressed: event => {
             // With Shift or Alt too, it would still send the interrupt.
             if (event.key !== Qt.Key_C || !(event.modifiers & Qt.ControlModifier))
@@ -492,23 +491,14 @@ FocusScope {
         session: tab.session.completion ?? null
     }
 
-    // Finds the find bar's text in the blocks while it's open.
+    // Finds the find bar's text in the blocks while it's open for the tab.
     Search {
         id: search
         blocks: tab.session.blocks
         fields: ["command", "output"]
         rich_fields: ["output"]
-        query: findBar.shown ? findBar.text : ""
+        query: tab.finding ? tab.findText : ""
         onMoved: tab.showMatch()
-    }
-
-    // Shows only while its tab does.
-    FindBar {
-        id: findBar
-        parent: tab.windowButtons
-        visible: findBar.shown && tab.visible
-        search: search
-        onShownChanged: if (!findBar.shown) tab.focusInput()
     }
 
     // An empty block, never shown, to measure the room a block leaves for its output.
@@ -565,6 +555,19 @@ FocusScope {
         font: sizer.font
     }
 
+    // The app's popups that aren't the status bar's, which its session opens with open(action, query). They're given the
+    // tab, and closing one gives the input the keys back.
+    Loader {
+        id: appPopups
+        Component.onCompleted: if (tab.popups.toString() !== "") setSource(tab.popups, { tab: tab })
+        onLoaded: {
+            for (const each of item.data) {
+                if (each instanceof Popup)
+                    each.closed.connect(tab.focusInput);
+            }
+        }
+    }
+
     // A question a session asks, like the harness's about undoing the changes a rewind drops.
     ConfirmDialog {
         id: questionDialog
@@ -593,7 +596,8 @@ FocusScope {
         }
 
         function onPopup(action, query) {
-            statusBar.openAction(action, query);
+            if (!appPopups.item?.open(action, query))
+                statusBar.openAction(action, query);
         }
 
         // As {name, text, button, other}; the answer goes back by the question's name, as "button" or "other".

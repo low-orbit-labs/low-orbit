@@ -5,10 +5,10 @@ import tomllib
 import PySide6.QtCore
 import PySide6.QtGui
 
-import gui.folders
+import places
 
 ANSI_NAMES = ("black", "red", "green", "yellow", "blue", "purple", "cyan", "white")
-FOLDERS = (gui.folders.CONFIG / "themes", pathlib.Path(__file__).parent / "themes")
+FOLDERS = (places.CONFIG / "themes", pathlib.Path(__file__).parent / "themes")
 DEFAULT = "penumbra"
 
 

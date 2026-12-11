@@ -7,8 +7,10 @@ import httpx2
 import openai
 import pytest
 
+import ai.backendaccounts
+import ai.backendchoice
+import ai.backends.router
 import ai.llm
-import ai.providers
 
 TOOLS = [
     {
@@ -49,7 +51,7 @@ def client(provider, events, sent, named=False, done=False):
 def ask(provider, client, messages, tools=TOOLS, model="m"):
     shown = []
     truncated = []
-    reply = ai.providers.answer(
+    reply = ai.backends.router.answer(
         provider,
         client,
         model,
@@ -391,7 +393,7 @@ class Choice:
 
 def test_llm_hands_over_the_whole_reply(qtbot):
     answer = functools.partial(
-        ai.providers.answer, "anthropic", client("anthropic", ANTHROPIC_CALL, [], named=True), "m", "", None
+        ai.backends.router.answer, "anthropic", client("anthropic", ANTHROPIC_CALL, [], named=True), "m", "", None
     )
     llm = ai.llm.LLM(Choice(answer), "Be brief.")
     with qtbot.waitSignal(llm.replied) as replied:

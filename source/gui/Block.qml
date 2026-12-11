@@ -10,9 +10,10 @@ Frame {
     // Output isn't boxed: it has only a line down its left side, colored by edge.
     property bool boxed: true
     property color edge: Theme.border
-    // How long the block's command has taken, as the session words it, shown on its bottom border; or on output, a note
-    // like the tokens a chat's reply used, shown at the right of its buttons' row. While empty, nothing is.
-    property string duration: ""
+    // A note on the block, as the session words it: on a command, how long it has taken, shown on its bottom border; on
+    // output, something like the tokens a chat's reply used, shown at the right of its buttons' row. While empty,
+    // nothing is.
+    property string note: ""
     // Whether the block's command is running and can be killed, which shows a button on its bottom border that signals kill.
     property bool killable: false
     // What the tab's search marks in the text, and where its current match starts, or -1 if it's in another block.
@@ -251,7 +252,7 @@ Frame {
             readonly property real least: widest.advanceWidth + leftPadding + rightPadding
             // The room kept for the duration while its command runs or once it shows, at least the least, so the
             // buttons before it stay put as it grows. A longer time widens it, moving them over.
-            readonly property real room: block.killable || block.duration !== ""
+            readonly property real room: block.killable || block.note !== ""
                 ? Math.max(least, widestShown, implicitWidth) : 0
             // The widest the duration has been, so its room never narrows back, like when 59m 59s turns to 1h 0m.
             property real widestShown: 0
@@ -261,8 +262,8 @@ Frame {
             anchors.verticalCenter: copyButton.verticalCenter
             leftPadding: 4
             rightPadding: 4
-            visible: block.duration !== ""
-            text: block.duration
+            visible: block.note !== ""
+            text: block.note
             color: Theme.muted
 
             background: BorderCut {

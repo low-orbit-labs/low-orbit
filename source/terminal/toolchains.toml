@@ -1,6 +1,7 @@
 # The languages and tools the status bar looks for, and how it asks each one its version.
 #
-# The detection rules come from Starship's defaults: see Starship-ISC.txt.
+# The detection rules come from Starship's defaults, under its ISC license, which is in licenses/Starship-ISC.txt, and
+# in a built app in THIRD-PARTY-NOTICES.txt.
 # Add or change entries in ~/.config/low-orbit/toolchains.toml; an entry there replaces the fields it names.
 #
 # symbol      Its icon, usually from Nerd Fonts.

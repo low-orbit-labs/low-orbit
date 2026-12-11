@@ -213,8 +213,8 @@ def edited(before, old, new, every):
     return pattern.sub(replaced, before, count=0 if every else 1), len(pattern.findall(before))
 
 
-# Runs a file tool and gives {content, output, changed}: what the model is told, what the tab shows, and (path, contents
-# before) of the file it changed. Raises ToolError.
+# Runs a file tool and gives {content, changed}: what the model is told, and (path, contents before) of the file it
+# changed; one that changes text gives diff too, which the tab shows. Raises ToolError.
 def run(files, name, arguments):
     def get(key, kind, default=None):
         value = arguments.get(key, default)
@@ -234,11 +234,7 @@ def run(files, name, arguments):
             files.saw(path, data)
             kind = mimetypes.guess_type(path)[0]
             held = f"{len(data)} bytes" + (f" of {kind}" if kind else "")
-            return {
-                "content": f"{path} isn't text: it's {held}. Change it with replace.",
-                "output": held,
-                "changed": None,
-            }
+            return {"content": f"{path} isn't text: it's {held}. Change it with replace.", "changed": None}
         text = harness.files.decoded(data)
         files.saw(path, text)
         lines = text.splitlines()
@@ -256,11 +252,7 @@ def run(files, name, arguments):
         content = "\n".join(picked) if picked else "(The file is empty.)" if not lines else "(No lines there.)"
         if last < len(lines) and picked:
             content += f"\n\n(Lines {offset} to {last} of {len(lines)}. Read on from line {last + 1}.)"
-        return {
-            "content": harness.files.shown(content),
-            "output": f"{len(picked)} of {len(lines)} lines",
-            "changed": None,
-        }
+        return {"content": harness.files.shown(content), "changed": None}
     if name == "write_file":
         path = get("path", str)
         text = get("content", str)
@@ -270,7 +262,7 @@ def run(files, name, arguments):
         files.saw(path, text)
         return {
             "content": f"Wrote {path}.",
-            "output": diff(before or "", text, path),
+            "diff": diff(before or "", text, path),
             "changed": (path, harness.files.kept(before)),
         }
     if name == "replace":
@@ -288,11 +280,7 @@ def run(files, name, arguments):
         files.write(path, data)
         files.saw(path, data)
         made = "Made" if before is None else "Replaced"
-        return {
-            "content": f"{made} {path} from {source}.",
-            "output": f"{len(data)} bytes",
-            "changed": (path, harness.files.kept(before)),
-        }
+        return {"content": f"{made} {path} from {source}.", "changed": (path, harness.files.kept(before))}
     if name == "edit_file":
         path = get("path", str)
         old = get("old_text", str)
@@ -316,7 +304,7 @@ def run(files, name, arguments):
         replaced = f"{count} times" if count > 1 else "once"
         return {
             "content": f"Replaced it {replaced} in {path}.",
-            "output": diff(before, after, path),
+            "diff": diff(before, after, path),
             "changed": (path, harness.files.kept(before)),
         }
     if name == "list_files":
@@ -330,7 +318,7 @@ def run(files, name, arguments):
         content = "\n".join(found) if found else "No files match."
         if len(found) == FOUND:
             content += f"\n\n(Only the first {FOUND}.)"
-        return {"content": content, "output": content, "changed": None}
+        return {"content": content, "changed": None}
     if name == "search_files":
         try:
             expression = re.compile(get("pattern", str), re.IGNORECASE if get("ignore_case", bool, False) else 0)
@@ -355,7 +343,7 @@ def run(files, name, arguments):
         content = "\n".join(found) if found else "Nothing matches."
         if len(found) == FOUND:
             content += f"\n\n(Only the first {FOUND}.)"
-        return {"content": content, "output": content, "changed": None}
+        return {"content": content, "changed": None}
     raise harness.files.ToolError(f"There's no tool named {name}.")
 
 

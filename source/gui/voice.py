@@ -2,7 +2,7 @@ import numpy
 import PySide6.QtCore
 import PySide6.QtMultimedia
 
-import ai.speech
+import ai.inputspeech
 
 
 # Voice input: it listens for a tab's session from when it's toggled on until it's toggled off or Enter is pressed,
@@ -80,7 +80,7 @@ class Voice(PySide6.QtCore.QObject):
             self._fail("No microphone was found.")
             return
         heard = PySide6.QtMultimedia.QAudioFormat()
-        heard.setSampleRate(ai.speech.RATE)
+        heard.setSampleRate(ai.inputspeech.RATE)
         heard.setChannelCount(1)
         heard.setSampleFormat(PySide6.QtMultimedia.QAudioFormat.SampleFormat.Int16)
         if not device.isFormatSupported(heard):
@@ -114,11 +114,11 @@ class Voice(PySide6.QtCore.QObject):
         data = bytes(self._data[: len(self._data) // frame * frame])
         samples = (numpy.frombuffer(data, kind).astype(numpy.float32) - middle) / scale
         samples = samples.reshape(-1, channels).mean(axis=1)
-        if heard.sampleRate() != ai.speech.RATE and len(samples):
-            times = numpy.arange(0, len(samples), heard.sampleRate() / ai.speech.RATE)
+        if heard.sampleRate() != ai.inputspeech.RATE and len(samples):
+            times = numpy.arange(0, len(samples), heard.sampleRate() / ai.inputspeech.RATE)
             samples = numpy.interp(times, numpy.arange(len(samples)), samples).astype(numpy.float32)
         # Too short to have said anything, like a toggle on and straight off.
-        if len(samples) < ai.speech.RATE * 0.3:
+        if len(samples) < ai.inputspeech.RATE * 0.3:
             self._state = ""
             self.changed.emit()
             if self._send:

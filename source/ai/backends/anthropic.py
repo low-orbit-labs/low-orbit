@@ -1,6 +1,8 @@
 import base64
 
-import ai.exchange
+import anthropic
+
+import ai.backends.exchange
 import ai.llm
 
 # The most web searches a model makes for one answer, since each costs extra.
@@ -14,7 +16,7 @@ THINKING_BINDING = "thinking-binding-controls-2026-08-01"
 # Asks one of Anthropic's models, through its Messages API, and gives the answer's text.
 def ask(request, reply):
     def content(message):
-        text, files = ai.exchange.split(message)
+        text, files = ai.backends.exchange.split(message)
         parts = []
         for file in files:
             data = base64.b64encode(file["data"]).decode()
@@ -142,3 +144,41 @@ def ask(request, reply):
             if block.type == "tool_use"
         )
     return reply.cited(sources)
+
+
+EFFORTS = ("low", "medium", "high", "xhigh", "max")
+
+
+def client(key, url):
+    return anthropic.Anthropic(api_key=key, timeout=60.0)
+
+
+# Its models that can still be asked, each with what it says it can do.
+def models(client):
+    models = []
+    for info in client.models.list(limit=1000):
+        if info.lifecycle in ("deprecated", "retired"):
+            continue
+        capabilities = info.capabilities
+        effort = capabilities.effort if capabilities else None
+        efforts = [
+            level
+            for level in EFFORTS
+            if effort and effort.supported and getattr(effort, level) and getattr(effort, level).supported
+        ]
+        adaptive = bool(capabilities and capabilities.thinking.types.adaptive.supported)
+        search = bool(capabilities and capabilities.server_tools.web_search.supported)
+        models.append(
+            {
+                "id": info.id,
+                "name": info.display_name,
+                "efforts": efforts,
+                "adaptive": adaptive,
+                "search": search,
+                "context": info.max_input_tokens,
+                "output": info.max_tokens,
+                "images": bool(capabilities and capabilities.image_input.supported),
+                "pdfs": bool(capabilities and capabilities.pdf_input.supported),
+            }
+        )
+    return models

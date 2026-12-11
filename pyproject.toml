@@ -41,7 +41,7 @@ build-backend = "uv_build"
 
 [tool.uv.build-backend]
 module-root = "source"
-module-name = ["ai", "chat", "gui", "harness", "shell", "terminal"]
+module-name = ["ai", "chat", "gui", "harness", "places", "shell", "terminal"]
 namespace = true
 
 [tool.ruff]

@@ -23,9 +23,10 @@ class Subagents(PySide6.QtCore.QObject):
     def __init__(self, new, parent=None):
         super().__init__(parent)
         self._new = new
-        # The subagents, and the steps of the calls that started them, by their keys.
+        # The subagents, the steps of the calls that started them, and the turns their changes count as, by their keys.
         self._subagents = {}
         self._tasks = {}
+        self._turns = {}
 
     @property
     def all(self):
@@ -63,7 +64,7 @@ class Subagents(PySide6.QtCore.QObject):
         subagent.waiting_changed.connect(self.changed)
         subagent.subagents_changed.connect(self.changed)
         # It works in the background: the call is done at once, and its reply is told once it has one.
-        step["turn"] = turn
+        self._turns[key] = turn
         subagent.submit(prompt)
         self.changed.emit()
         told = (
@@ -91,7 +92,7 @@ class Subagents(PySide6.QtCore.QObject):
         )
 
     def _merge(self, step, subagent):
-        turn = step.pop("turn")
+        turn = self._turns.pop(step["subagent"])
         for path, change in subagent.changes().items():
             harness.transcript.changed(turn, path, change["before"], change.get("after"))
 
@@ -117,6 +118,7 @@ class Subagents(PySide6.QtCore.QObject):
         for step in self._tasks.values():
             step["ended"] = True
         self._tasks = {}
+        self._turns = {}
         for key in list(self._subagents):
             self._remove(key)
         self.changed.emit()

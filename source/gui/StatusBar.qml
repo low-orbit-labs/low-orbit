@@ -11,8 +11,6 @@ ToolBar {
     property var assistantChoice: null
     // The app's own popups, which its segments open with open(action, segment, query). They're given the bar.
     property url popups
-    // The tab's input box, which an app's popup can open above, like the harness's /btw answer.
-    property Item input: null
     signal openPage(string kind)
     signal runCommand(string command)
     signal insertText(string text)
@@ -101,8 +99,6 @@ ToolBar {
                 }
             }
         }
-        // One that no segment opens, like the terminal's /ssh, opens above the bar's left end.
-        appPopups.item?.open(action, bar, query ?? "");
     }
 
     ModelPicker {

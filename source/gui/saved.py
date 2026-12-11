@@ -100,7 +100,7 @@ class Saved(PySide6.QtCore.QObject):
     def name(self, path):
         return self._names[path]
 
-    # One as a row for a list of them, like the start screen's, as status.py's popup_row makes them, with the target to
+    # One as a row for a list of them, like the start screen's, as status.py's row makes them, with the target to
     # open it with and its buttons, and its icon, but for a pinned one's, which unpins it.
     def row(self, path, icon, style, **extra):
         pinned = path in self._pinned
@@ -110,9 +110,7 @@ class Saved(PySide6.QtCore.QObject):
         icon, style = (PINNED_ICON, "accent2") if pinned else (icon, style)
         buttons = [delete] if pinned else [PIN, delete]
         unpin = UNPIN if pinned else None
-        return gui.status.popup_row(
-            "item", name, icon, style, target=target, buttons=buttons, icon_button=unpin, **extra
-        )
+        return gui.status.row("item", name, icon, style, target=target, buttons=buttons, icon_button=unpin, **extra)
 
     # What a list of them asks for: one's button, by its name and the one's target.
     @PySide6.QtCore.Slot(str, str)

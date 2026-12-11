@@ -1,8 +1,9 @@
 #!/bin/sh
 set -eu
 
-# The app's name and title, which build.py sets for the app it builds.
+# The app's name, command and title, which build.py sets for the app it builds.
 name=low-orbit-terminal
+command=lo-terminal
 title="Low-Orbit Terminal"
 
 prefix="${PREFIX:-$HOME/.local}"
@@ -12,8 +13,10 @@ skip=$(awk '/^__ARCHIVE__$/ { print NR + 1; exit }' "$0")
 tail -n +"$skip" "$0" | tar -xz -C "$prefix/lib"
 
 app="$prefix/lib/$name"
-ln -sf "$app/$name" "$prefix/bin/$name"
-sed "s|^Exec=.*|Exec=$prefix/bin/$name|" "$app/assets/$name.desktop" > "$prefix/share/applications/$name.desktop"
+# Until the commands got short names, the command was the app's name.
+rm -f "$prefix/bin/$name"
+ln -sf "$app/$command" "$prefix/bin/$command"
+sed "s|^Exec=.*|Exec=$prefix/bin/$command|" "$app/assets/$name.desktop" > "$prefix/share/applications/$name.desktop"
 cp "$app/assets/icon.svg" "$prefix/share/icons/hicolor/scalable/apps/$name.svg"
 # A running desktop looks for new icons only when the theme's own folder changes, not the one the icon is in.
 touch "$prefix/share/icons/hicolor"

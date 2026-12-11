@@ -18,7 +18,7 @@ import shell.ssh
 
 def main():
     parser = argparse.ArgumentParser(
-        prog="low-orbit-harness", description="An AI agent that works in a folder of your choice."
+        prog="lo-harness", description="An AI agent that works in a folder of your choice."
     )
     parser.add_argument(
         "directory",
@@ -140,7 +140,7 @@ def main():
         targets = [folder]
     made = {}
 
-    def setup(settings, providers):
+    def setup(settings, accounts):
         PySide6.QtQml.qmlRegisterSingletonInstance(harness.sessions.Sessions, "harness", 1, 0, "Sessions", sessions)
         defaults = harness.session.Defaults(settings)
         PySide6.QtQml.qmlRegisterSingletonInstance(harness.session.Defaults, "harness", 1, 0, "Harness", defaults)
@@ -152,7 +152,7 @@ def main():
 
     # A tab opens a folder or a saved session, which may be on another machine. With neither, or a folder that can't be
     # used, there's no session.
-    def new_session(target, theme, fonts, providers, parent):
+    def new_session(target, theme, fonts, accounts, parent):
         # A subagent's transcript, while its tab's session has it.
         if target.scheme() == "subagent":
             return harness.subagents.SUBAGENTS.get(target.path())
@@ -176,19 +176,19 @@ def main():
             try:
                 folder = host.connect(remote[1])
             except OSError as error:
-                print(f"low-orbit-harness: {error}", file=sys.stderr)
+                print(f"lo-harness: {error}", file=sys.stderr)
                 return None
-            return harness.session.Session(sessions, folder, path, settings, theme, fonts, providers, parent, host=host)
+            return harness.session.Session(sessions, folder, path, settings, theme, fonts, accounts, parent, host=host)
         folder = pathlib.Path(workspace)
         if not folder.is_dir() or harness.sandbox.unusable(folder):
             return None
-        return harness.session.Session(sessions, folder, path, settings, theme, fonts, providers, parent)
+        return harness.session.Session(sessions, folder, path, settings, theme, fonts, accounts, parent)
 
     starting = {target.toString() for target in targets}
 
     # The tabs the harness opens with take the options it was given.
-    def opened(target, theme, fonts, providers, parent):
-        session = new_session(target, theme, fonts, providers, parent)
+    def opened(target, theme, fonts, accounts, parent):
+        session = new_session(target, theme, fonts, accounts, parent)
         if session is None or target.toString() not in starting:
             return session
         starting.discard(target.toString())
@@ -201,9 +201,7 @@ def main():
             session.command("sandbox", "")
         for added in given.add_dir:
             if not session.command("add-dir", str(added.resolve())):
-                print(
-                    f"low-orbit-harness: {added} is the directory, in it or holds it, or added already", file=sys.stderr
-                )
+                print(f"lo-harness: {added} is the directory, in it or holds it, or added already", file=sys.stderr)
         waiting = False
 
         # Once the tab is up, and has the model given, which can be picked only once the providers have listed theirs,
@@ -211,15 +209,15 @@ def main():
         def begin():
             nonlocal waiting
             picked = given.model is None or session.choice.pick(given.model)
-            if not picked and any(provider["loading"] and not provider["problem"] for provider in providers.listing):
+            if not picked and any(provider["loading"] and not provider["problem"] for provider in accounts.listing):
                 if not waiting:
-                    providers.changed.connect(begin)
+                    accounts.changed.connect(begin)
                     waiting = True
                 return
             if waiting:
-                providers.changed.disconnect(begin)
+                accounts.changed.disconnect(begin)
             if not picked:
-                print(f"low-orbit-harness: no model matches {given.model!r}", file=sys.stderr)
+                print(f"lo-harness: no model matches {given.model!r}", file=sys.stderr)
             # A prompt isn't sent to a model that wasn't asked for, but left in the input to send.
             if given.prompt is not None and picked:
                 session.submit(given.prompt)

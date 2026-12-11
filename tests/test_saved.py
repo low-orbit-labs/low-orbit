@@ -43,10 +43,7 @@ def test_chats_save_pin_find_and_delete(qtbot, tmp_path, monkeypatch):
     assert not first.exists() and not first.with_suffix("").exists()
 
 
-def test_sessions_are_found_by_folder(tmp_path, monkeypatch):
-    monkeypatch.setattr(harness.sessions, "FOLDER", tmp_path / "saved")
-    monkeypatch.setattr(harness.sessions, "RECENT", tmp_path / "recent.json")
-    monkeypatch.setattr(harness.sessions, "TABS", tmp_path / "tabs.json")
+def test_sessions_are_found_by_folder(saved_sessions):
     sessions = harness.sessions.Sessions()
     here = sessions.new_path("/a")
     sessions.save(here, {"workspace": "/a", "name": "Here", "turns": []}, pin=True)
@@ -58,10 +55,7 @@ def test_sessions_are_found_by_folder(tmp_path, monkeypatch):
 
 # A workspace's sessions can all be deleted but those pinned, as chats can, each with its scratchpad; and the
 # workspace's folder goes once nothing's left in it. One on another machine is found by the target a tab opens it by.
-def test_sessions_are_deleted_with_their_scratchpads(tmp_path, monkeypatch):
-    monkeypatch.setattr(harness.sessions, "FOLDER", tmp_path / "saved")
-    monkeypatch.setattr(harness.sessions, "RECENT", tmp_path / "recent.json")
-    monkeypatch.setattr(harness.sessions, "TABS", tmp_path / "tabs.json")
+def test_sessions_are_deleted_with_their_scratchpads(saved_sessions):
     sessions = harness.sessions.Sessions()
     named = {}
     for name, workspace in [("Kept", "/a"), ("Gone", "/a"), ("Other", "/b")]:
@@ -92,10 +86,7 @@ def test_sessions_are_deleted_with_their_scratchpads(tmp_path, monkeypatch):
 
 # Starting the harness deletes nothing: a session's folder stays as it is, saved or not, as does the workspace's
 # memories.
-def test_starting_deletes_nothing(tmp_path, monkeypatch):
-    monkeypatch.setattr(harness.sessions, "FOLDER", tmp_path / "saved")
-    monkeypatch.setattr(harness.sessions, "RECENT", tmp_path / "recent.json")
-    monkeypatch.setattr(harness.sessions, "TABS", tmp_path / "tabs.json")
+def test_starting_deletes_nothing(saved_sessions):
     folder = harness.sessions.FOLDER / "workspace"
     left = folder / "sessions" / "left"
     (left / "scratch").mkdir(parents=True)
@@ -105,10 +96,7 @@ def test_starting_deletes_nothing(tmp_path, monkeypatch):
     assert (left / "scratch").exists() and (left / "pending" / "tmp").exists() and (folder / "memories").exists()
 
 
-def test_open_tabs_are_kept_by_folder(tmp_path, monkeypatch):
-    monkeypatch.setattr(harness.sessions, "FOLDER", tmp_path / "saved")
-    monkeypatch.setattr(harness.sessions, "RECENT", tmp_path / "recent.json")
-    monkeypatch.setattr(harness.sessions, "TABS", tmp_path / "tabs.json")
+def test_open_tabs_are_kept_by_folder(saved_sessions, tmp_path):
     here, there, gone = (str(tmp_path / name) for name in ("here.json", "there.json", "gone.json"))
     for path in (here, there):
         pathlib.Path(path).write_text("{}")

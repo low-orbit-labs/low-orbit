@@ -1,18 +1,26 @@
 import QtQuick
-import QtQuick.Controls
 import QtQuick.Layouts
 
-// Opens above a part of the status bar, like the model, lined up with its left end, or its right end on the right half.
-Popup {
+// A list of rows that opens above a part of the status bar, like the model, lined up with its left end, or its right
+// end on the right half. One that's searchable has a field over the rows, which is empty and has the keys as it opens:
+// what's typed there is its query, to find the rows by, and Enter picks the first with a target. What else is put in
+// it goes below the rows, like the model picker's efforts.
+PopupBox {
     id: popup
-    default property alias content: column.data
+    property alias rows: list.rows
+    property alias tree: list.tree
+    property bool searchable: false
+    property alias query: search.text
+    // The bar it opens above, if its rows may fill the room there, like a folder's files; otherwise they stop at the
+    // list's own height.
+    property Item fillAbove: null
+    signal picked(var row)
+    signal toggled(var row)
+    signal acted(var row, string name)
     width: 320
-    padding: 4
-    // Kept inside the window.
-    margins: 8
-    // For the keyboard to go through its rows.
-    focus: true
     y: -height - 6
+    onAboutToShow: search.text = ""
+    onOpened: if (searchable) search.forceActiveFocus()
 
     function roomAbove(bar) {
         return bar.y - 6 - topPadding - bottomPadding - margins;
@@ -30,14 +38,25 @@ Popup {
         open();
     }
 
-    background: Rectangle {
-        color: Theme.surface
-        border.color: Theme.border
-        radius: 12
+    Field {
+        id: search
+        Layout.fillWidth: true
+        Layout.bottomMargin: 4
+        visible: popup.searchable
+        KeyNavigation.down: list
+        onAccepted: {
+            const first = list.rows.find(row => row.target);
+            if (first)
+                popup.picked(first);
+        }
     }
 
-    contentItem: ColumnLayout {
-        id: column
-        spacing: 0
+    RowList {
+        id: list
+        above: popup.searchable ? search : null
+        maximumHeight: popup.fillAbove ? popup.roomAbove(popup.fillAbove) - y : 12 * rowHeight
+        onPicked: row => popup.picked(row)
+        onToggled: row => popup.toggled(row)
+        onActed: (row, name) => popup.acted(row, name)
     }
 }
