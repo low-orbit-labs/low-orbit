@@ -1,19 +1,17 @@
 import html
 import pathlib
-import re
 import time
 
 import PySide6.QtCore
-import PySide6.QtGui
 import PySide6.QtQuick
 
 import ai.attachments
+import ai.compaction
 import ai.llm
-import gui.code
 import gui.history
-import gui.latex
 import gui.markdown
 import gui.response_blocks
+import gui.saved
 import gui.status
 
 INSTRUCTIONS = (
@@ -42,10 +40,6 @@ SUMMARIZING = (
     "You compact chats. Summarize the conversation you're given so it can go on without it: keep every fact, decision, "
     "name, number, piece of code and open question that later replies may need. Write it as notes."
 )
-# A chat is compacted before its next message once the last reply's tokens reach this much of the model's context
-# window, or of CONTEXT when its provider doesn't say how big that is.
-COMPACT_AT = 0.8
-CONTEXT = 128_000
 # Shown above the first message after the chat was compacted, and while it's compacted before that message is sent.
 DIVIDER = "Compacted conversation"
 COMPACTING = "Compacting conversation…"
@@ -57,34 +51,20 @@ BUTTONS = {
 }
 # A message's button besides copy, which rewinds to before it, taking it back to change.
 MESSAGE_BUTTONS = [{"name": "rewind_message", "icon": BUTTONS["rewind"]["icon"], "tip": "Rewind this message"}]
-# Codicons' search, which starts the line a search shows in, in a reply.
-SEARCH_ICON = ""
 # Codicons' eye-closed, for a chat that's never saved.
 INCOGNITO_ICON = ""
 # A turn's error while its reply comes, so a chat saved then, like when the app quits, shows that it never came.
 CUT_OFF = "The reply was cut off."
-# Shows in a muted line at the end of a reply that stopped at its length limit.
-TRUNCATED = "The reply hit its length limit."
 
 
-# A notice as rich text, kept as it's laid out, line by line.
-def notice_html(text):
-    lines = "<br>".join(html.escape(line) for line in text.split("\n"))
-    return f'<div style="white-space: pre-wrap">{lines}</div>'
+# A turn as it starts, with these of its fields.
+def new_turn(**fields):
+    turn = {"message": "", "reply": "", "error": None, "duration": "", "model": "", "tokens": 0}
+    return turn | {"searches": [], "attachments": [], "truncated": False} | fields
 
 
-# Attachments, as {name, type, id}, as chips for a block or the input, each as {name, icon}.
-def chips(attachments):
-    return [{"name": attachment["name"], "icon": ai.attachments.icon(attachment["type"])} for attachment in attachments]
-
-
-# A tab's chat: turns of your message and its reply, as {message, reply, error, duration, model, tokens, searches,
-# truncated}, where a reply that failed has its error instead, tokens are those it used, or 0 if that isn't known, as
-# when it was stopped, searches are the web searches it made, each as {query, at}, its query and where in the reply it
-# was made, which show there, and truncated is whether it stopped at its length limit. Once it's compacted, the turns
-# before its summary's are sent only as the summary's text. It's saved whenever it changes, once it has a turn, unless
-# the tab is incognito: then its chats are never saved, nor listed with those that are, nor opened again when the app
-# starts, and its forks are incognito too.
+# A tab's chat: turns of {message, reply, error, duration, model, tokens, searches, truncated}, its searches each
+# {query, at}, where in the reply it was made. It's saved whenever it changes, unless the tab is incognito.
 class Session(PySide6.QtCore.QObject):
     # A chat doesn't end by itself, but every app's tabs listen for it.
     ended = PySide6.QtCore.Signal()
@@ -130,8 +110,6 @@ class Session(PySide6.QtCore.QObject):
         # The tab's own model, which the status bar's picker changes and the chat saves; None for what was saved while
         # the chat is opened, when it's being picked from what was saved.
         self._saved_choice = None
-        # The tokens the chat used before it was opened, which its total counts from.
-        self._tokens_before = 0
         self._choice = providers.tab_choice(self)
         self._choice.changed.connect(self._follow_choice)
         self._assistant_choice = providers.tab_choice(self, assistant=True)
@@ -144,21 +122,19 @@ class Session(PySide6.QtCore.QObject):
         self._llm.streamed.connect(self._take_piece)
         self._llm.answered.connect(lambda reply: self._end(reply, None))
         self._llm.failed.connect(lambda error: self._end("", error))
-        self._llm.tokens_changed.connect(self._show_usage)
         self._llm.spent.connect(self._take_tokens)
         self._llm.searched.connect(self._take_search)
         self._llm.truncated.connect(self._take_truncation)
         # The assistant's work: naming the chat, and compacting it.
         self._namer = ai.llm.LLM(self._assistant_choice, NAMING, self)
         self._namer.answered.connect(self._take_title)
-        self._compactor = ai.llm.LLM(self._assistant_choice, SUMMARIZING, self)
-        self._compactor.answered.connect(self._take_summary)
+        self._compactor = ai.compaction.Compactor(self._choice, self._assistant_choice, providers, SUMMARIZING, self)
+        self._compactor.finished.connect(self._take_summary)
         self._compactor.failed.connect(self._fail_compacting)
-        self._providers = providers
-        for assistant in (self._namer, self._compactor):
-            assistant.tokens_changed.connect(self._show_usage)
-        # While it's compacted, how many turns are, and the row of the /compact that asked, if one did.
-        self._compacting = None
+        self._usage = ai.llm.Usage([self._llm, self._namer, self._compactor], self)
+        self._usage.changed.connect(self._show_usage)
+        # The row of the /compact that asked for the compacting, if one did.
+        self._compact_row = None
         # The row of the /compact that compacted it last, which shows the divider in place of the next message.
         self._divider_row = None
         # The turn whose reply is coming, what has come of it, whether it's searching, and when it was asked for, by
@@ -170,7 +146,11 @@ class Session(PySide6.QtCore.QObject):
         # Messages sent while a reply comes wait for it, in order, each as its text, its attachments and its block's row.
         self._queue = []
         # The attachments for the next message, as {name, type, id}, the id Chats holds their data by.
-        self._pending = []
+        self._pending = ai.attachments.Pending(
+            lambda name, kind, data: {"name": name, "type": kind, "id": self._chats.hold(data, kind)}, self
+        )
+        self._pending.changed.connect(self.attachments_changed)
+        self._pending.failed.connect(lambda error: self.notice(error, True))
         # The reply shows as it comes, but not each piece, since each showing converts all of it from Markdown.
         self._show_timer = PySide6.QtCore.QTimer(self, singleShot=True)
         self._show_timer.timeout.connect(self._show_unshown)
@@ -216,7 +196,7 @@ class Session(PySide6.QtCore.QObject):
 
     @PySide6.QtCore.Property(bool, notify=busy_changed)
     def busy(self):
-        return self._replying is not None or self._compacting is not None
+        return self._replying is not None or self._compactor.running
 
     # Replies are prose, which wraps at words.
     @PySide6.QtCore.Property(bool, constant=True)
@@ -226,7 +206,7 @@ class Session(PySide6.QtCore.QObject):
     # The attachments for the next message, as chips.
     @PySide6.QtCore.Property(list, notify=attachments_changed)
     def attachments(self):
-        return chips(self._pending)
+        return ai.attachments.chips(self._pending.items)
 
     # The name /rename gave it, or else the title the assistant gave it, or else, until then, its first message.
     @PySide6.QtCore.Property(str, notify=name_changed)
@@ -298,55 +278,31 @@ class Session(PySide6.QtCore.QObject):
     @PySide6.QtCore.Slot(str)
     def submit(self, text):
         text = text.strip()
-        if not text and not self._pending:
+        if not text and not self._pending.items:
             return
-        attachments, self._pending = self._pending, []
-        if attachments:
-            self.attachments_changed.emit()
+        attachments = self._pending.take()
         if text:
             self._history.add(text)
         self._queue.append((text, attachments, self._blocks.rowCount()))
         self._append(text, "", -2, attachments)
-        if self._replying is None and self._compacting is None:
+        if not self.busy:
             self._ask_next()
 
     # Attaches files to the next message, like those dropped on the tab or picked, saying why for any that can't be.
     @PySide6.QtCore.Slot(list)
     def attach(self, urls):
-        for url in urls:
-            url = PySide6.QtCore.QUrl(url)
-            if not url.isLocalFile():
-                self.notice(f"Only files on this computer can be attached, not {url.toString()}", True)
-            elif (error := self._attach_file(pathlib.Path(url.toLocalFile()))) is not None:
-                self.notice(error, True)
+        self._pending.attach(urls)
 
     # Takes a paste that isn't text: files copied, as from a file manager, or an image, like a screenshot. Gives whether
     # it did, so text is pasted as it is.
     @PySide6.QtCore.Slot(result=bool)
     def paste(self):
-        copied = PySide6.QtGui.QGuiApplication.clipboard().mimeData()
-        files = [url for url in copied.urls() if url.isLocalFile()] if copied.hasUrls() else []
-        if files:
-            self.attach(files)
-            return True
-        if not copied.hasImage() or copied.hasText():
-            return False
-        encoded = PySide6.QtCore.QByteArray()
-        output = PySide6.QtCore.QBuffer(encoded)
-        output.open(PySide6.QtCore.QIODevice.OpenModeFlag.WriteOnly)
-        PySide6.QtGui.QImage(copied.imageData()).save(output, "PNG")
-        try:
-            self._add_attachment("Pasted image.png", bytes(encoded.data()))
-        except ai.attachments.AttachmentError as error:
-            self.notice(str(error), True)
-        return True
+        return self._pending.paste()
 
     # Takes an attachment off the next message.
     @PySide6.QtCore.Slot(int)
     def detach(self, index):
-        if 0 <= index < len(self._pending):
-            del self._pending[index]
-            self.attachments_changed.emit()
+        self._pending.detach(index)
 
     # Esc takes back the message whose reply is coming, stopping it, and puts it back in the input to change and send
     # again, with the messages waiting after it. While the chat is compacted instead, it stops that.
@@ -396,15 +352,7 @@ class Session(PySide6.QtCore.QObject):
             if argument:
                 path = pathlib.Path.home() / pathlib.Path(argument).expanduser()
             else:
-                # In Documents, named for the chat, without overwriting another file.
-                folder = pathlib.Path.home() / "Documents"
-                folder = folder if folder.is_dir() else pathlib.Path.home()
-                stem = re.sub(r'[/\\:*?"<>|]', "-", self.name).strip(". ") or "Chat"
-                path = folder / f"{stem}.md"
-                number = 2
-                while path.exists():
-                    path = folder / f"{stem} ({number}).md"
-                    number += 1
+                path = gui.saved.export_path(self.name or "Chat")
             lines = [f"# {self.name}"]
             for turn in self._turns:
                 if not turn["error"]:
@@ -424,8 +372,7 @@ class Session(PySide6.QtCore.QObject):
                 return False
         elif name == "compact":
             # Not while a reply comes, nor with nothing new.
-            busy = self._replying is not None or self._compacting is not None
-            if busy or len(self._turns) <= (self._summary["turns"] if self._summary else 0):
+            if self.busy or len(self._turns) <= self._compactor.covered:
                 return False
             # It shows as the divider while it's compacted.
             row = self._blocks.rowCount()
@@ -465,14 +412,14 @@ class Session(PySide6.QtCore.QObject):
         elif name == "resume":
             self.popup.emit("chats", "")
         elif name == "attach" and argument:
-            return self._attach_file(pathlib.Path.home() / pathlib.Path(argument).expanduser()) is None
+            return self._pending.add_file(pathlib.Path.home() / pathlib.Path(argument).expanduser()) is None
         elif name == "attach":
             self.pick_files.emit()
         return True
 
     # Shows what went wrong outside of a meta-command, which says nothing, like a dropped file that can't be attached.
     def notice(self, text, failed):
-        self._append("", notice_html(text), int(failed))
+        self._append("", gui.response_blocks.notice(text), int(failed))
 
     # Adds a block that isn't a turn's, like a notice, or a message waiting to be sent, with its attachments.
     def _append(self, command, output, status, attachments=()):
@@ -486,29 +433,11 @@ class Session(PySide6.QtCore.QObject):
                 "output_actions": [],
                 "output_note": "",
                 "divider": "",
-                "attachments": chips(attachments),
+                "attachments": ai.attachments.chips(attachments),
             }
         )
 
-    # Attaches the file at path to the next message, or gives why it can't.
-    def _attach_file(self, path):
-        try:
-            if path.stat().st_size > ai.attachments.FILE_LIMIT:
-                raise ai.attachments.AttachmentError(f"{path.name} is too big to attach.")
-            self._add_attachment(path.name, path.read_bytes())
-        except OSError as error:
-            return f"Couldn't read {path.name}: {error.strerror}"
-        except ai.attachments.AttachmentError as error:
-            return str(error)
-        return None
-
-    def _add_attachment(self, name, data):
-        kind, data = ai.attachments.prepare(name, data)
-        self._pending.append({"name": name, "type": kind, "id": self._chats.hold(data, kind)})
-        self.attachments_changed.emit()
-
-    # Puts attachments back for the next message, as when the message they were sent with is taken back. Their data is
-    # held, so they outlast their chat being deleted, as when it's rewound to nothing.
+    # Puts attachments back for the next message. Their data is held, so they outlast their chat being deleted.
     def _take_back(self, attachments):
         kept = []
         for attachment in attachments:
@@ -516,9 +445,7 @@ class Session(PySide6.QtCore.QObject):
             if data is not None:
                 self._chats.hold(data, attachment["type"])
                 kept.append(attachment)
-        if kept:
-            self._pending = [*kept, *self._pending]
-            self.attachments_changed.emit()
+        self._pending.put_back(kept)
 
     # A new chat in the tab; the one it had stays saved, unless the tab is incognito.
     def clear(self):
@@ -548,28 +475,14 @@ class Session(PySide6.QtCore.QObject):
         self._title = chat.get("title")
         self._divider_row = None
         self._instructions = chat.get("instructions")
-        summary = chat.get("summary")
-        self._summary = summary if isinstance(summary, dict) and summary.get("text") else None
-        # How many turns it had when compacting it last failed, so it isn't tried again before another.
-        self._failed_compacting = None
+        self._compactor.restore(chat.get("summary"))
         self._saved_choice = None
         self._choice.restore(chat.get("choice") or {})
         self._assistant_choice.restore(chat.get("assistant_choice") or {})
         self._saved_choice = (self._choice.picked, self._assistant_choice.picked)
         self._search = bool(chat.get("search", self._search))
         self.search_changed.emit()
-        empty = {
-            "message": "",
-            "reply": "",
-            "error": None,
-            "duration": "",
-            "model": "",
-            "tokens": 0,
-            "searches": [],
-            "attachments": [],
-            "truncated": False,
-        }
-        self._turns = [empty | turn for turn in chat["turns"] if isinstance(turn, dict)]
+        self._turns = [new_turn(**turn) for turn in chat["turns"] if isinstance(turn, dict)]
         for turn in self._turns:
             # Searches were once only counted.
             if not isinstance(turn["searches"], list):
@@ -596,13 +509,13 @@ class Session(PySide6.QtCore.QObject):
                     "output_actions": self._buttons(index),
                     "output_note": self._note(turn),
                     "divider": self._divider(index),
-                    "attachments": chips(turn["attachments"]),
+                    "attachments": ai.attachments.chips(turn["attachments"]),
                 }
             )
         # A chat saved before totals were counts its replies'.
         saved = chat.get("tokens")
         saved = saved if isinstance(saved, int) else sum(turn["tokens"] for turn in self._turns)
-        self._tokens_before = saved - self._spent()
+        self._usage.restore(saved)
         self.name_changed.emit()
         self.target_changed.emit()
         self._show_usage()
@@ -610,27 +523,12 @@ class Session(PySide6.QtCore.QObject):
     # Asks for the reply to the first message waiting, which becomes a turn; but first compacts the chat, if it has
     # grown too long.
     def _ask_next(self):
-        start = self._summary["turns"] if self._summary else 0
         tokens = next((turn["tokens"] for turn in reversed(self._turns) if turn["tokens"]), 0)
-        limit = COMPACT_AT * (self._choice.context() or CONTEXT)
-        grown = len(self._turns) > start and tokens >= limit
-        if self._providers.auto_compact and grown and len(self._turns) != self._failed_compacting:
+        if self._compactor.due(len(self._turns), tokens):
             self._compact()
             return
         message, attachments, row = self._queue.pop(0)
-        self._turns.append(
-            {
-                "message": message,
-                "reply": "",
-                "error": CUT_OFF,
-                "duration": "",
-                "model": "",
-                "tokens": 0,
-                "searches": [],
-                "attachments": attachments,
-                "truncated": False,
-            }
-        )
+        self._turns.append(new_turn(message=message, attachments=attachments))
         self._rows.append(row)
         self._blocks.update(row, "command_actions", MESSAGE_BUTTONS)
         self._blocks.update(row, "divider", self._divider(len(self._turns) - 1))
@@ -640,7 +538,7 @@ class Session(PySide6.QtCore.QObject):
     def _ask(self, index):
         turn = self._turns[index]
         turn.update(reply="", error=CUT_OFF, duration="", model="", tokens=0, searches=[], truncated=False)
-        if self._summary and index < self._summary["turns"]:
+        if index < self._compactor.covered:
             self._forget_summary()
         self._replying = index
         self._reply = ""
@@ -661,11 +559,8 @@ class Session(PySide6.QtCore.QObject):
         self._save()
         # The turns before it whose replies came, but for those compacted, which the instructions give the summary of,
         # and its message.
-        instructions = self._instructions or INSTRUCTIONS
-        start = 0
-        if self._summary:
-            instructions += f"\n\nThe chat so far was compacted to this summary:\n\n{self._summary['text']}"
-            start = self._summary["turns"]
+        instructions = (self._instructions or INSTRUCTIONS) + self._compactor.told("chat")
+        start = self._compactor.covered
 
         # A message with the data of its attachments, but for any that are gone.
         def asked(earlier):
@@ -771,7 +666,7 @@ class Session(PySide6.QtCore.QObject):
     # Stops the coming reply, keeping what came of it, or the compacting. The messages waiting are taken back, and given.
     def _stop(self):
         waiting = self._unqueue()
-        if self._compacting is not None:
+        if self._compactor.running:
             self._compactor.cancel()
             self._end_compacting("It was stopped.", 1)
         if self._replying is not None:
@@ -795,20 +690,18 @@ class Session(PySide6.QtCore.QObject):
     # Asks the assistant to summarize the turns since the last summary, with that summary. Row is the block of the
     # /compact that asked, if one did, which shows it's compacted; or else the message waiting for it does, above it.
     def _compact(self, row=None):
-        start = self._summary["turns"] if self._summary else 0
-        parts = [f"The summary so far:\n\n{self._summary['text']}"] if self._summary else []
-        for turn in self._turns[start:]:
+        parts = []
+        for turn in self._turns[self._compactor.covered :]:
             if not turn["error"] and turn["reply"]:
                 parts += [f"The user:\n\n{self._said(turn)}", f"The reply:\n\n{turn['reply']}"]
-        self._compacting = (len(self._turns), row)
+        self._compact_row = row
         if row is not None or self._queue:
             self._blocks.update(self._queue[0][2] if row is None else row, "divider", COMPACTING)
+        self._compactor.start(len(self._turns), parts)
         self.busy_changed.emit()
-        self._compactor.ask([{"role": "user", "content": "\n\n---\n\n".join(parts)}])
 
-    def _take_summary(self, summary):
-        count = self._compacting[0]
-        self._summary = {"text": summary, "turns": count}
+    def _take_summary(self):
+        count = self._compactor.covered
         self._divider_row = None
         if count < len(self._rows):
             self._blocks.update(self._rows[count], "divider", DIVIDER)
@@ -817,8 +710,7 @@ class Session(PySide6.QtCore.QObject):
         if self._queue and self._replying is None:
             self._ask_next()
 
-    def _fail_compacting(self, error):
-        self._failed_compacting = self._compacting[0]
+    def _fail_compacting(self, count, error):
         self._end_compacting(f"Couldn't compact the chat: {error}", 1)
         if self._queue and self._replying is None:
             self._ask_next()
@@ -826,15 +718,14 @@ class Session(PySide6.QtCore.QObject):
     # Shows how compacting ended. The block of the /compact that asked becomes the divider once it's done, or else shows
     # why it isn't. One that came by itself says only if it failed, since the message waiting shows the divider.
     def _end_compacting(self, text, status):
-        row = self._compacting[1]
-        self._compacting = None
+        row, self._compact_row = self._compact_row, None
         if row is not None and status == 0:
             self._blocks.update(row, "status", 0)
             self._blocks.update(row, "divider", DIVIDER)
             self._divider_row = row
         elif row is not None:
             self._blocks.update(row, "divider", "")
-            self._blocks.update(row, "output", notice_html(text))
+            self._blocks.update(row, "output", gui.response_blocks.notice(text))
             self._blocks.update(row, "status", status)
         elif status:
             self.notice(text, True)
@@ -842,8 +733,8 @@ class Session(PySide6.QtCore.QObject):
 
     # A summary no longer stands once a turn it covers is asked again or dropped.
     def _forget_summary(self):
-        covered = self._summary["turns"]
-        self._summary = None
+        covered = self._compactor.covered
+        self._compactor.forget()
         if covered < len(self._rows):
             self._blocks.update(self._rows[covered], "divider", "")
         if self._divider_row is not None and self._divider_row < self._blocks.rowCount():
@@ -852,12 +743,12 @@ class Session(PySide6.QtCore.QObject):
 
     # Unless a /compact shows the divider already.
     def _divider(self, index):
-        return DIVIDER if self._summary and 0 < index == self._summary["turns"] and self._divider_row is None else ""
+        return DIVIDER if 0 < index == self._compactor.covered and self._divider_row is None else ""
 
     def _take_title(self, title):
-        title = " ".join(title.split()).strip("\"'.").strip()
+        title = ai.llm.title(title)
         if title and self._turns:
-            self._title = title[:60]
+            self._title = title
             self._save()
 
     # A model picked in the tab, or an assistant's, is saved with the chat.
@@ -914,7 +805,7 @@ class Session(PySide6.QtCore.QObject):
 
     # Keeps only the first count turns, and only what showed before the next, like a notice.
     def _drop(self, count):
-        if self._summary and count < self._summary["turns"]:
+        if count < self._compactor.covered:
             self._forget_summary()
         if count < len(self._turns) and self._divider_row is not None and self._divider_row >= self._rows[count]:
             self._divider_row = None
@@ -935,9 +826,9 @@ class Session(PySide6.QtCore.QObject):
             "instructions": self._instructions,
             "choice": self._choice.picked,
             "assistant_choice": self._assistant_choice.picked,
-            "tokens": self._tokens_before + self._spent(),
+            "tokens": self._usage.total,
             "search": self._search,
-            "summary": self._summary if self._summary and self._summary["turns"] <= len(turns) else None,
+            "summary": self._compactor.saved(len(turns)),
             "turns": [dict(turn) for turn in turns],
         }
 
@@ -997,102 +888,11 @@ class Session(PySide6.QtCore.QObject):
             if index != self._replying and not self._turns[index]["error"]:
                 self._blocks.update(row, "output", self._output(self._turns[index]))
 
-    # A reply's Markdown as rich text in the theme's colors. Its code is in the block's own font, not the system's
-    # monospace one, and on the surface color; long lines of code wrap, like the rest. Its searches show in muted lines
-    # of their own where they were made, the last as still being made while it's searching. One that was truncated
-    # says so in a muted line at its end. Its LaTeX is typeset as math.
     def _render(self, markdown, searches=(), searching=False, truncated=False):
-        # Each search's place is marked by a paragraph of its own, which its line then takes the place of. They're put
-        # in from the last, so the places of those before stay where they are.
-        lines = {}
-        length = len(markdown)
-        for number in reversed(range(len(searches))):
-            query = searches[number]["query"]
-            if searching and number == len(searches) - 1:
-                text = f"Searching “{query}”…" if query else "Searching the web…"
-            else:
-                text = f"Searched “{query}”" if query else "Searched the web"
-            mark = f"{number}"
-            lines[mark] = f"{SEARCH_ICON} {text}"
-            at = min(searches[number]["at"], length)
-            markdown = f"{markdown[:at]}\n\n{mark}\n\n{markdown[at:]}"
-        markdown, maths = gui.latex.take(markdown)
-        document = PySide6.QtGui.QTextDocument()
-        document.setMarkdown(markdown)
-        surface = self._theme.color("surface")
-        blocks = []
-        fragments = []
-        marked = []
-        block = document.begin()
-        while block.isValid():
-            if block.text() in lines:
-                marked.append((block.position(), len(block.text()), lines[block.text()]))
-            style = block.blockFormat()
-            if style.nonBreakableLines():
-                style.setNonBreakableLines(False)
-                style.setBackground(surface)
-                blocks.append((block.position(), style))
-            for item in block:
-                fragment = item.fragment()
-                style = fragment.charFormat()
-                if style.fontFixedPitch() or style.fontFamilies() == ["monospace"]:
-                    style.clearProperty(PySide6.QtGui.QTextFormat.Property.FontFamilies)
-                    if style.fontFixedPitch():
-                        style.setBackground(surface)
-                    fragments.append((fragment.position(), fragment.length(), style))
-                elif style.isAnchor():
-                    style.setForeground(self._theme.color("accent"))
-                    fragments.append((fragment.position(), fragment.length(), style))
-            block = block.next()
-        cursor = PySide6.QtGui.QTextCursor(document)
-        for position, style in blocks:
-            cursor.setPosition(position)
-            cursor.setBlockFormat(style)
-        for position, length, style in fragments:
-            cursor.setPosition(position)
-            cursor.setPosition(position + length, PySide6.QtGui.QTextCursor.MoveMode.KeepAnchor)
-            cursor.setCharFormat(style)
-        gui.code.highlight(document, self._theme)
-        for frame in document.rootFrame().childFrames():
-            if isinstance(frame, PySide6.QtGui.QTextTable):
-                style = frame.format()
-                style.setBorderBrush(self._theme.color("border"))
-                frame.setFormat(style)
-        muted = PySide6.QtGui.QTextCharFormat()
-        muted.setForeground(self._theme.color("muted"))
-        for position, size, line in reversed(marked):
-            cursor.setPosition(position)
-            cursor.setPosition(position + size, PySide6.QtGui.QTextCursor.MoveMode.KeepAnchor)
-            cursor.insertText(line, muted)
-        # It's a paragraph of its own, though the reply may have stopped partway through a list or a piece of code. The
-        # empty line a table ends with is taken for it.
-        if truncated:
-            paragraph = PySide6.QtGui.QTextDocument()
-            paragraph.setMarkdown(TRUNCATED)
-            style = paragraph.begin().blockFormat()
-            cursor.movePosition(PySide6.QtGui.QTextCursor.MoveOperation.End)
-            if cursor.block().text():
-                cursor.insertBlock(style, muted)
-            else:
-                cursor.setBlockFormat(style)
-            cursor.insertText(TRUNCATED, muted)
-        # The document's own font, which the block's replaces.
-        text = gui.latex.to_html(document, maths, self._fonts.font, self._theme.color("text"))
-        return re.sub(r'<body style="[^"]*">', "<body>", text, count=1)
-
-    # The tokens used since the tab opened, by the model and the assistant.
-    def _spent(self):
-        return self._llm.tokens + self._namer.tokens + self._compactor.tokens
+        return gui.markdown.render(markdown, self._theme, self._fonts, searches, searching, truncated)
 
     def _show_usage(self):
-        self._status.right.show(
-            gui.status.usage(
-                self._choice.model,
-                self._choice.effort_used(),
-                self._tokens_before + self._spent(),
-                self._assistant_choice.summary,
-            )
-        )
+        self._status.right.show(gui.status.usage(self._choice, self._usage.total, self._assistant_choice))
 
 
 # The chat's status bar: the saved chats on the left, to open one, and the model on the right.
@@ -1110,7 +910,7 @@ class Status(PySide6.QtCore.QObject):
         # the web, muted while the model picked can't.
         def show_left():
             can_search = session.choice.can_search()
-            search = [gui.status.segment("\ueb01", "", "accent" if can_search else "muted")] if session.search else []
+            search = [gui.status.segment("\ueb01", "", "blue" if can_search else "muted")] if session.search else []
             incognito = [gui.status.segment(INCOGNITO_ICON, "", "purple")] if session.incognito else []
             self._left.show([gui.status.segment("", "Chats", "muted", "chats"), *incognito, *search])
 

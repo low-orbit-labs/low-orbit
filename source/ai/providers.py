@@ -1,20 +1,23 @@
-import base64
-import contextlib
 import functools
-import html
 import re
 import threading
 
 import anthropic
 import google.genai
 import google.genai.errors
+import google.genai.types
 import httpx2
 import keyring
 import keyring.errors
 import openai
 import PySide6.QtCore
 
+import ai.anthropic_api
+import ai.completions_api
+import ai.exchange
+import ai.gemini_api
 import ai.llm
+import ai.responses_api
 
 SERVICE = "low-orbit"
 PROVIDERS = {"anthropic": "Anthropic", "openai": "OpenAI", "gemini": "Gemini", "grok": "Grok", "custom": "Custom"}
@@ -25,11 +28,6 @@ OTHER_EFFORTS = ["default", "low", "medium", "high"]
 GEMINI_EFFORTS = ["default", "minimal", "low", "medium", "high", "xhigh"]
 # Who answers for each provider, as its errors name it.
 SOURCES = {"anthropic": "Anthropic", "openai": "OpenAI", "gemini": "Google", "grok": "xAI", "custom": "the server"}
-# The most web searches an Anthropic model makes for one answer, since each costs extra. The others have no such limit.
-MAX_SEARCHES = 5
-# The most tokens an Anthropic answer may have while its model's own limit isn't known, as before its models are listed.
-# The other APIs don't have to be given one.
-MAX_TOKENS = 16000
 
 
 def _call(provider, function):
@@ -141,14 +139,8 @@ def list_models(provider, client):
     return _call(provider, listing)
 
 
-# Messages are a conversation's turns so far, as {"role": "user" or "assistant", "content": text}, ending with the user's.
-# A user's can have attachments too, each as {name, type, data}, its MIME type and its data, as attachments.py prepares
-# it. With cache, Anthropic keeps the conversation so far for the next question to read again for less.
-# The answer streams in, each piece given to show as it comes. Once stopped() is true, it ends with what came by then.
-# With search, the model may search the web first: each search calls searched(query, False) as it starts and
-# searched(query, True) once its results come, with its query if that's known by then, or else "". OpenAI's and xAI's
-# models link the pages they draw on in their text; Anthropic's and Google's cite them apart from it, so those are listed
-# at the end. An answer that stops at its length limit calls truncated() before it ends.
+# Asks a provider's model, as ai.exchange.Request says, and gives its answer as {content, calls, native}, as
+# ai.exchange.Reply has them. The answer streams in, each piece given to show as it comes.
 def answer(
     provider,
     client,
@@ -164,270 +156,47 @@ def answer(
     searched,
     truncated,
     cache=False,
+    tools=(),
 ):
-    pieces = []
-    # Text that comes after a search starts a paragraph of its own.
-    after_search = False
-
-    def take(text):
-        nonlocal after_search
-        if after_search and pieces:
-            text = "\n\n" + text
-        after_search = False
-        pieces.append(text)
-        show(text)
-
-    # The answer, with the pages it cites listed at the end, from their titles by their addresses.
-    def cited(sources):
-        if not sources:
-            return "".join(pieces)
-        links = []
-        for url, title in sources.items():
-            # Escaped, so the brackets and asterisks in it show as they are.
-            title = re.sub(r"([\\`*_\[\]<>])", r"\\\1", title)
-            links.append(f"- [{title}](<{url}>)")
-        return "".join(pieces).rstrip() + "\n\n**Sources**\n\n" + "\n".join(links)
-
-    # A message's content as the API of style takes it. Text files go in its text, each in a tag with its name; images
-    # and PDFs are parts of their own, before it.
-    def content(message, style):
-        files = message.get("attachments") or []
-        texts = [
-            f'<file name="{html.escape(file["name"])}">\n{file["data"].decode()}\n</file>'
-            for file in files
-            if file["type"] == "text/plain"
-        ]
-        text = "\n\n".join([*texts, message["content"]]).strip() if texts else message["content"]
-        parts = []
-        for file in files:
-            kind = file["type"]
-            if kind == "text/plain":
-                continue
-            image = kind.startswith("image/")
-            data = base64.b64encode(file["data"]).decode()
-            url = f"data:{kind};base64,{data}"
-            if style == "anthropic":
-                source = {"type": "base64", "media_type": kind, "data": data}
-                part = {"type": "image", "source": source} if image else {"type": "document", "source": source}
-            elif style == "responses":
-                part = (
-                    {"type": "input_image", "image_url": url, "detail": "auto"}
-                    if image
-                    else {"type": "input_file", "filename": file["name"], "file_data": url}
-                )
-            elif style == "gemini":
-                part = {"inline_data": {"mime_type": kind, "data": file["data"]}}
-            else:
-                part = (
-                    {"type": "image_url", "image_url": {"url": url}}
-                    if image
-                    else {"type": "file", "file": {"filename": file["name"], "file_data": url}}
-                )
-            parts.append(part)
-        if style == "gemini":
-            return [*parts, {"text": text}] if text else parts
-        if not parts:
-            return text
-        return [*parts, {"type": "input_text" if style == "responses" else "text", "text": text}] if text else parts
-
-    def ask_anthropic():
-        nonlocal after_search
-        arguments = {}
-        if cache:
-            arguments["cache_control"] = {"type": "ephemeral"}
-        if effort:
-            arguments["output_config"] = {"effort": effort}
-        if info and info["adaptive"]:
-            arguments["thinking"] = {"type": "adaptive"}
-        if search:
-            arguments["tools"] = [{"type": "web_search_20250305", "name": "web_search", "max_uses": MAX_SEARCHES}]
-        # What the answer has said so far, sent back for it to go on when it pauses partway through its searches.
-        said = []
-        # The titles of the pages it cites, by their addresses.
-        sources = {}
-        sent = [{"role": message["role"], "content": content(message, "anthropic")} for message in messages]
-        while True:
-            turn = [*sent, {"role": "assistant", "content": said}] if said else sent
-            with client.messages.stream(
-                model=model,
-                max_tokens=(info or {}).get("output") or MAX_TOKENS,
-                system=instructions,
-                messages=turn,
-                **arguments,
-            ) as stream:
-                for event in stream:
-                    if stopped():
-                        return "".join(pieces)
-                    # A search starts once its query has come, and ends as its results do.
-                    if event.type == "content_block_stop" and event.content_block.type == "server_tool_use":
-                        after_search = True
-                        searched(str(event.content_block.input.get("query", "")), False)
-                    elif event.type == "content_block_start" and event.content_block.type == "web_search_tool_result":
-                        searched("", True)
-                    elif event.type == "text":
-                        take(event.text)
-                response = stream.get_final_message()
-            used = response.usage
-            spend(
-                used.input_tokens
-                + used.output_tokens
-                + (used.cache_creation_input_tokens or 0)
-                + (used.cache_read_input_tokens or 0)
-            )
-            for block in response.content:
-                for citation in (block.citations or []) if block.type == "text" else []:
-                    if citation.type == "web_search_result_location":
-                        sources.setdefault(citation.url, citation.title or citation.url)
-            if response.stop_reason != "pause_turn":
-                break
-            said += response.content
-        if response.stop_reason == "refusal":
-            raise ai.llm.AIError("The request was declined.")
-        # Or it stops once the conversation fills the model's context window.
-        if response.stop_reason in ("max_tokens", "model_context_window_exceeded"):
-            truncated()
-        return cited(sources)
-
-    def ask_responses():
-        nonlocal after_search
-        arguments = {}
-        if effort:
-            arguments["reasoning"] = {"effort": effort}
-        if search:
-            arguments["tools"] = [{"type": "web_search"}]
-        stream = client.responses.create(
-            model=model,
-            input=[
-                {"role": "system", "content": instructions},
-                *({"role": message["role"], "content": content(message, "responses")} for message in messages),
-            ],
-            stream=True,
-            # It's sent the whole chat each time, so it needn't keep the answer.
-            store=False,
-            **arguments,
-        )
-        with stream:
-            for event in stream:
-                if stopped():
-                    break
-                if event.type == "response.output_text.delta":
-                    take(event.delta)
-                # A search's query comes only once it's done. One that opens a page has none.
-                elif event.type == "response.output_item.added" and event.item.type == "web_search_call":
-                    after_search = True
-                    searched("", False)
-                elif event.type == "response.output_item.done" and event.item.type == "web_search_call":
-                    action = getattr(event.item, "action", None)
-                    queries = getattr(action, "queries", None) or [""]
-                    searched(getattr(action, "query", None) or queries[0], True)
-                elif event.type == "response.refusal.delta":
-                    raise ai.llm.AIError("The request was declined.")
-                elif event.type == "response.failed":
-                    problem = event.response.error.message if event.response.error else "the answer failed"
-                    raise ai.llm.AIError(f"{SOURCES[provider]} returned an error: {problem}")
-                elif event.type in ("response.completed", "response.incomplete"):
-                    if event.response.usage:
-                        spend(event.response.usage.total_tokens)
-                    details = event.response.incomplete_details
-                    if details and details.reason == "max_output_tokens":
-                        truncated()
-        return "".join(pieces)
-
-    def ask_gemini():
-        config = {"system_instruction": instructions}
-        if effort:
-            config["thinking_config"] = {"thinking_level": effort}
-        if search:
-            config["tools"] = [{"google_search": {}}]
-        contents = [
-            {"role": "model" if message["role"] == "assistant" else "user", "parts": content(message, "gemini")}
-            for message in messages
-        ]
-        queries = []
-        sources = {}
-        usage = None
-        stream = client.models.generate_content_stream(model=model, contents=contents, config=config)
-        with contextlib.closing(stream):
-            for chunk in stream:
-                if stopped():
-                    break
-                if chunk.prompt_feedback and chunk.prompt_feedback.block_reason:
-                    raise ai.llm.AIError("The request was declined.")
-                # Each piece says how many tokens the answer has used so far.
-                usage = chunk.usage_metadata or usage
-                candidate = chunk.candidates[0] if chunk.candidates else None
-                if candidate is None:
-                    continue
-                # Its searches are made before it writes, but they're only told of as it goes on, or once it's done,
-                # so they show where it has got to by then, and start no paragraph.
-                grounding = candidate.grounding_metadata
-                for query in (grounding.web_search_queries or []) if grounding else []:
-                    if query not in queries:
-                        queries.append(query)
-                        searched(query, False)
-                        searched(query, True)
-                for source in (grounding.grounding_chunks or []) if grounding else []:
-                    if source.web and source.web.uri:
-                        sources.setdefault(source.web.uri, source.web.title or source.web.uri)
-                for part in (candidate.content.parts or []) if candidate.content else []:
-                    if part.text and not part.thought:
-                        take(part.text)
-                if candidate.finish_reason in ("SAFETY", "PROHIBITED_CONTENT", "BLOCKLIST", "SPII"):
-                    raise ai.llm.AIError("The request was declined.")
-                if candidate.finish_reason == "MAX_TOKENS":
-                    truncated()
-        if usage and usage.total_token_count:
-            spend(usage.total_token_count)
-        return cited(sources)
-
-    # Custom servers, like LM Studio, mostly have only Chat Completions, which can't search.
-    def ask_completions():
-        stream = client.chat.completions.create(
-            model=model,
-            messages=[
-                {"role": "system", "content": instructions},
-                *({"role": message["role"], "content": content(message, "completions")} for message in messages),
-            ],
-            stream=True,
-            stream_options={"include_usage": True},
-            **({"reasoning_effort": effort} if effort else {}),
-        )
-        with stream:
-            for chunk in stream:
-                if stopped():
-                    break
-                # The usage comes last, in a chunk of its own.
-                if chunk.usage:
-                    spend(chunk.usage.total_tokens)
-                delta = chunk.choices[0].delta if chunk.choices else None
-                if delta and delta.refusal:
-                    raise ai.llm.AIError("The request was declined.")
-                if delta and delta.content:
-                    take(delta.content)
-                if chunk.choices and chunk.choices[0].finish_reason == "length":
-                    truncated()
-        return "".join(pieces)
-
     # Only Anthropic's models say what they can read.
     kinds = {file["type"] for message in messages for file in message.get("attachments") or []}
     if info and not info.get("images", True) and any(kind.startswith("image/") for kind in kinds):
         raise ai.llm.AIError("The model picked can't read images. Pick another from the model in the status bar.")
     if info and not info.get("pdfs", True) and "application/pdf" in kinds:
         raise ai.llm.AIError("The model picked can't read PDFs. Pick another from the model in the status bar.")
-    ask = {"anthropic": ask_anthropic, "gemini": ask_gemini, "custom": ask_completions}.get(provider, ask_responses)
-    text = _call(provider, ask).strip()
-    if not text:
+    request = ai.exchange.Request(
+        provider=provider,
+        source=SOURCES[provider],
+        client=client,
+        model=model,
+        effort=effort,
+        info=info,
+        instructions=instructions,
+        messages=messages,
+        search=search,
+        cache=cache,
+        tools=tools,
+        stopped=stopped,
+        spend=spend,
+        searched=searched,
+        truncated=truncated,
+    )
+    reply = ai.exchange.Reply(show)
+    # OpenAI's and xAI's models are asked through the Responses API.
+    apis = {"anthropic": ai.anthropic_api, "gemini": ai.gemini_api, "custom": ai.completions_api}
+    api = apis.get(provider, ai.responses_api)
+    text = _call(provider, lambda: api.ask(request, reply)).strip()
+    if not text and not reply.calls:
         raise ai.llm.AIError("The answer was empty.")
-    return text
+    return {"content": text, "calls": reply.calls, "native": reply.native}
 
 
 class Providers(PySide6.QtCore.QObject):
     changed = PySide6.QtCore.Signal()
     _listed = PySide6.QtCore.Signal(str, object, object, str)
 
-    # Each app, like the terminal, has its own default model, kept in its own table, like [terminal.ai], with [ai] for
-    # what no app picked. One with an assistant, like the chat, has a default for that too, and talks at length, so its
-    # main model is a stronger one to start with.
+    # Each app's default model is in its own table, like [terminal.ai], with [ai] for what no app picked. One with an
+    # assistant has a default for that too, and a stronger main model to start with.
     def __init__(self, settings, app, assistant=False, parent=None):
         super().__init__(parent)
         self._settings = settings
@@ -462,8 +231,8 @@ class Providers(PySide6.QtCore.QObject):
         return [{"id": provider, "name": name} for provider, name in PROVIDERS.items()]
 
     @PySide6.QtCore.Property(dict, notify=changed)
-    def saved(self):
-        return {provider: bool(key) for provider, key in self._keys.items()}
+    def keys(self):
+        return dict(self._keys)
 
     @PySide6.QtCore.Property(dict, notify=changed)
     def problems(self):
@@ -608,9 +377,8 @@ class Providers(PySide6.QtCore.QObject):
         self.changed.emit()
 
 
-# A pick of a model, from those of every provider that's set up, and how much effort it puts in. An app's default is kept
-# in the settings under key, falling back to a model and effort of Anthropic's. A tab's follows a default, its base,
-# until one is picked in the tab.
+# A model picked from the providers set up, and its effort. An app's default is in the settings under key; a tab's
+# follows its base until one is picked in the tab.
 class Choice(PySide6.QtCore.QObject):
     changed = PySide6.QtCore.Signal()
 
@@ -664,6 +432,26 @@ class Choice(PySide6.QtCore.QObject):
     def set_effort(self, effort):
         self.write(effort=effort)
 
+    # Chooses the model with this id or name, its own provider's first, or else the only one with every word, as
+    # /model does. Gives whether it found one.
+    def pick(self, words):
+        wanted = words.casefold()
+        models = [
+            (provider["id"], model["id"], model["name"])
+            for provider in self._providers.listing
+            for model in provider["models"]
+        ]
+        models.sort(key=lambda model: model[0] != self.provider)
+        found = [model for model in models if wanted in (model[1].casefold(), model[2].casefold())][:1]
+        if not found:
+            found = [
+                model for model in models if all(word in f"{model[1]} {model[2]}".casefold() for word in wanted.split())
+            ]
+        if len(found) != 1:
+            return False
+        self.choose(found[0][0], found[0][1])
+        return True
+
     # What was picked in the tab, to save with it, as a chat does, and to pick again once it's opened.
     @property
     def picked(self):
@@ -701,7 +489,7 @@ class Choice(PySide6.QtCore.QObject):
         info = self._info()
         return info.get("context") if info else None
 
-    def prepare(self):
+    def prepare(self, thinking=True):
         providers = self._providers
         provider = self.provider
         if not providers._configured(provider):
@@ -710,7 +498,13 @@ class Choice(PySide6.QtCore.QObject):
         if not self.model:
             raise ai.llm.AIError("No model is picked. Pick one from the model in the status bar.")
         client = providers._client(provider)
-        return functools.partial(answer, provider, client, self.model, self.effort_used(), self._info())
+        effort, info = self.effort_used(), self._info()
+        # Without thinking, it's asked with the least effort the model takes, and no adaptive thinking.
+        if not thinking:
+            efforts = [level for level in (info["efforts"] if info else []) if level != "default"]
+            effort = efforts[0] if efforts else None
+            info = info and info | {"adaptive": False}
+        return functools.partial(answer, provider, client, self.model, effort, info)
 
     def _read(self, name):
         if self._base is not None:

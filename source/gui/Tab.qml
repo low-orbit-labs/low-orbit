@@ -27,6 +27,15 @@ FocusScope {
         findBar.show();
     }
 
+    function focusInput() {
+        (tab.session.running ? programKeys : inputBox).forceActiveFocus();
+    }
+
+    // Opens one of the status bar's popups by its keys, or closes it if it's open.
+    function popup(action) {
+        statusBar.openAction(action, "");
+    }
+
     // Runs a meta-command by its keys, or one that needs more, like /rename's name, is put in the input box to finish.
     function command(name) {
         const text = Commands.press(tab.session, name);
@@ -163,7 +172,7 @@ FocusScope {
                     wrapMode: tab.session.prose ? Text.WrapAtWordBoundaryOrAnywhere : Text.WrapAnywhere
                     // The session gives output as rich text, with the colors that programs print.
                     textFormat: Text.RichText
-                    codeButtons: tab.session.prose
+                    codeButtons: tab.session.prose ?? false
                     boxed: false
                     // A chat's replies have no line down their side, unless one failed.
                     edge: entry.status > 0 ? Theme.red : tab.session.prose ? "transparent"
@@ -206,12 +215,16 @@ FocusScope {
             id: inputBox
             Layout.fillWidth: true
             Layout.margins: 8
-            visible: !tab.session.interactive
-            rightPadding: attachButton.visible ? attachButton.width + 12 : padding
+            // Not in a transcript, like a harness subagent's, which only shows its work.
+            visible: !tab.session.interactive && !(tab.session.read_only ?? false)
+            rightPadding: (attachButton.visible ? attachButton.width + 6 : 0) + (stopButton.visible ? stopButton.width + 6 : 0)
+                + (attachButton.visible || stopButton.visible ? 6 : padding)
             takePaste: tab.session.paste ?? null
             // Not while finding, so a command ending doesn't take the keys from the find bar.
             focus: !tab.session.running && !findBar.focused
             mode: tab.session.mode
+            modeStyle: tab.session.mode_style ?? ""
+            modePulsing: tab.session.mode_pulsing ?? false
             history: tab.session.history
             completion: completion
             // Meta-commands, like /rename, are the same in every app; the rest is the session's. One that couldn't be done
@@ -227,6 +240,32 @@ FocusScope {
             onCopyElsewhere: if (tab.selection) tab.selection.copySelection()
             // Only sessions that color their input, like the terminal's, have highlight.
             Component.onCompleted: if (tab.session.highlight) tab.session.highlight(textDocument)
+
+            // While the session works, a button that stops it, for one that can be stopped so, like the harness's agent:
+            // Codicons' debug-stop, before the paperclip.
+            ToolButton {
+                id: stopButton
+                anchors.right: attachButton.visible ? attachButton.left : parent.right
+                anchors.rightMargin: attachButton.visible ? 2 : 6
+                anchors.bottom: parent.bottom
+                anchors.bottomMargin: (inputBox.topPadding + inputBox.bottomPadding + inputBox.cursorRectangle.height - height) / 2
+                visible: tab.session.stoppable ?? false
+                padding: 4
+                implicitWidth: implicitHeight
+                focusPolicy: Qt.NoFocus
+                text: "\uead7"
+                palette.buttonText: hovered ? Theme.red : Theme.muted
+                ToolTip.text: "Stop"
+                ToolTip.visible: hovered
+                ToolTip.delay: 500
+                onClicked: tab.session.kill()
+
+                background: Rectangle {
+                    visible: stopButton.hovered
+                    color: Theme.surface
+                    radius: 8
+                }
+            }
 
             // Font Awesome's paperclip, at the end of the last line.
             ToolButton {
@@ -261,16 +300,17 @@ FocusScope {
             choice: tab.session.choice ?? null
             assistantChoice: tab.session.assistant_choice ?? null
             popups: tab.statusPopups
+            input: inputBox
             onOpenPage: kind => tab.openPage(kind)
             onRunCommand: command => tab.session.run(command)
             onInsertText: text => inputBox.insertText(text)
             onOpenTab: target => tab.openTab(target)
+            onPopupClosed: tab.focusInput()
         }
     }
 
-    // In an empty tab, the session's buttons, if it has any, like the chat's to turn incognito: each {name, icon, tip,
-    // style}, its icon in the style's color if it has one. They're in the blocks' upper right, which are in a layout and
-    // can't be anchored to.
+    // In an empty tab, the session's buttons, each {name, icon, tip, style}. The blocks are in a layout and can't be
+    // anchored to.
     Row {
         x: blockList.x + blockList.width - width
         y: blockList.y
@@ -336,7 +376,7 @@ FocusScope {
         parent: tab.windowButtons
         visible: findBar.shown && tab.visible
         search: search
-        onShownChanged: if (!findBar.shown) (tab.session.running ? programKeys : inputBox).forceActiveFocus()
+        onShownChanged: if (!findBar.shown) tab.focusInput()
     }
 
     // An empty block, never shown, to measure the room a block leaves for its output.
@@ -353,6 +393,12 @@ FocusScope {
         title: "Attach files"
         fileMode: FileDialog.OpenFiles
         onAccepted: tab.session.attach(selectedFiles)
+    }
+
+    // A folder a session asks for, like the harness's for /add-dir.
+    FolderDialog {
+        id: folderDialog
+        onAccepted: tab.session.picked_folder(selectedFolder)
     }
 
     // Files dropped on a tab whose session takes attachments, like the chat's, are attached to its next message.
@@ -387,6 +433,11 @@ FocusScope {
         font: sizer.font
     }
 
+    // A question a session asks, like the harness's about undoing the changes a rewind drops.
+    ConfirmDialog {
+        id: questionDialog
+    }
+
     Connections {
         target: tab.session
         // Only some sessions ask to open a tab, like the chat's for a fork, or a status bar popup, like its /resume.
@@ -404,8 +455,20 @@ FocusScope {
             fileDialog.open();
         }
 
+        function onPick_folder(title) {
+            folderDialog.title = title;
+            folderDialog.open();
+        }
+
         function onPopup(action, query) {
             statusBar.openAction(action, query);
+        }
+
+        // As {name, text, button, other}; the answer goes back by the question's name, as "button" or "other".
+        function onQuestion(question) {
+            const session = tab.session;
+            questionDialog.ask(question, () => session.answer(question.name, "button"),
+                question.other ? () => session.answer(question.name, "other") : null);
         }
     }
 }

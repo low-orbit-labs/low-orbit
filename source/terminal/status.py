@@ -9,12 +9,19 @@ import PySide6.QtCore
 import shiboken6
 
 import gui.status
+import shell.ssh
 import terminal.toolchains
 
 
 class Status(PySide6.QtCore.QObject):
     entries_changed = PySide6.QtCore.Signal()
     changes_changed = PySide6.QtCore.Signal()
+    # A login /ssh's popups ask for, as ssh's arguments and the password, "" for none, for the tab's session to make; or
+    # one they give up on, as closing them does. How it goes, which they show, and that it's in, which closes them.
+    log_in_asked = PySide6.QtCore.Signal(list, str)
+    cancel_asked = PySide6.QtCore.Signal()
+    login_changed = PySide6.QtCore.Signal()
+    logged_in = PySide6.QtCore.Signal()
 
     def __init__(self, folder, parent=None):
         super().__init__(parent)
@@ -32,6 +39,11 @@ class Status(PySide6.QtCore.QObject):
         self._found = []
         self._versions = {}
         self._asking = set()
+        # While the shell is on another machine: its user@host, its folder there and its home, if they're known yet.
+        self._remote = None
+        # Whether a login is under way, and why the last one failed, if it did.
+        self._connecting = False
+        self._login_problem = ""
 
     @PySide6.QtCore.Property(PySide6.QtCore.QObject, constant=True)
     def left(self):
@@ -154,6 +166,59 @@ class Status(PySide6.QtCore.QObject):
             self.entries_changed.emit()
             self.changes_changed.emit()
 
+    # On another machine, the status shows only the machine and the folder there, since the rest would be read from this
+    # one. With no host, it's back on this one.
+    def show_remote(self, host, folder=None, home=None):
+        self._remote = (host, folder, home) if host else None
+        self.refresh()
+
+    # The machines still logged in to, for /ssh's popup, each with its arguments, which go on to it without a password,
+    # and then a new connection, which the login box makes.
+    @PySide6.QtCore.Slot(result=list)
+    def connections(self):
+        # Font Awesome's globe, and Codicons' add.
+        rows = [
+            gui.status.popup_row("item", shell.ssh.shown(arguments), "\uf0ac", "yellow", arguments=arguments)
+            for arguments in shell.ssh.connections()
+        ]
+        return [*rows, gui.status.popup_row("item", "New connection", "\uea60", "muted", new=True)]
+
+    @PySide6.QtCore.Slot(list)
+    def go_to(self, arguments):
+        self.log_in_asked.emit(arguments, "")
+
+    @PySide6.QtCore.Property(bool, notify=login_changed)
+    def connecting(self):
+        return self._connecting
+
+    @PySide6.QtCore.Property(str, notify=login_changed)
+    def login_problem(self):
+        return self._login_problem
+
+    def show_login(self, connecting, problem):
+        self._connecting, self._login_problem = connecting, problem
+        self.login_changed.emit()
+
+    @PySide6.QtCore.Slot()
+    def cancel_login(self):
+        self.cancel_asked.emit()
+
+    @PySide6.QtCore.Slot()
+    def forget_problem(self):
+        self.show_login(self._connecting, "")
+
+    # Logs in with the login box's user, server, which may end with :port, and password, which may be empty, for keys.
+    # Gives whether it could, which it can't without a server.
+    @PySide6.QtCore.Slot(str, str, str, result=bool)
+    def log_in(self, user, server, password):
+        try:
+            arguments = shell.ssh.arguments(user, server)
+        except ValueError as error:
+            self.show_login(False, str(error))
+            return False
+        self.log_in_asked.emit(arguments, password)
+        return True
+
     @PySide6.QtCore.Slot()
     def refresh(self):
         def repository(folder):
@@ -256,6 +321,9 @@ class Status(PySide6.QtCore.QObject):
             self._asking.add(key)
             _run(command, where, done, self)
 
+        if self._remote is not None:
+            self._publish()
+            return
         root = repository(self._folder)
         if root != self._root:
             self._root = root
@@ -270,8 +338,7 @@ class Status(PySide6.QtCore.QObject):
         self._publish()
 
     def _publish(self):
-        def directory(folder, root):
-            home = pathlib.Path.home()
+        def directory(folder, root, home):
             if root is not None:
                 parts = (root.name, *folder.relative_to(root).parts)
             elif folder.is_relative_to(home):
@@ -282,7 +349,15 @@ class Status(PySide6.QtCore.QObject):
                 parts = ("…", *parts[-3:])
             return str(pathlib.PurePosixPath(*parts))
 
-        segments = [gui.status.segment("", directory(self._folder, self._root), "cyan", "files")]
+        if self._remote is not None:
+            host, folder, home = self._remote
+            # Font Awesome's globe.
+            segments = [gui.status.segment("\uf0ac", host, "yellow")]
+            if folder is not None:
+                segments.append(gui.status.segment("", directory(folder, None, home or folder), "cyan"))
+            self._left.show(segments)
+            return
+        segments = [gui.status.segment("", directory(self._folder, self._root, pathlib.Path.home()), "cyan", "files")]
         if self._git is not None:
             segments.append(gui.status.segment(*self._git, "purple", "git"))
         for name, entry, where, command in self._found:

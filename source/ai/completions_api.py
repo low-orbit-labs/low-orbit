@@ -1,0 +1,97 @@
+import base64
+import json
+import secrets
+
+import ai.exchange
+import ai.llm
+
+
+# Asks a custom server's model, like LM Studio's, and gives the answer's text. Such servers mostly have only Chat
+# Completions, which can't search.
+def ask(request, reply):
+    def content(message):
+        text, files = ai.exchange.split(message)
+        parts = []
+        for file in files:
+            url = f"data:{file['type']};base64,{base64.b64encode(file['data']).decode()}"
+            if file["type"].startswith("image/"):
+                parts.append({"type": "image_url", "image_url": {"url": url}})
+            else:
+                parts.append({"type": "file", "file": {"filename": file["name"], "file_data": url}})
+        if not parts:
+            return text
+        return [*parts, {"type": "text", "text": text}] if text else parts
+
+    def conversation():
+        sent = []
+        for message in request.messages:
+            role = message["role"]
+            asked = message.get("calls") or []
+            if role == "tool":
+                sent += [
+                    {"role": "tool", "tool_call_id": result["id"], "content": result["content"]}
+                    for result in message["results"]
+                ]
+            elif role == "assistant" and asked:
+                requests = [
+                    {
+                        "id": call["id"],
+                        "type": "function",
+                        "function": {"name": call["name"], "arguments": json.dumps(call["arguments"] or {})},
+                    }
+                    for call in asked
+                ]
+                sent.append({"role": "assistant", "content": message.get("content") or None, "tool_calls": requests})
+            else:
+                sent.append({"role": role, "content": content(message)})
+        return sent
+
+    offered = [
+        {
+            "type": "function",
+            "function": {"name": tool["name"], "description": tool["description"], "parameters": tool["parameters"]},
+        }
+        for tool in request.tools
+    ]
+    stream = request.client.chat.completions.create(
+        model=request.model,
+        messages=[{"role": "system", "content": request.instructions}, *conversation()],
+        stream=True,
+        stream_options={"include_usage": True},
+        **({"reasoning_effort": request.effort} if request.effort else {}),
+        **({"tools": offered} if offered else {}),
+    )
+    # Each call comes in pieces, by its place among them. Some servers give no ids.
+    coming = {}
+    length = False
+    with stream:
+        for chunk in stream:
+            if request.stopped():
+                break
+            # The usage comes last, in a chunk of its own.
+            if chunk.usage:
+                request.spend(chunk.usage.total_tokens)
+            delta = chunk.choices[0].delta if chunk.choices else None
+            if delta and delta.refusal:
+                raise ai.llm.AIError("The request was declined.")
+            if delta and delta.content:
+                reply.take(delta.content)
+            for piece in (delta.tool_calls or []) if delta else []:
+                call = coming.setdefault(piece.index, {"id": "", "name": "", "arguments": ""})
+                call["id"] = piece.id or call["id"]
+                if piece.function:
+                    call["name"] = piece.function.name or call["name"]
+                    call["arguments"] += piece.function.arguments or ""
+            if chunk.choices and chunk.choices[0].finish_reason == "length":
+                length = True
+                request.truncated()
+    if not length:
+        reply.calls.extend(
+            {
+                "id": call["id"] or f"call-{secrets.token_hex(4)}",
+                "name": call["name"],
+                "arguments": ai.exchange.parsed(call["arguments"]),
+            }
+            for _, call in sorted(coming.items())
+        )
+    return reply.text()

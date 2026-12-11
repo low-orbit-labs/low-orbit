@@ -18,9 +18,8 @@ Frame {
     // What the tab's search marks in the text, and where its current match starts, or -1 if it's in another block.
     property string query: ""
     property int currentMatch: -1
-    // Buttons for what else can be done with the block besides copying it, like retrying a chat's reply, each as {name,
-    // icon, tip}; clicking one signals act with its name. They show with the copy button, before it: on a box, on its
-    // bottom border, and on output, in a row kept below the text.
+    // The block's buttons besides copy, each {name, icon, tip, shown, style}; clicking one signals act with its name.
+    // One that's shown shows all the time.
     property var actions: []
     readonly property bool actionRow: !boxed && actions.length > 0
     // Whether each code block in its rich text, like in a chat's reply, shows a button that copies it while hovered.
@@ -143,8 +142,14 @@ Frame {
             selectionColor: block.palette.highlight
             selectedTextColor: block.palette.highlightedText
             onSelectedTextChanged: if (selectedText !== "") block.selected()
-            onLinkActivated: link => Qt.openUrlExternally(link)
+            // A link to action:name acts as its button of that name would, like a harness's call that shows its details.
+            onLinkActivated: link => link.startsWith("action:") ? block.act(link.slice(7)) : Qt.openUrlExternally(link)
             Component.onCompleted: show()
+
+            // TextEdit keeps its I-beam over a link on its own.
+            HoverHandler {
+                cursorShape: label.hoveredLink ? Qt.PointingHandCursor : Qt.IBeamCursor
+            }
 
             // Setting the text clears the selection, as when a running command prints, so it's put back.
             function show() {
@@ -376,7 +381,7 @@ Frame {
             anchors.rightMargin: -copyButton.leftInset + 4
             anchors.verticalCenter: copyButton.verticalCenter
             spacing: 8
-            visible: block.actions.length > 0 && copyButton.visible
+            visible: block.actions.length > 0 && (copyButton.visible || block.actions.some(action => action.shown))
 
             Repeater {
                 model: block.actions
@@ -391,8 +396,10 @@ Frame {
                     topInset: -2
                     bottomInset: -2
                     focusPolicy: Qt.NoFocus
+                    // One that's shown shows without hovering, like the harness's buttons that allow a call.
+                    visible: copyButton.visible || !!modelData.shown
                     text: modelData.icon
-                    palette.buttonText: hovered ? Theme.text : Theme.muted
+                    palette.buttonText: modelData.style ? Theme[modelData.style] : hovered ? Theme.text : Theme.muted
                     ToolTip.text: modelData.tip
                     ToolTip.visible: hovered
                     ToolTip.delay: 500

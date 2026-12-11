@@ -33,6 +33,7 @@ def main():
         chat.session.COMMANDS,
         assistant=True,
         tab_keys=keys,
+        popup_keys={"toggle_chats": ("Toggle saved chats", "Ctrl+O", "chats")},
     )
 
 

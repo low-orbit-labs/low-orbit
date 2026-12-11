@@ -1,11 +1,13 @@
-import os
 import pathlib
-import shlex
 
 import ptyprocess
 import PySide6.QtCore
 
 import gui.commands
+import shell.shell
+
+# The meta-commands whose argument zsh completes, by the command it completes it as.
+ARGUMENTS = {"cat": "cat", "editor": "cat", "harness": "cd"}
 
 
 class Completer(PySide6.QtCore.QObject):
@@ -35,11 +37,12 @@ class Completer(PySide6.QtCore.QObject):
         self._sent = None
         self._ready = False
         self._unread = b""
-        self._process = ptyprocess.PtyProcess.spawn(
-            ["zsh", "-i"], cwd=directory, env=os.environ | {"TERM": "xterm-256color"}, dimensions=(24, 1000)
-        )
+        # The integration sources the script after the user's own startup files. Typed in, it would go into their history.
         script = pathlib.Path(__file__).parent / "zsh" / "completion.zsh"
-        self._process.write(f"source {shlex.quote(str(script))}\r".encode())
+        environment = shell.shell.environment() | {"LOW_ORBIT_COMPLETION": str(script)}
+        self._process = ptyprocess.PtyProcess.spawn(
+            ["zsh", "-i"], cwd=directory, env=environment, dimensions=(24, 1000)
+        )
         self._notifier = PySide6.QtCore.QSocketNotifier(
             self._process.fd, PySide6.QtCore.QSocketNotifier.Type.Read, self
         )
@@ -105,13 +108,13 @@ class Completer(PySide6.QtCore.QObject):
         self._notifier.setEnabled(False)
         self._process.close()
 
-    # Shell commands are completed while they're colored, and /cat's file always is, as zsh completes cat's. Other
-    # meta-commands aren't.
+    # Shell commands are completed while they're colored, and the arguments of the meta-commands in ARGUMENTS always
+    # are. Other meta-commands aren't.
     def _completes(self, text, cursor):
         span = gui.commands.name_span(text)
         if span is None:
             return self._enabled
-        return text[span[0] : span[1]] == "/cat" and cursor > span[1]
+        return text[span[0] + 1 : span[1]] in ARGUMENTS and cursor > span[1]
 
     def _show_ghost(self, ghost, taken):
         self._taken = taken
@@ -136,9 +139,9 @@ class Completer(PySide6.QtCore.QObject):
             return
         self._sent, self._next = self._next, None
         number, _, before, after, pick = self._sent
-        # zsh is asked about /cat's file without the slash, as cat's.
+        # zsh is asked about a meta-command's argument as its command's, like /cat's file as cat's.
         if (span := gui.commands.name_span(before + after)) is not None:
-            before = before[: span[0]] + before[span[0] + 1 :]
+            before = before[: span[0]] + ARGUMENTS[before[span[0] + 1 : span[1]]] + before[span[1] :]
         self._process.write(f"\x1b[200~{number}\n{self._directory}\n{pick}\n{before}\x1b[201~".encode())
         self._timeout.start()
 
@@ -171,9 +174,10 @@ class Completer(PySide6.QtCore.QObject):
                 return
             _, kind, before, after, _ = self._sent
             self._sent = None
-            # It was asked about /cat's file as cat's, so the slash goes back.
+            # It was asked about the argument as its command's, so the meta-command's name goes back.
             if (span := gui.commands.name_span(before + after)) is not None:
-                left = left[: span[0]] + "/" + left[span[0] :]
+                name = before[span[0] : span[1]]
+                left = left[: span[0]] + name + left[span[0] + len(ARGUMENTS[name[1:]]) :]
             self._timeout.stop()
             options = options_of(matches)
             completed = left + right

@@ -14,8 +14,34 @@ def strip_fences(text):
     return text.strip()
 
 
+# A title as the assistant gave it, without the quotes or full stop it may come with.
+def title(answer):
+    return " ".join(answer.split()).strip("\"'.").strip()[:60]
+
+
+# The tokens a conversation used in all: those before it was opened, and those its models, like its LLMs, used since.
+class Usage(PySide6.QtCore.QObject):
+    changed = PySide6.QtCore.Signal()
+
+    def __init__(self, models, parent=None):
+        super().__init__(parent)
+        self._models = models
+        self._before = 0
+        for model in models:
+            model.tokens_changed.connect(self.changed)
+
+    @property
+    def total(self):
+        return self._before + sum(model.tokens for model in self._models)
+
+    def restore(self, total):
+        self._before += total - self.total
+
+
 class LLM(PySide6.QtCore.QObject):
     answered = PySide6.QtCore.Signal(str)
+    # The whole answer, as answer in providers.py returns it, with the tools it calls, just after it's answered.
+    replied = PySide6.QtCore.Signal(object)
     failed = PySide6.QtCore.Signal(str)
     # A piece of the answer, as it streams in before it's answered.
     streamed = PySide6.QtCore.Signal(str)
@@ -26,17 +52,18 @@ class LLM(PySide6.QtCore.QObject):
     searched = PySide6.QtCore.Signal(str, bool)
     # The answer stopped at its length limit, just before it's answered.
     truncated = PySide6.QtCore.Signal()
-    _finished = PySide6.QtCore.Signal(int, str, bool)
+    _finished = PySide6.QtCore.Signal(int, object, bool)
     _streamed = PySide6.QtCore.Signal(int, str)
     _spent = PySide6.QtCore.Signal(int)
     _searched = PySide6.QtCore.Signal(int, str, bool)
     _truncated = PySide6.QtCore.Signal(int)
 
-    # It asks the model of choice, a Choice in providers.py, like a tab's own. One with cache asks about a conversation
-    # that goes on, like a chat's, which Anthropic keeps for the next question.
-    def __init__(self, choice, instructions, parent=None, cache=False):
+    # Asks the model of choice, a Choice in providers.py. With cache, Anthropic keeps the conversation for the next
+    # question; without thinking, it thinks the least the model allows.
+    def __init__(self, choice, instructions, parent=None, cache=False, thinking=True):
         super().__init__(parent)
-        self._choice = choice
+        self.choice = choice
+        self._thinking = thinking
         self._instructions = instructions
         self._cache = cache
         self._current = 0
@@ -51,22 +78,21 @@ class LLM(PySide6.QtCore.QObject):
     def tokens(self):
         return self._tokens
 
-    # Messages are the conversation so far, as answer in providers.py takes them. Instructions, if given, are used in
-    # place of those the LLM was made with, like a chat's own. With search, the model may search the web, if it can.
-    def ask(self, messages, instructions=None, search=False):
+    # Messages and tools are as answer in providers.py takes them. Instructions, if given, replace the LLM's own.
+    def ask(self, messages, instructions=None, search=False, tools=()):
         self._current += 1
         number = self._current
         messages = list(messages)
         try:
-            answer = self._choice.prepare()
+            answer = self.choice.prepare(thinking=self._thinking)
         except AIError as error:
             self._finished.emit(number, str(error), False)
             return
-        search = search and self._choice.can_search()
+        search = search and self.choice.can_search()
 
         def work():
             try:
-                text = answer(
+                reply = answer(
                     instructions or self._instructions,
                     messages,
                     search,
@@ -76,8 +102,9 @@ class LLM(PySide6.QtCore.QObject):
                     lambda query, finished: self._searched.emit(number, query, finished),
                     lambda: self._truncated.emit(number),
                     cache=self._cache,
+                    tools=list(tools),
                 )
-                self._finished.emit(number, text, True)
+                self._finished.emit(number, reply, True)
             except AIError as error:
                 self._finished.emit(number, str(error), False)
 
@@ -107,11 +134,12 @@ class LLM(PySide6.QtCore.QObject):
         if number == self._current:
             self.truncated.emit()
 
-    @PySide6.QtCore.Slot(int, str, bool)
-    def _finish(self, number, text, succeeded):
+    @PySide6.QtCore.Slot(int, object, bool)
+    def _finish(self, number, reply, succeeded):
         if number != self._current:
             return
         if succeeded:
-            self.answered.emit(text)
+            self.answered.emit(reply["content"])
+            self.replied.emit(reply)
         else:
-            self.failed.emit(text)
+            self.failed.emit(reply)

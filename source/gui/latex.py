@@ -13,9 +13,8 @@ import ziamath
 ziamath.config.svg2 = False
 # The x-height of ziamath's font, STIX Two Math, in ems. Math is sized so its x-height is the text's.
 X_HEIGHT = 0.473
-# Math in Markdown: displayed between $$ or \[ and \], or in its line between \( and \) or $. A $ that opens math has no
-# space after it, and one that closes it no space before it and no digit after it, so prices aren't taken for math. Code
-# is matched too, to be left as it is, and so are escapes, so \$ stays a dollar sign.
+# Math in Markdown. A $ that opens math has no space after it, and one that closes it no space before and no digit
+# after, so prices aren't math. Code and escapes are matched too, to be left alone.
 MATH = re.compile(
     r"(?P<code>^[ \t]*(?P<fence>`{3,}|~{3,})[\s\S]*?(?:^[ \t]*(?P=fence)|\Z)"
     r"|(?P<ticks>(?<!`)`+(?!`))(?:(?!\n[ \t]*\n)[\s\S])*?(?<!`)(?P=ticks)(?!`)"
@@ -61,10 +60,8 @@ def to_html(document, maths, font, color):
     metrics = PySide6.QtGui.QFontMetricsF(font)
     size = metrics.xHeight() / X_HEIGHT
     ratio = max(screen.devicePixelRatio() for screen in PySide6.QtGui.QGuiApplication.screens())
-    # Math in a line is aligned to its middle, which Qt Quick takes as the middle of the line, and the text's layout as
-    # half the x-height of the picture's font above the baseline. So each picture reaches as far as that further above
-    # its baseline than below, and at least as far both ways as the text, and the two agree on where its baseline is.
-    # The font is the size whose half x-height is nearest the text's difference, so lines grow least, in whole pixels.
+    # Qt Quick aligns a picture's middle to half the font's x-height above the baseline, so each picture reaches that
+    # much further above its baseline than below.
     gap = metrics.ascent() - metrics.descent()
     guess = round(2 * gap * PySide6.QtGui.QFontInfo(font).pixelSize() / metrics.xHeight())
     halves = {}

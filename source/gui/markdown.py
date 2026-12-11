@@ -6,7 +6,12 @@ import PySide6.QtGui
 
 import gui.code
 import gui.commands
+import gui.latex
 
+# Codicons' search, which starts the line a search shows in, in a reply.
+SEARCH_ICON = ""
+# Shows in a muted line at the end of a reply that stopped at its length limit.
+TRUNCATED = "The reply hit its length limit."
 # Opens a code block, with its language after it. One of backticks can't have any after it.
 FENCE = re.compile(r" {0,3}(`{3,}(?!.*`)|~{3,})[ \t]*(\S*).*")
 RULE = re.compile(r" {0,3}([-*_])(?:[ \t]*\1){2,}[ \t]*")
@@ -32,9 +37,7 @@ MUTED = {"color": "muted"}
 MARKER = {"color": "purple"}
 
 
-# How Markdown is colored, for a highlighter to give one block of a document at a time: the marks that go when it's
-# shown are muted, and what they mark is bold, italic, struck out, a link or code, with code blocks in their language's
-# colors as replies show them. Bullets, numbers and quotes, which still show, stand out.
+# How a highlighter colors Markdown, one block at a time: its marks are muted, and what they mark is styled.
 class Styles:
     def __init__(self):
         self._text = None
@@ -158,3 +161,99 @@ class Highlighter(gui.commands.Highlighter):
     def highlight_input(self, text, document):
         for start, length, form in self._styles.formats(document, self.currentBlock(), self._theme):
             self.setFormat(start, length, form)
+
+
+# Markdown as rich text in the theme's colors. Searches, as {query, at}, show in muted lines where they were made; a
+# line given as {line, at, style, href} shows as it is, in its style's color.
+def render(markdown, theme, fonts, searches=(), searching=False, truncated=False):
+    # Each search's place is marked by a paragraph of its own, which its line then takes the place of. They're put
+    # in from the last, so the places of those before stay where they are.
+    lines = {}
+    length = len(markdown)
+    for number in reversed(range(len(searches))):
+        query = searches[number].get("query", "")
+        if "line" in searches[number]:
+            text = searches[number]["line"]
+        elif searching and number == len(searches) - 1:
+            text = f"Searching “{query}”…" if query else "Searching the web…"
+        else:
+            text = f"Searched “{query}”" if query else "Searched the web"
+        mark = f"{number}"
+        lines[mark] = (text if "line" in searches[number] else f"{SEARCH_ICON} {text}", searches[number])
+        at = min(searches[number]["at"], length)
+        markdown = f"{markdown[:at]}\n\n{mark}\n\n{markdown[at:]}"
+    markdown, maths = gui.latex.take(markdown)
+    document = PySide6.QtGui.QTextDocument()
+    document.setMarkdown(markdown)
+    surface = theme.color("surface")
+    blocks = []
+    fragments = []
+    marked = []
+    block = document.begin()
+    while block.isValid():
+        if block.text() in lines:
+            marked.append((block.position(), len(block.text()), lines[block.text()]))
+        style = block.blockFormat()
+        if style.nonBreakableLines():
+            style.setNonBreakableLines(False)
+            style.setBackground(surface)
+            blocks.append((block.position(), style))
+        for item in block:
+            fragment = item.fragment()
+            style = fragment.charFormat()
+            if style.fontFixedPitch() or style.fontFamilies() == ["monospace"]:
+                style.clearProperty(PySide6.QtGui.QTextFormat.Property.FontFamilies)
+                if style.fontFixedPitch():
+                    style.setBackground(surface)
+                fragments.append((fragment.position(), fragment.length(), style))
+            elif style.isAnchor():
+                style.setForeground(theme.color("accent"))
+                fragments.append((fragment.position(), fragment.length(), style))
+        block = block.next()
+    cursor = PySide6.QtGui.QTextCursor(document)
+    for position, style in blocks:
+        cursor.setPosition(position)
+        cursor.setBlockFormat(style)
+    for position, length, style in fragments:
+        cursor.setPosition(position)
+        cursor.setPosition(position + length, PySide6.QtGui.QTextCursor.MoveMode.KeepAnchor)
+        cursor.setCharFormat(style)
+    gui.code.highlight(document, theme)
+    for frame in document.rootFrame().childFrames():
+        if isinstance(frame, PySide6.QtGui.QTextTable):
+            style = frame.format()
+            style.setBorderBrush(theme.color("border"))
+            frame.setFormat(style)
+    muted = PySide6.QtGui.QTextCharFormat()
+    muted.setForeground(theme.color("muted"))
+    for position, size, (line, given) in reversed(marked):
+        # One given as a line of its own can have a color by the theme's name, and be a link.
+        style = PySide6.QtGui.QTextCharFormat(muted)
+        if given.get("style"):
+            style.setForeground(theme.color(given["style"]))
+        if given.get("href"):
+            style.setAnchor(True)
+            style.setAnchorHref(given["href"])
+        cursor.setPosition(position)
+        cursor.setPosition(position + size, PySide6.QtGui.QTextCursor.MoveMode.KeepAnchor)
+        cursor.insertText(line, style)
+    # It's a paragraph of its own, though the reply may have stopped partway through a list or a piece of code. The
+    # empty line a table ends with is taken for it.
+    if truncated:
+        paragraph = PySide6.QtGui.QTextDocument()
+        paragraph.setMarkdown(TRUNCATED)
+        style = paragraph.begin().blockFormat()
+        cursor.movePosition(PySide6.QtGui.QTextCursor.MoveOperation.End)
+        if cursor.block().text():
+            cursor.insertBlock(style, muted)
+        else:
+            cursor.setBlockFormat(style)
+        cursor.insertText(TRUNCATED, muted)
+    # The document's own font, which the block's replaces.
+    text = gui.latex.to_html(document, maths, fonts.font, theme.color("text"))
+    text = re.sub(r'<body style="[^"]*">', "<body>", text, count=1)
+    # A line that's a link isn't underlined, so it reads as the other lines do; the HTML has to say so, since Qt doesn't
+    # write it.
+    for href in {line["href"] for line in searches if line.get("href")}:
+        text = text.replace(f'<a href="{href}"><span style="', f'<a href="{href}"><span style=" text-decoration: none;')
+    return text

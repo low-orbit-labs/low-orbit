@@ -2,16 +2,20 @@ import QtQuick
 import QtQuick.Controls
 import QtQuick.Layouts
 
-// A big icon over its label, for the window once every tab is closed.
+// A big icon over its label, for the window once every tab is closed. With the keyboard, the one with focus stands out
+// as hovering does, and Enter clicks it.
 ToolButton {
     id: startButton
     property string glyph
     padding: 16
     focusPolicy: Qt.NoFocus
-    palette.buttonText: hovered ? Theme.text : Theme.muted
+    readonly property bool raised: hovered || activeFocus
+    palette.buttonText: raised ? Theme.text : Theme.muted
+    Keys.onReturnPressed: clicked()
+    Keys.onEnterPressed: clicked()
 
     background: Rectangle {
-        color: startButton.hovered ? Qt.tint(Theme.surface, Qt.rgba(Theme.border.r, Theme.border.g, Theme.border.b, 0.5)) : Theme.surface
+        color: startButton.raised ? Qt.tint(Theme.surface, Qt.rgba(Theme.border.r, Theme.border.g, Theme.border.b, 0.5)) : Theme.surface
         radius: 12
     }
 

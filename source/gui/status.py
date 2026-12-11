@@ -5,10 +5,8 @@ def segment(icon, text, style, action=""):
     return {"icon": icon, "text": text, "style": style, "action": action}
 
 
-# A row of a status bar popup: a "heading", a "note", or an "item" to click. The style names a theme color, for a note's
-# text or an item's icon. A current item, like the shell's folder, stands out from the others. In a tree, a row is
-# indented by its depth, and a folder's expanded is True or False for its triangle. Anything extra is passed back when
-# the item or its triangle is clicked.
+# A row of a status bar popup: a "heading", a "note" or an "item". Style names a theme color; expanded is a tree
+# folder's, None for none. Anything extra is passed back when it's clicked.
 def popup_row(kind, text, icon="", style="", chosen=False, current=False, depth=0, expanded=None, **extra):
     return {
         "kind": kind,
@@ -31,10 +29,11 @@ def count(number):
 
 
 # The assistant's model and effort, as worded, if the app has one, then the model and its effort, and the tokens used.
-def usage(model, effort, tokens, assistant=""):
-    text = f"{model} · {effort}" if effort else model
+def usage(choice, tokens, assistant=None):
+    effort = choice.effort_used()
+    text = f"{choice.model} · {effort}" if effort else choice.model
     # Codicons' sparkle for the assistant, and Material Design's robot.
-    segments = [segment("\uec10", assistant, "muted", "assistant")] if assistant else []
+    segments = [segment("\uec10", assistant.summary, "muted", "assistant")] if assistant and assistant.summary else []
     return [*segments, segment("\U000f06a9", text, "accent2", "model"), segment("", f"{count(tokens)} tokens", "muted")]
 
 

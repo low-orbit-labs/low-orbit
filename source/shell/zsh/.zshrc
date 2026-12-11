@@ -1,3 +1,10 @@
+# On another machine, where /ssh wrote the integration to a folder for this shell alone, the folder goes once it's read,
+# and each end mark names the machine (as OSC 133's aid), so the app knows where zsh is.
+if [[ -n $LOW_ORBIT_REMOTE ]]; then
+  rm -rf -- $LOW_ORBIT_REMOTE
+  _low_orbit_aid=";aid=$USERNAME@$HOST"
+  unset LOW_ORBIT_REMOTE
+fi
 # Put ZDOTDIR back as the user had it, so their .zshrc and any shell they start see their own setup.
 if [[ -n $LOW_ORBIT_ZDOTDIR ]]; then ZDOTDIR=$LOW_ORBIT_ZDOTDIR; else unset ZDOTDIR; fi
 unset LOW_ORBIT_ZDOTDIR _low_orbit_dir
@@ -14,9 +21,16 @@ _low_orbit_precmd() {
   # Keys typed into a command that it didn't read would join the next command, so drop them. The app sends the
   # next command only after the end mark, so this can't drop it.
   while read -t 0 -k 1 -s; do :; done
-  print -rn -- $'\e]133;D;'$code$'\a'
+  # The harness runs each command in a zsh of its own, which saves what's exported, with its folder as PWD, for the
+  # next one to start from. It's saved before the end mark, which tells the harness it can end this zsh.
+  [[ -n $LOW_ORBIT_STATE ]] && env -0 >| $LOW_ORBIT_STATE 2>/dev/null
+  print -rn -- $'\e]133;D;'$code$_low_orbit_aid$'\a'
 }
 preexec_functions+=(_low_orbit_preexec)
+
+# The app's own commands, like the one /ssh runs, start with a space, and aren't kept in the history.
+_low_orbit_history() { [[ $1 != ' '* ]] }
+zshaddhistory_functions+=(_low_orbit_history)
 
 # Tell the app zsh's directory before each prompt, as a percent-encoded file URL (OSC 7).
 _low_orbit_directory() {
@@ -28,3 +42,11 @@ _low_orbit_directory() {
   print -rn -- $'\e]7;file://'$HOST$encoded$'\a'
 }
 precmd_functions=(_low_orbit_precmd _low_orbit_directory $precmd_functions)
+
+# The terminal's hidden zsh for tab completion turns into one here, once the user's own startup files have run.
+if [[ -n $LOW_ORBIT_COMPLETION ]]; then
+  _low_orbit_completion=$LOW_ORBIT_COMPLETION
+  unset LOW_ORBIT_COMPLETION
+  source $_low_orbit_completion
+  unset _low_orbit_completion
+fi

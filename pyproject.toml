@@ -36,9 +36,13 @@ build-backend = "uv_build"
 
 [tool.uv.build-backend]
 module-root = "source"
-module-name = ["ai", "chat", "gui", "terminal"]
+module-name = ["ai", "chat", "gui", "harness", "shell", "terminal"]
 namespace = true
 
 [tool.ruff]
 line-length = 120
 src = ["source"]
+
+[tool.pytest.ini_options]
+pythonpath = ["source"]
+testpaths = ["tests"]

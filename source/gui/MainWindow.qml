@@ -11,12 +11,15 @@ ApplicationWindow {
     required property url logo
     // The app's own view for once every tab is closed, which asks for a tab with its newTab signal.
     required property url start
-    // The app's own popups for its status bars, which their segments open, and its own section of the AI page; each
-    // empty if it has none.
+    // The app's own popups for its status bars, which their segments open, and its own sections of the AI and Settings
+    // pages; each empty if it has none.
     required property url statusPopups
     required property url aiSection
+    required property url settingsSection
     // The target each of the app's own new-tab keybindings opens, like the chat's incognito tab, by its action.
     required property var tabTargets
+    // The status bar popup each of the app's own popup keybindings opens or closes, like the chat's saved chats.
+    required property var popupActions
     width: 900
     height: 600
     visible: true
@@ -24,10 +27,25 @@ ApplicationWindow {
     flags: Qt.Window | Qt.FramelessWindowHint
     font: Fonts.font
 
-    // New tabs open just right of the current one. What the target opens, like a folder, is up to the app, which also
-    // decides what a tab with none opens.
+    // With nothing focused, like after the focused block is gone, the tab's input is.
+    onActiveFocusItemChanged: {
+        const page = pages.itemAt(tabBar.currentIndex);
+        if (activeFocusItem === contentItem || activeFocusItem === page)
+            page?.focusInput?.();
+    }
+
+    // New tabs open right of the current one. With no target, one opens what the current tab's session gives for new
+    // tabs, like the harness's folder.
     function newTab(target) {
-        tabBar.currentIndex = window.tabs.add(tabBar.currentIndex + 1, target ?? "");
+        const session = tabBar.currentItem ? tabBar.currentItem.session : null;
+        const opened = target ?? (session && session.new_tab_target) ?? "";
+        tabBar.currentIndex = window.tabs.add(tabBar.currentIndex + 1, opened);
+    }
+
+    // Opens the target in place of the tab at row, like a start page's once a folder is picked there.
+    function replaceTab(row, target) {
+        window.tabs.close(row);
+        tabBar.currentIndex = window.tabs.add(row, target);
     }
 
     // Opens a page, like Settings, as a tab, or goes to it if it's open.
@@ -74,6 +92,8 @@ ApplicationWindow {
             Layout.fillWidth: true
             logo: window.logo
             findable: window.findable
+            // Only some sessions work in something to show, like the harness's folder.
+            location: (tabBar.currentItem && tabBar.currentItem.session.location) || ""
             onOpenPage: kind => window.openPage(kind)
             onFind: window.find()
         }
@@ -172,10 +192,8 @@ ApplicationWindow {
                         contentItem: RowLayout {
                             spacing: 4
 
-                            // A dot: pulsing grey while a command runs, unless it's a program you work in, like python or
-                            // vim, or while a reply comes. Once one ends while you're in another tab, it stays until you
-                            // come back: green if the command succeeded or red if it failed, or blue for a reply, which
-                            // doesn't succeed or fail.
+                            // A dot: pulsing grey while the tab is busy. Once it ends in a tab you're not in, it stays
+                            // until you come back: green, red if it failed, or blue for a reply.
                             Rectangle {
                                 id: dot
                                 readonly property bool working: tabButton.session.busy ?? false
@@ -232,6 +250,8 @@ ApplicationWindow {
 
             ToolButton {
                 id: newTab
+                // A start page is the new tab already, alone or in a tab.
+                visible: tabBar.count > 0 && tabBar.currentItem?.session.kind !== "start"
                 Layout.topMargin: tabBar.topPadding
                 Layout.preferredHeight: tabBar.height - tabBar.topPadding - 4
                 Layout.preferredWidth: Layout.preferredHeight
@@ -284,6 +304,20 @@ ApplicationWindow {
                         }
                     }
 
+                    // A new tab of an app whose tabs need a target, like the harness's folder: its start view, which
+                    // opens what's picked in the tab's place, later, so the view isn't removed while it signals.
+                    DelegateChoice {
+                        roleValue: "start"
+
+                        Loader {
+                            id: startPage
+                            required property int index
+                            focus: StackLayout.isCurrentItem
+                            source: window.start
+                            onLoaded: item.newTab.connect(target => Qt.callLater(window.replaceTab, startPage.index, target))
+                        }
+                    }
+
                     DelegateChoice {
                         roleValue: "ai"
 
@@ -298,6 +332,7 @@ ApplicationWindow {
 
                         SettingsPage {
                             focus: StackLayout.isCurrentItem
+                            section: window.settingsSection
                         }
                     }
 
@@ -326,6 +361,18 @@ ApplicationWindow {
             required property string modelData
             sequence: Keybindings.keys[modelData]
             onActivated: window.newTab(window.tabTargets[modelData])
+        }
+    }
+
+    Instantiator {
+        model: Object.keys(window.popupActions)
+
+        Shortcut {
+            required property string modelData
+            readonly property var session: tabBar.currentItem ? tabBar.currentItem.session : null
+            sequence: Keybindings.keys[modelData]
+            enabled: !!session && !!session.history && !session.interactive
+            onActivated: pages.itemAt(tabBar.currentIndex).popup(window.popupActions[modelData])
         }
     }
 
@@ -387,6 +434,17 @@ ApplicationWindow {
         sequence: Keybindings.keys.find
         enabled: window.findable && !tabBar.currentItem.session.interactive
         onActivated: window.find()
+    }
+
+    // Zooming is the font size setting, a point at a time, within what the Settings page allows.
+    Shortcut {
+        sequence: Keybindings.keys.zoom_in
+        onActivated: Fonts.set_size(Math.min(32, Fonts.font.pointSize + 1))
+    }
+
+    Shortcut {
+        sequence: Keybindings.keys.zoom_out
+        onActivated: Fonts.set_size(Math.max(6, Fonts.font.pointSize - 1))
     }
 
     Shortcut {

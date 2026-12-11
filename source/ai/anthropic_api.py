@@ -1,0 +1,138 @@
+import base64
+
+import ai.exchange
+import ai.llm
+
+# The most web searches a model makes for one answer, since each costs extra.
+MAX_SEARCHES = 5
+# The most tokens an answer may have while its model's own limit isn't known, as before its models are listed.
+MAX_TOKENS = 16000
+
+
+# Asks one of Anthropic's models, through its Messages API, and gives the answer's text.
+def ask(request, reply):
+    def content(message):
+        text, files = ai.exchange.split(message)
+        parts = []
+        for file in files:
+            data = base64.b64encode(file["data"]).decode()
+            source = {"type": "base64", "media_type": file["type"], "data": data}
+            parts.append({"type": "image" if file["type"].startswith("image/") else "document", "source": source})
+        if not parts:
+            return text
+        return [*parts, {"type": "text", "text": text}] if text else parts
+
+    def conversation():
+        sent = []
+        for number, message in enumerate(request.messages):
+            role = message["role"]
+            given = message.get("native")
+            asked = message.get("calls") or []
+            text = message.get("content", "")
+            # A user's message that follows the tools' results, as one sent while they ran, goes in the same turn as
+            # them, since those are sent as the user's.
+            if role == "user" and number and request.messages[number - 1]["role"] == "tool":
+                parts = content(message)
+                if isinstance(parts, list):
+                    sent[-1]["content"] += parts
+                elif parts:
+                    sent[-1]["content"].append({"type": "text", "text": parts})
+            elif role == "tool":
+                blocks = [
+                    {
+                        "type": "tool_result",
+                        "tool_use_id": result["id"],
+                        "content": result["content"],
+                        "is_error": result.get("failed", False),
+                    }
+                    for result in message["results"]
+                ]
+                sent.append({"role": "user", "content": blocks})
+            elif (
+                role == "assistant"
+                and given
+                and (given["provider"], given["model"]) == (request.provider, request.model)
+            ):
+                sent.append({"role": "assistant", "content": given["items"]})
+            elif role == "assistant" and asked:
+                blocks = [{"type": "text", "text": text}] if text else []
+                blocks += [
+                    {"type": "tool_use", "id": call["id"], "name": call["name"], "input": call["arguments"] or {}}
+                    for call in asked
+                ]
+                sent.append({"role": "assistant", "content": blocks})
+            else:
+                sent.append({"role": role, "content": content(message)})
+        return sent
+
+    arguments = {}
+    # It keeps the conversation so far for the next question to read again for less.
+    if request.cache:
+        arguments["cache_control"] = {"type": "ephemeral"}
+    if request.effort:
+        arguments["output_config"] = {"effort": request.effort}
+    if request.info and request.info["adaptive"]:
+        arguments["thinking"] = {"type": "adaptive"}
+    offered = [
+        {"name": tool["name"], "description": tool["description"], "input_schema": tool["parameters"]}
+        for tool in request.tools
+    ]
+    if request.search:
+        offered.append({"type": "web_search_20250305", "name": "web_search", "max_uses": MAX_SEARCHES})
+    if offered:
+        arguments["tools"] = offered
+    # What the answer has said so far, sent back for it to go on when it pauses partway through its searches.
+    said = []
+    # The titles of the pages it cites, by their addresses, which it gives apart from its text.
+    sources = {}
+    sent = conversation()
+    while True:
+        turn = [*sent, {"role": "assistant", "content": said}] if said else sent
+        with request.client.messages.stream(
+            model=request.model,
+            max_tokens=(request.info or {}).get("output") or MAX_TOKENS,
+            system=request.instructions,
+            messages=turn,
+            **arguments,
+        ) as stream:
+            for event in stream:
+                if request.stopped():
+                    return reply.text()
+                # A search starts once its query has come, and ends as its results do.
+                if event.type == "content_block_stop" and event.content_block.type == "server_tool_use":
+                    reply.after_search = True
+                    request.searched(str(event.content_block.input.get("query", "")), False)
+                elif event.type == "content_block_start" and event.content_block.type == "web_search_tool_result":
+                    request.searched("", True)
+                elif event.type == "text":
+                    reply.take(event.text)
+            response = stream.get_final_message()
+        used = response.usage
+        request.spend(
+            used.input_tokens
+            + used.output_tokens
+            + (used.cache_creation_input_tokens or 0)
+            + (used.cache_read_input_tokens or 0)
+        )
+        for block in response.content:
+            for citation in (block.citations or []) if block.type == "text" else []:
+                if citation.type == "web_search_result_location":
+                    sources.setdefault(citation.url, citation.title or citation.url)
+        if response.stop_reason != "pause_turn":
+            break
+        said += response.content
+    if response.stop_reason == "refusal":
+        raise ai.llm.AIError("The request was declined.")
+    blocks = [*said, *response.content]
+    items = [block.to_dict(mode="json") for block in blocks]
+    reply.native = {"provider": request.provider, "model": request.model, "items": items}
+    # Or it stops once the conversation fills the model's context window. Its last call may be cut off then.
+    if response.stop_reason in ("max_tokens", "model_context_window_exceeded"):
+        request.truncated()
+    elif response.stop_reason == "tool_use":
+        reply.calls.extend(
+            {"id": block.id, "name": block.name, "arguments": block.input if isinstance(block.input, dict) else None}
+            for block in blocks
+            if block.type == "tool_use"
+        )
+    return reply.cited(sources)
