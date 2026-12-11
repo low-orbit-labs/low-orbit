@@ -28,6 +28,14 @@ TextArea {
     signal copyElsewhere()
     padding: 12
     wrapMode: TextEdit.Wrap
+    // A pasted tab is as wide as the four spaces Tab puts in.
+    tabStopDistance: Math.round(fourSpaces.advanceWidth)
+
+    TextMetrics {
+        id: fourSpaces
+        font: input.font
+        text: "    "
+    }
 
     background: Rectangle {
         color: Theme.base
@@ -234,11 +242,19 @@ TextArea {
     Keys.onPressed: event => {
         const enter = event.key === Qt.Key_Return || event.key === Qt.Key_Enter;
         const tab = event.key === Qt.Key_Tab && !(event.modifiers & Qt.ShiftModifier);
+        // Like zsh, Tab with only whitespace before it on its line indents, by four spaces, instead of completing.
+        const indent = tab && /^\s*$/.test(input.getText(0, input.selectionStart).split("\n").pop());
         const edit = input.edits[Keybindings.name(event.key, event.modifiers)];
         if (edit) {
             input.edit(edit);
             event.accepted = true;
         } else if (input.takePaste && event.matches(StandardKey.Paste) && input.takePaste()) {
+            event.accepted = true;
+        } else if (indent) {
+            const position = input.selectionStart;
+            input.remove(position, input.selectionEnd);
+            input.insert(position, "    ");
+            input.cursorPosition = position + 4;
             event.accepted = true;
         } else if (completionBox.visible && (event.key === Qt.Key_Up || event.key === Qt.Key_Down)) {
             completionBox.step(event.key === Qt.Key_Up ? -1 : 1);
