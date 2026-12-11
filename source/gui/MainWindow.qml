@@ -436,6 +436,30 @@ ApplicationWindow {
         onActivated: window.find()
     }
 
+    Shortcut {
+        sequence: Keybindings.keys.previous_block
+        enabled: window.findable && !tabBar.currentItem.session.interactive
+        onActivated: pages.itemAt(tabBar.currentIndex).scrollToBlock(-1)
+    }
+
+    Shortcut {
+        sequence: Keybindings.keys.next_block
+        enabled: window.findable && !tabBar.currentItem.session.interactive
+        onActivated: pages.itemAt(tabBar.currentIndex).scrollToBlock(1)
+    }
+
+    Shortcut {
+        sequence: Keybindings.keys.first_block
+        enabled: window.findable && !tabBar.currentItem.session.interactive
+        onActivated: pages.itemAt(tabBar.currentIndex).scrollToTop()
+    }
+
+    Shortcut {
+        sequence: Keybindings.keys.last_block
+        enabled: window.findable && !tabBar.currentItem.session.interactive
+        onActivated: pages.itemAt(tabBar.currentIndex).scrollToBottom()
+    }
+
     // Zooming is the font size setting, a point at a time, within what the Settings page allows.
     Shortcut {
         sequence: Keybindings.keys.zoom_in

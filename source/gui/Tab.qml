@@ -59,6 +59,39 @@ FocusScope {
         blockList.following = blockList.atYEnd;
     }
 
+    // Brings the top of the block before or after the one at the top of the view to the top.
+    function scrollToBlock(step) {
+        const top = blockList.contentY;
+        let index = blockList.indexAt(0, top);
+        // Between two blocks, the one below.
+        if (index < 0)
+            index = blockList.indexAt(0, top + blockList.spacing);
+        if (index < 0)
+            return;
+        const offset = blockList.itemAtIndex(index).y - top;
+        // Up from partway through a block goes to its own top, and down from between two to the one below.
+        if (step < 0 ? offset > -1 : offset < 1)
+            index += step;
+        blockList.following = false;
+        // At the end, the last blocks can't come to the top, so down stays there.
+        if (index >= blockList.count || (step > 0 && blockList.atYEnd))
+            blockList.positionViewAtEnd();
+        else
+            blockList.positionViewAtIndex(Math.max(0, index), ListView.Beginning);
+        blockList.following = blockList.atYEnd;
+    }
+
+    function scrollToTop() {
+        blockList.following = false;
+        blockList.positionViewAtBeginning();
+        blockList.following = blockList.atYEnd;
+    }
+
+    function scrollToBottom() {
+        blockList.positionViewAtEnd();
+        blockList.following = true;
+    }
+
     ColumnLayout {
         anchors.fill: parent
         spacing: 0
@@ -336,6 +369,57 @@ FocusScope {
                     radius: 8
                 }
             }
+        }
+    }
+
+    // Codicons' arrow-down, over the blocks' corner while the view isn't following output at the end.
+    ToolButton {
+        id: bottomButton
+        parent: blockList
+        anchors.right: parent.right
+        anchors.bottom: parent.bottom
+        anchors.margins: 16
+        opacity: blockList.following ? 0 : 1
+        visible: opacity > 0
+        padding: 8
+        implicitWidth: implicitHeight
+        focusPolicy: Qt.NoFocus
+        text: "\uea9a"
+        ToolTip.text: "Jump to bottom"
+        ToolTip.visible: hovered
+        ToolTip.delay: 500
+        onClicked: tab.scrollToBottom()
+
+        Behavior on opacity {
+            NumberAnimation { duration: 150 }
+        }
+
+        contentItem: Item {
+            implicitWidth: arrow.implicitHeight
+            implicitHeight: arrow.implicitHeight
+
+            // Centered by the arrow's own outline, since the font sits it off the middle of its line.
+            Text {
+                id: arrow
+                x: Math.round((parent.width - outline.tightBoundingRect.width) / 2 - outline.tightBoundingRect.x)
+                y: Math.round((parent.height - outline.tightBoundingRect.height) / 2 - outline.tightBoundingRect.y
+                    - arrow.baselineOffset)
+                text: bottomButton.text
+                font: bottomButton.font
+                color: bottomButton.hovered ? Theme.text : Theme.muted
+            }
+
+            TextMetrics {
+                id: outline
+                font: bottomButton.font
+                text: bottomButton.text
+            }
+        }
+
+        background: Rectangle {
+            color: bottomButton.hovered ? Theme.border : Theme.surface
+            border.color: Theme.border
+            radius: height / 2
         }
     }
 
