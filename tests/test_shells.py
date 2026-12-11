@@ -1,0 +1,106 @@
+import shutil
+
+import pytest
+
+import shell.shell
+import terminal.completer
+
+SHELLS = [
+    pytest.param(name, marks=pytest.mark.skipif(not shutil.which(name), reason=f"{name} isn't installed"))
+    for name in ("bash", "fish")
+]
+
+
+# A home with none of the user's own setup, and a folder to complete in.
+@pytest.fixture
+def home(tmp_path, monkeypatch):
+    home = tmp_path / "home"
+    (home / "project" / "src").mkdir(parents=True)
+    (home / "project" / "My Documents").mkdir()
+    (home / "project" / "src" / "foo.py").write_text("")
+    (home / "project" / "src" / "fob.py").write_text("")
+    (home / "project" / "My Documents" / "a b.txt").write_text("")
+    (home / ".bashrc").write_text("")
+    monkeypatch.setenv("HOME", str(home))
+    # The system's bashrc adds a terminal's own marks when it's started from one.
+    monkeypatch.delenv("VTE_VERSION", raising=False)
+    monkeypatch.setenv("XDG_CONFIG_HOME", str(home / ".config"))
+    monkeypatch.setenv("XDG_DATA_HOME", str(home / ".local" / "share"))
+    return home
+
+
+def run(qtbot, running, command):
+    output = []
+    running.output.connect(output.append)
+    with qtbot.waitSignal(running.finished, timeout=10000) as finished:
+        running.run(command)
+    return b"".join(output).decode(), finished.args[0]
+
+
+@pytest.mark.parametrize("name", SHELLS)
+def test_commands_are_marked_with_their_status_and_folder(qtbot, home, name):
+    running = shell.shell.Shell(home, program=shutil.which(name))
+    folders = []
+    running.moved.connect(folders.append)
+    try:
+        output, status = run(qtbot, running, "echo one; echo two")
+        assert output.replace("\r", "").splitlines()[-2:] == ["one", "two"] and status == 0
+        assert run(qtbot, running, "false")[1] == 1
+        run(qtbot, running, "cd project")
+        qtbot.waitUntil(lambda: folders and folders[-1] == str(home / "project"), timeout=5000)
+    finally:
+        running.close()
+
+
+@pytest.mark.parametrize("name", SHELLS)
+def test_a_killed_command_stops_its_line(qtbot, home, name):
+    running = shell.shell.Shell(home, program=shutil.which(name))
+    output = []
+    running.output.connect(output.append)
+    try:
+        with qtbot.waitSignal(running.started, timeout=10000):
+            running.run("sleep 5; echo after")
+        # The command starts a moment after the shell says so.
+        qtbot.wait(300)
+        with qtbot.waitSignal(running.finished, timeout=5000):
+            running.kill()
+        assert b"after" not in b"".join(output)
+    finally:
+        running.close()
+
+
+@pytest.mark.parametrize("name", SHELLS)
+@pytest.mark.parametrize(
+    ("typed", "completed"),
+    [
+        ("ls sr", "ls src/"),
+        ("ls src/f", "ls src/fo"),
+        ("ls My", "ls My\\ Documents/"),
+        ("ls My\\ Documents/a", "ls My\\ Documents/a\\ b.txt "),
+        ('ls "My Documents/a', 'ls "My Documents/a b.txt" '),
+    ],
+)
+def test_tab_completes_files(qtbot, home, name, typed, completed):
+    completer = terminal.completer.Completer(home / "project", shutil.which(name), None)
+    try:
+        completer.changed(typed, len(typed))
+        with qtbot.waitSignal(completer.replace, timeout=10000) as replaced:
+            completer.tab()
+        assert replaced.args == [completed, len(completed)]
+    finally:
+        completer.close()
+
+
+@pytest.mark.parametrize("name", SHELLS)
+def test_tab_lists_the_options_and_picks_one(qtbot, home, name):
+    completer = terminal.completer.Completer(home / "project", shutil.which(name), None)
+    try:
+        completer.changed("ls src/fo", 9)
+        with qtbot.waitSignal(completer.options_changed, timeout=10000):
+            completer.tab()
+        assert [option["word"] for option in completer.options] == ["fob.py", "foo.py"]
+        with qtbot.waitSignal(completer.replace, timeout=10000) as replaced:
+            completer.pick(1)
+        assert replaced.args[0] == "ls src/foo.py "
+    finally:
+        completer.close()

@@ -5,8 +5,8 @@ import QtQuick.Layouts
 import gui
 import terminal
 
-// The terminal's own settings on the Settings page: the programs that /editor and /harness open, from those found
-// installed or any other picked with Other….
+// The terminal's own settings on the Settings page: the shell that new tabs run and the programs that /editor and
+// /harness open, from those found installed or any other picked with Other….
 Section {
     title: "Apps"
 
@@ -48,6 +48,13 @@ Section {
             }
             onRejected: box.follow()
         }
+    }
+
+    AppRow {
+        label: "Shell"
+        choices: Apps.shells
+        chosen: Apps.shell
+        onChose: program => Apps.set_shell(program)
     }
 
     AppRow {

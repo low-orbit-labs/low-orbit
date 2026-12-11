@@ -1,12 +1,13 @@
-import pathlib
+import os
 
 import ptyprocess
 import PySide6.QtCore
 
 import gui.commands
 import shell.shell
+import terminal.shells
 
-# The meta-commands whose argument zsh completes, by the command it completes it as.
+# The meta-commands whose argument the shell completes, by the command it completes it as.
 ARGUMENTS = {"cat": "cat", "editor": "cat", "harness": "cd"}
 
 
@@ -16,9 +17,13 @@ class Completer(PySide6.QtCore.QObject):
     # Asks the input box to show this text, with its cursor at this position.
     replace = PySide6.QtCore.Signal(str, int)
 
-    def __init__(self, directory, parent):
+    def __init__(self, directory, program, parent):
         super().__init__(parent)
         self._directory = str(directory)
+        self._program = program
+        # bash and fish read requests from a pipe; zsh takes them as pastes.
+        self._piped = terminal.shells.of(program).piped
+        self._requests = None
         self._enabled = True
         # The input box's text and cursor.
         self._text = ""
@@ -35,22 +40,35 @@ class Completer(PySide6.QtCore.QObject):
         self._number = 0
         self._next = None
         self._sent = None
-        self._ready = False
-        self._unread = b""
-        # The integration sources the script after the user's own startup files. Typed in, it would go into their history.
-        script = pathlib.Path(__file__).parent / "zsh" / "completion.zsh"
-        environment = shell.shell.environment() | {"LOW_ORBIT_COMPLETION": str(script)}
-        self._process = ptyprocess.PtyProcess.spawn(
-            ["zsh", "-i"], cwd=directory, env=environment, dimensions=(24, 1000)
-        )
-        self._notifier = PySide6.QtCore.QSocketNotifier(
-            self._process.fd, PySide6.QtCore.QSocketNotifier.Type.Read, self
-        )
-        self._notifier.activated.connect(self._read)
+        self._start()
         self._pause = PySide6.QtCore.QTimer(self, singleShot=True, interval=50)
         self._pause.timeout.connect(lambda: self._ask("typing", self._text))
         self._timeout = PySide6.QtCore.QTimer(self, singleShot=True, interval=3000)
         self._timeout.timeout.connect(self._interrupt)
+
+    def _start(self):
+        self._ready = False
+        self._unread = b""
+        # The integration sources the script after the user's own startup files. Typed in, it would go into their history.
+        command, environment = shell.shell.startup(self._program)
+        environment["LOW_ORBIT_COMPLETION"] = str(terminal.shells.completion(self._program))
+        passed = ()
+        if self._piped:
+            reading, self._requests = os.pipe()
+            os.set_inheritable(reading, True)
+            environment["LOW_ORBIT_REQUESTS"] = str(reading)
+            passed = (reading,)
+        try:
+            self._process = ptyprocess.PtyProcess.spawn(
+                command, cwd=self._directory, env=environment, dimensions=(24, 1000), pass_fds=passed
+            )
+        finally:
+            for descriptor in passed:
+                os.close(descriptor)
+        self._notifier = PySide6.QtCore.QSocketNotifier(
+            self._process.fd, PySide6.QtCore.QSocketNotifier.Type.Read, self
+        )
+        self._notifier.activated.connect(self._read)
 
     @PySide6.QtCore.Property(str, notify=ghost_changed)
     def ghost(self):
@@ -105,8 +123,12 @@ class Completer(PySide6.QtCore.QObject):
         self._list([], None)
 
     def close(self):
+        self._ready = False
         self._notifier.setEnabled(False)
         self._process.close()
+        if self._requests is not None:
+            os.close(self._requests)
+            self._requests = None
 
     # Shell commands are completed while they're colored, and the arguments of the meta-commands in ARGUMENTS always
     # are. Other meta-commands aren't.
@@ -142,12 +164,21 @@ class Completer(PySide6.QtCore.QObject):
         # zsh is asked about a meta-command's argument as its command's, like /cat's file as cat's.
         if (span := gui.commands.name_span(before + after)) is not None:
             before = before[: span[0]] + ARGUMENTS[before[span[0] + 1 : span[1]]] + before[span[1] :]
-        self._process.write(f"\x1b[200~{number}\n{self._directory}\n{pick}\n{before}\x1b[201~".encode())
+        request = f"{number}\n{self._directory}\n{pick}\n{before}"
+        if self._piped:
+            os.write(self._requests, f"{request}\0".encode())
+        else:
+            self._process.write(f"\x1b[200~{request}\x1b[201~".encode())
         self._timeout.start()
 
     def _interrupt(self):
-        # Ctrl+C stops the completion, and zsh starts a new line for the next request.
-        self._process.write(b"\x03")
+        # Ctrl+C stops zsh's completion, and zsh starts a new line for the next request. bash and fish start again.
+        if self._piped:
+            self.close()
+            self._notifier.deleteLater()
+            self._start()
+        else:
+            self._process.write(b"\x03")
         self._sent = None
         self._send()
 
@@ -208,7 +239,7 @@ class Completer(PySide6.QtCore.QObject):
         while (end := data.find(b"\x03")) != -1:
             start = data.rfind(b"\x02", 0, end)
             if start != -1:
-                handle(data[start + 1 : end].decode(errors="replace"))
+                handle(data[start + 1 : end].decode(errors="replace").replace("\r\n", "\n"))
             data = data[end + 1 :]
         start = data.rfind(b"\x02")
         self._unread = data[start:] if start != -1 else b""

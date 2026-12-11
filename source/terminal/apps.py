@@ -7,6 +7,9 @@ import urllib.parse
 
 import PySide6.QtCore
 
+import shell.shell
+import terminal.shells
+
 # The editors looked for, as their names and the commands they may have, in this order. With no editor set, it's the
 # first found.
 EDITORS = (("Zed", ("zed", "zeditor")), ("VS Code", ("code",)))
@@ -28,13 +31,34 @@ def resolved(program):
     return program
 
 
-# The apps that /editor and /harness open: the programs the settings name, as paths, or those found installed.
+# The shell that tabs run and the apps that /editor and /harness open: the programs the settings name, as paths, or those
+# found installed.
 class Apps(PySide6.QtCore.QObject):
     changed = PySide6.QtCore.Signal()
 
     def __init__(self, settings, parent=None):
         super().__init__(parent)
         self._settings = settings
+
+    # zsh unless the settings name another of the shells there are integrations for.
+    @PySide6.QtCore.Property(str, notify=changed)
+    def shell(self):
+        program = resolved(str(self._settings.get("shell", "")))
+        return program if shell.shell.kind(program) in terminal.shells.KINDS else resolved("zsh")
+
+    @PySide6.QtCore.Property(list, notify=changed)
+    def shells(self):
+        found = [shutil.which(name) for name in terminal.shells.KINDS]
+        choices = [{"id": path, "name": f"{pathlib.Path(path).name} — {path}"} for path in found if path]
+        if self.shell not in [choice["id"] for choice in choices]:
+            choices.append({"id": self.shell, "name": self.shell})
+        return choices
+
+    @PySide6.QtCore.Slot(str)
+    def set_shell(self, program):
+        if shell.shell.kind(program) in terminal.shells.KINDS:
+            self._settings.set("shell", program)
+        self.changed.emit()
 
     @PySide6.QtCore.Property(str, notify=changed)
     def editor(self):
