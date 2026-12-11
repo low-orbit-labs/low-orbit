@@ -99,9 +99,14 @@ def main():
             parser.error(problem)
         workspace = None if directory is None else str(directory.resolve())
         folder = None if directory is None else PySide6.QtCore.QUrl.fromLocalFile(workspace)
-    # The folder opens the saved sessions it had open in tabs when the harness last quit, or else a new one.
-    targets = [] if workspace is None else harness.sessions.reopened(workspace) or [folder]
+    # Made first, as it moves sessions saved where they once were, and the tabs kept open with them.
     sessions = harness.sessions.Sessions()
+    # The folder opens the saved sessions it had open in tabs when the harness last quit, those that can still be read,
+    # or else a new one.
+    targets = []
+    if workspace is not None:
+        kept = harness.sessions.reopened(workspace)
+        targets = [target for target in kept if sessions.load(target.toLocalFile()) is not None] or [folder]
     # The session continued or resumed opens alone, as does a new one for a prompt. Resuming with no words, or words
     # that several sessions have, picks one from the list of them, shown in a new one.
     resumed = None
