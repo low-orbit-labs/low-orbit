@@ -17,8 +17,9 @@ ListView {
     signal toggled(var row)
     // One of an item's buttons was clicked, by its name.
     signal acted(var row, string name)
+    property real maximumHeight: 12 * rowHeight
     Layout.fillWidth: true
-    Layout.preferredHeight: Math.min(contentHeight, 12 * rowHeight)
+    Layout.preferredHeight: Math.min(contentHeight, maximumHeight)
     clip: true
     boundsBehavior: Flickable.StopAtBounds
     ScrollBar.vertical: ScrollBar {}

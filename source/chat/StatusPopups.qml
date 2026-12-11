@@ -40,6 +40,7 @@ Item {
         PopupList {
             id: chatRows
             above: chatSearch
+            maximumHeight: chatList.roomAbove(bar) - y
             rows: {
                 if (!chatList.visible)
                     return [];
