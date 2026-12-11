@@ -10,8 +10,13 @@ TextArea {
     property var completion
     // Takes a paste that isn't text, like the chat's of an image, and gives whether it did; text is pasted as usual.
     property var takePaste: null
-    readonly property color modeColor: mode === "Staged" ? Theme.accent3 : mode === "Failed" ? Theme.red : Theme.accent2
-    // How strongly the mode shows; it breathes slowly while thinking.
+    // The mode's color by the theme's name for it, as the session gives it, like each of the harness's modes its own;
+    // accent2 if it gives none.
+    property string modeStyle: ""
+    readonly property color modeColor: modeStyle !== "" ? Theme[modeStyle] ?? Theme.color(modeStyle) : Theme.accent2
+    // Whether the mode breathes slowly, like the terminal's while its AI is thinking.
+    property bool modePulsing: false
+    // How strongly the mode shows, which changes as it breathes.
     property real pulse: 1
     // Outlined red while it holds a meta-command that couldn't be done, until it's changed.
     property bool rejected: false
@@ -68,7 +73,7 @@ TextArea {
     }
 
     SequentialAnimation on pulse {
-        running: input.mode === "Thinking"
+        running: input.modePulsing
         loops: Animation.Infinite
         onRunningChanged: if (!running) input.pulse = 1
         NumberAnimation { to: 0.4; duration: 3000; easing.type: Easing.InOutSine }

@@ -1,0 +1,126 @@
+import base64
+import json
+
+import ai.exchange
+import ai.llm
+
+
+# Asks one of OpenAI's or xAI's models, through the Responses API, and gives the answer's text. They link the pages they
+# draw on in their text.
+def ask(request, reply):
+    def content(message):
+        text, files = ai.exchange.split(message)
+        parts = []
+        for file in files:
+            url = f"data:{file['type']};base64,{base64.b64encode(file['data']).decode()}"
+            if file["type"].startswith("image/"):
+                parts.append({"type": "input_image", "image_url": url, "detail": "auto"})
+            else:
+                parts.append({"type": "input_file", "filename": file["name"], "file_data": url})
+        if not parts:
+            return text
+        return [*parts, {"type": "input_text", "text": text}] if text else parts
+
+    def conversation():
+        sent = []
+        for message in request.messages:
+            role = message["role"]
+            given = message.get("native")
+            asked = message.get("calls") or []
+            text = message.get("content", "")
+            if role == "tool":
+                sent += [
+                    {"type": "function_call_output", "call_id": result["id"], "output": result["content"]}
+                    for result in message["results"]
+                ]
+            elif (
+                role == "assistant"
+                and given
+                and (given["provider"], given["model"]) == (request.provider, request.model)
+            ):
+                sent += given["items"]
+            elif role == "assistant" and asked:
+                if text:
+                    sent.append({"role": "assistant", "content": text})
+                sent += [
+                    {
+                        "type": "function_call",
+                        "call_id": call["id"],
+                        "name": call["name"],
+                        "arguments": json.dumps(call["arguments"] or {}),
+                    }
+                    for call in asked
+                ]
+            else:
+                sent.append({"role": role, "content": content(message)})
+        return sent
+
+    arguments = {}
+    if request.effort:
+        arguments["reasoning"] = {"effort": request.effort}
+    offered = [
+        {
+            "type": "function",
+            "name": tool["name"],
+            "description": tool["description"],
+            "parameters": tool["parameters"],
+            "strict": False,
+        }
+        for tool in request.tools
+    ]
+    if request.search:
+        offered.append({"type": "web_search"})
+    if offered:
+        arguments["tools"] = offered
+    # A model goes on with its thinking after its calls only when it's sent back, which, as the answer isn't kept, has
+    # to come encrypted. xAI's models think without giving it.
+    if request.tools and request.provider == "openai":
+        arguments["include"] = ["reasoning.encrypted_content"]
+    stream = request.client.responses.create(
+        model=request.model,
+        input=[{"role": "system", "content": request.instructions}, *conversation()],
+        stream=True,
+        # It's sent the whole chat each time, so it needn't keep the answer.
+        store=False,
+        **arguments,
+    )
+    with stream:
+        for event in stream:
+            if request.stopped():
+                break
+            if event.type == "response.output_text.delta":
+                reply.take(event.delta)
+            # A search's query comes only once it's done. One that opens a page has none.
+            elif event.type == "response.output_item.added" and event.item.type == "web_search_call":
+                reply.after_search = True
+                request.searched("", False)
+            elif event.type == "response.output_item.done" and event.item.type == "web_search_call":
+                action = getattr(event.item, "action", None)
+                queries = getattr(action, "queries", None) or [""]
+                request.searched(getattr(action, "query", None) or queries[0], True)
+            elif event.type == "response.refusal.delta":
+                raise ai.llm.AIError("The request was declined.")
+            elif event.type == "response.failed":
+                problem = event.response.error.message if event.response.error else "the answer failed"
+                raise ai.llm.AIError(f"{request.source} returned an error: {problem}")
+            elif event.type in ("response.completed", "response.incomplete"):
+                if event.response.usage:
+                    request.spend(event.response.usage.total_tokens)
+                details = event.response.incomplete_details
+                if details and details.reason == "max_output_tokens":
+                    request.truncated()
+                output = [
+                    item
+                    for item in event.response.output
+                    if item.type in ("message", "function_call")
+                    or (item.type == "reasoning" and item.encrypted_content)
+                ]
+                items = [item.to_dict(mode="json") for item in output]
+                reply.native = {"provider": request.provider, "model": request.model, "items": items}
+                if event.type == "response.completed":
+                    reply.calls.extend(
+                        {"id": item.call_id, "name": item.name, "arguments": ai.exchange.parsed(item.arguments)}
+                        for item in output
+                        if item.type == "function_call"
+                    )
+    return reply.text()

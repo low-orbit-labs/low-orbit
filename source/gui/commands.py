@@ -11,6 +11,8 @@ COMMANDS = {
     "rename": ("/rename <name>", "Rename the tab"),
     "copy": ("/copy", "Copy the last output"),
     "stop": ("/stop", "Stop what's running, like the stop button"),
+    "model": ("/model [name]", "Pick the tab's model, or use the one named"),
+    "effort": ("/effort [level]", "Pick the effort the model puts in, or set it"),
 }
 
 
@@ -22,7 +24,7 @@ def name_span(text):
 
 
 # Meta-commands work the same in every app's tabs. What a tab holds is its session's, which gives clear, last_output,
-# notice, rename and kill for them.
+# notice, rename, kill, choice and popup for them.
 class Commands(PySide6.QtCore.QObject):
     def __init__(self, tabs, parent=None):
         super().__init__(parent)
@@ -61,6 +63,16 @@ class Commands(PySide6.QtCore.QObject):
         elif name == "stop":
             if not session.kill():
                 return "failed"
+        elif name == "model" and arguments:
+            if not session.choice.pick(" ".join(arguments)):
+                return "failed"
+        elif name == "effort" and arguments:
+            if arguments[0] not in session.choice.efforts:
+                return "failed"
+            session.choice.set_effort(arguments[0])
+        # With nothing given, the status bar's model picker, which has the efforts too.
+        elif name in ("model", "effort"):
+            session.popup.emit("model", "")
         # Or one of the app's own, like the chat's /retry, which its session runs with the text after the name, and says
         # whether it could.
         elif name in ("rename", "copy") or not session.command(name, text[1 + len(name) :].strip()):
@@ -68,8 +80,7 @@ class Commands(PySide6.QtCore.QObject):
         return "done"
 
 
-# Colors a meta-command's name green in the input box, like a shell command that exists, in every mode. A session that
-# colors the rest of its input, like the terminal's shell syntax, does that in highlight_input, which gets the line's
+# Colors a meta-command's name green in the input. A session colors the rest in highlight_input, which gets the line's
 # text and the whole input's.
 class Highlighter(PySide6.QtGui.QSyntaxHighlighter):
     def __init__(self, theme, parent=None):
@@ -96,9 +107,8 @@ class Highlighter(PySide6.QtGui.QSyntaxHighlighter):
         pass
 
 
-# Completes meta-commands on Tab, listing them when several fit, and offers a lone one as ghost text, in every mode. The
-# rest is left to the session's own completion, like the terminal's zsh, if it has one, even a meta-command's arguments,
-# which it may complete, like the file of the terminal's /cat.
+# Completes meta-commands on Tab, and offers a lone one as ghost text. The rest, even a meta-command's arguments, is
+# left to the session's own completion.
 class Completion(PySide6.QtCore.QObject):
     ghost_changed = PySide6.QtCore.Signal()
     options_changed = PySide6.QtCore.Signal()

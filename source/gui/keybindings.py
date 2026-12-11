@@ -11,6 +11,8 @@ ACTIONS = {
     "move_tab_right": ("Move tab right", ""),
     "switch_mode": ("Switch mode", "Shift+Tab"),
     "find": ("Find", "Ctrl+F"),
+    "zoom_in": ("Zoom in", "Ctrl+="),
+    "zoom_out": ("Zoom out", "Ctrl+-"),
     "settings": ("Open settings", ""),
 }
 
@@ -72,9 +74,8 @@ class Keybindings(PySide6.QtCore.QObject):
             for title, actions in SECTIONS.items()
         ]
 
-    # Keys taken from another action leave it unbound, since Qt runs neither of two shortcuts with the same keys, and a
-    # shortcut would take an edit's keys before the input box gets them. In the app's own bindings, a default is written
-    # out, or the shared binding would show through again.
+    # Keys taken from another action leave it unbound, since Qt runs neither of two shortcuts with the same keys. In the
+    # app's own bindings a default is written out, or the shared binding would show through.
     @PySide6.QtCore.Slot(str, str)
     def bind(self, action, keys):
         own = self._settings.overridden(f"keys.{action}")

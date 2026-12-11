@@ -10,9 +10,16 @@ Popup {
     padding: 4
     // Kept inside the window.
     margins: 8
+    // For the keyboard to go through its rows.
+    focus: true
     y: -height - 6
 
+    // Closes instead if it's open there already, as when its keys are pressed again.
     function openAbove(item) {
+        if (opened && parent === item) {
+            close();
+            return;
+        }
         parent = item;
         const center = item.mapToItem(null, item.width / 2, 0).x;
         x = center > item.Window.width / 2 ? item.width - width : 0;

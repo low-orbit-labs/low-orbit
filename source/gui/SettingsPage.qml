@@ -3,6 +3,9 @@ import QtQuick.Controls
 import QtQuick.Layouts
 
 PageView {
+    id: page
+    // The app's own section, if it has one, like the terminal's apps for /editor and /harness.
+    property url section
     title: "Settings"
 
     Section {
@@ -56,5 +59,11 @@ PageView {
                 onValueModified: Fonts.set_size(value)
             }
         }
+    }
+
+    Loader {
+        Layout.fillWidth: true
+        visible: item !== null
+        source: page.section
     }
 }

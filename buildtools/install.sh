@@ -15,6 +15,8 @@ app="$prefix/lib/$name"
 ln -sf "$app/$name" "$prefix/bin/$name"
 sed "s|^Exec=.*|Exec=$prefix/bin/$name|" "$app/assets/$name.desktop" > "$prefix/share/applications/$name.desktop"
 cp "$app/assets/icon.svg" "$prefix/share/icons/hicolor/scalable/apps/$name.svg"
+# A running desktop looks for new icons only when the theme's own folder changes, not the one the icon is in.
+touch "$prefix/share/icons/hicolor"
 
 echo "Installed $title to $app"
 # A shell finds the app by name once its bin is on PATH. Where it isn't, every new sh or zsh adds it, and so does the
@@ -30,6 +32,10 @@ case ":$PATH:" in *":$prefix/bin:"*) ;; *)
         }
     done ;;
 esac
-[ "$name" != low-orbit-terminal ] || command -v zsh > /dev/null || echo "$title needs zsh, which is not installed." >&2
+case "$name" in low-orbit-terminal | low-orbit-harness)
+    command -v zsh > /dev/null || echo "$title needs zsh, which is not installed." >&2 ;;
+esac
+[ "$name" != low-orbit-harness ] || command -v bwrap > /dev/null ||
+    echo "$title sandboxes its agent's commands with bubblewrap, which is not installed, so it asks before each one." >&2
 exit 0
 __ARCHIVE__

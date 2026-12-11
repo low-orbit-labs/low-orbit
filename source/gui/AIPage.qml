@@ -55,7 +55,8 @@ PageView {
                 id: row
                 required property var modelData
                 readonly property string provider: modelData.id
-                readonly property bool saved: AI.saved[provider] ?? false
+                readonly property string key: AI.keys[provider] ?? ""
+                readonly property bool saved: key !== ""
                 readonly property string problem: AI.problems[provider] ?? ""
                 Layout.fillWidth: true
                 spacing: 4
@@ -78,12 +79,20 @@ PageView {
                     }
 
                     TextField {
+                        id: keyField
                         Layout.fillWidth: true
                         echoMode: TextInput.Password
+                        text: row.key
                         onEditingFinished: {
-                            if (text !== "") {
+                            if (text !== row.key)
                                 AI.set_key(row.provider, text);
-                                clear();
+                        }
+
+                        // Typing breaks the binding, so a key saved or removed is put back in by hand.
+                        Connections {
+                            target: row
+                            function onKeyChanged() {
+                                keyField.text = row.key;
                             }
                         }
                     }

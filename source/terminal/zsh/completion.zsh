@@ -7,6 +7,8 @@
 
 PROMPT= RPROMPT= PS2=
 precmd_functions=() preexec_functions=()
+# Nothing it does belongs in the user's history.
+unset HISTFILE
 setopt no_beep
 (( $+functions[compdef] )) || { autoload -Uz compinit && compinit -i }
 zstyle ':completion:*' insert-tab false

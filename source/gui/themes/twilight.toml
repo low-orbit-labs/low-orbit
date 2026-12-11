@@ -1,0 +1,12 @@
+# Twilight: A cool blue-grey ground with darker chrome and gently desaturated signals.
+
+base = "#282c34"
+chrome = "#21252b"
+surface = "#323843"
+border = "#454c59"
+text = "#dde1e8"
+muted = "#a6aebb"
+accent = "#6cb0f5"
+accent2 = "#c5a3f0"
+accent3 = "#9ccc7a"
+ansi = ["#5c6370", "#e8727a", "#9ccc7a", "#f2cc6b", "#7ab7f0", "#c990e8", "#62c4cf", "#dde1e8"]

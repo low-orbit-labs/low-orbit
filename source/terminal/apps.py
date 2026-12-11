@@ -1,0 +1,117 @@
+import os
+import pathlib
+import shlex
+import shutil
+import sys
+import urllib.parse
+
+import PySide6.QtCore
+
+# The editors looked for, as their names and the commands they may have, in this order. With no editor set, it's the
+# first found.
+EDITORS = (("Zed", ("zed", "zeditor")), ("VS Code", ("code",)))
+# The harnesses looked for, by their desktop apps' commands. With none set, it's Low-Orbit's own.
+HARNESSES = {"claude-desktop": "Claude", "chatgpt": "Codex", "grok-build": "Grok Build"}
+# The harnesses that take a folder only by a link, by their programs' names, lowercased: the link, for the folder's
+# percent-encoded path. The rest take the folder itself.
+LINKS = {"claude-desktop": "claude://code/new?folder={}", "chatgpt": "codex://threads/new?path={}"}
+
+
+def start(program, folder):
+    return bool(program[0]) and PySide6.QtCore.QProcess.startDetached(program[0], program[1:], str(folder))[0]
+
+
+# A setting's program as its path, when it names one on PATH, like code; else as it's set.
+def resolved(program):
+    if program and "/" not in program:
+        return shutil.which(program) or program
+    return program
+
+
+# The apps that /editor and /harness open: the programs the settings name, as paths, or those found installed.
+class Apps(PySide6.QtCore.QObject):
+    changed = PySide6.QtCore.Signal()
+
+    def __init__(self, settings, parent=None):
+        super().__init__(parent)
+        self._settings = settings
+
+    @PySide6.QtCore.Property(str, notify=changed)
+    def editor(self):
+        return resolved(str(self._settings.get("editor", "")))
+
+    # The choices on the Settings page: those found installed, and the one set, if it's another.
+    @PySide6.QtCore.Property(list, notify=changed)
+    def editors(self):
+        found = [(name, shutil.which(command)) for name, commands in EDITORS for command in commands]
+        choices = [{"id": "", "name": "Automatic"}] + [
+            {"id": path, "name": f"{name} — {path}"} for name, path in found if path
+        ]
+        if self.editor not in [choice["id"] for choice in choices]:
+            choices.append({"id": self.editor, "name": self.editor})
+        return choices
+
+    @PySide6.QtCore.Slot(str)
+    def set_editor(self, editor):
+        self._settings.set("editor", editor or None)
+        self.changed.emit()
+
+    @PySide6.QtCore.Property(str, notify=changed)
+    def harness(self):
+        harness = str(self._settings.get("harness_app", ""))
+        return "" if harness == "low-orbit" else resolved(harness)
+
+    @property
+    def harness_name(self):
+        name = pathlib.Path(self.harness).name
+        return HARNESSES.get(name.lower(), name) if self.harness else "Low-Orbit"
+
+    @PySide6.QtCore.Property(list, notify=changed)
+    def harnesses(self):
+        found = [(name, shutil.which(command)) for command, name in HARNESSES.items()]
+        choices = [{"id": "", "name": "Low-Orbit"}] + [
+            {"id": path, "name": f"{name} — {path}"} for name, path in found if path
+        ]
+        if self.harness not in [choice["id"] for choice in choices]:
+            choices.append({"id": self.harness, "name": self.harness})
+        return choices
+
+    @PySide6.QtCore.Slot(str)
+    def set_harness(self, harness):
+        self._settings.set("harness_app", harness or None)
+        self.changed.emit()
+
+    # A program picked in a file dialog, as its path.
+    @PySide6.QtCore.Slot(PySide6.QtCore.QUrl, result=str)
+    def path(self, url):
+        return url.toLocalFile()
+
+    def open_editor(self, path):
+        # A file that isn't there yet is made when the editor saves it.
+        if not path.parent.is_dir():
+            return False
+        found = (shutil.which(command) for _, commands in EDITORS for command in commands)
+        program = self.editor or next((candidate for candidate in found if candidate), "")
+        return start([program, str(path)], path if path.is_dir() else path.parent)
+
+    # Claude asks each time whether to trust a folder its link gives it.
+    def open_harness(self, folder):
+        if not folder.is_dir():
+            return False
+        folder = folder.resolve()
+        if self.harness:
+            link = LINKS.get(pathlib.Path(self.harness).name.lower())
+            argument = link.format(urllib.parse.quote(str(folder), safe="")) if link else str(folder)
+            return start([self.harness, argument], folder)
+        # A built terminal has none of the harness's code, so it starts the installed harness. -P keeps the folder it
+        # starts in off the module path.
+        if "__compiled__" in globals():
+            return start(["low-orbit-harness", str(folder)], folder)
+        return start([sys.executable, "-P", "-m", "harness.main", str(folder)], folder)
+
+    # Low-Orbit's harness on a folder on another machine, logged in to with ssh's arguments.
+    def open_remote_harness(self, arguments, folder):
+        given = ["--ssh", shlex.join(arguments), os.path.normpath(folder)]
+        if "__compiled__" in globals():
+            return start(["low-orbit-harness", *given], pathlib.Path.home())
+        return start([sys.executable, "-P", "-m", "harness.main", *given], pathlib.Path.home())

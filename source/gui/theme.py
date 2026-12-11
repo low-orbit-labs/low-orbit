@@ -7,7 +7,7 @@ import PySide6.QtGui
 
 ANSI_NAMES = ("black", "red", "green", "yellow", "blue", "purple", "cyan", "white")
 FOLDERS = (pathlib.Path.home() / ".config" / "low-orbit" / "themes", pathlib.Path(__file__).parent / "themes")
-DEFAULT = "eclipse"
+DEFAULT = "penumbra"
 
 
 def load(name):
@@ -92,3 +92,6 @@ class Theme(PySide6.QtCore.QObject):
             return PySide6.QtGui.QColor(self._colors["ansi"][ANSI_NAMES.index(name)])
         value = self._colors.get(name)
         return PySide6.QtGui.QColor(value if isinstance(value, str) else name)
+
+    def ansi(self):
+        return [PySide6.QtGui.QColor(value) for value in self._colors["ansi"]]

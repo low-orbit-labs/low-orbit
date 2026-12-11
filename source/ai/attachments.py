@@ -1,3 +1,5 @@
+import pathlib
+
 import PySide6.QtCore
 import PySide6.QtGui
 
@@ -75,3 +77,80 @@ def prepare(name, data):
     if len(data) > TEXT_LIMIT:
         raise AttachmentError(f"{name} is too long to attach: text files can be up to 1 MB.")
     return "text/plain", text.encode()
+
+
+# Attachments, each with at least its name and type, as chips for a block or the input, each as {name, icon}.
+def chips(items):
+    return [{"name": item["name"], "icon": icon(item["type"])} for item in items]
+
+
+# The attachments for the next message. Keep gives each as its conversation keeps it, from its name, MIME type and data.
+class Pending(PySide6.QtCore.QObject):
+    changed = PySide6.QtCore.Signal()
+    # Why something couldn't be attached.
+    failed = PySide6.QtCore.Signal(str)
+
+    def __init__(self, keep, parent=None):
+        super().__init__(parent)
+        self._keep = keep
+        self.items = []
+
+    def add(self, name, data):
+        kind, data = prepare(name, data)
+        self.items.append(self._keep(name, kind, data))
+        self.changed.emit()
+
+    # Gives why it couldn't be attached, or None.
+    def add_file(self, path):
+        try:
+            if path.stat().st_size > FILE_LIMIT:
+                raise AttachmentError(f"{path.name} is too big to attach.")
+            self.add(path.name, path.read_bytes())
+        except OSError as error:
+            return f"Couldn't read {path.name}: {error.strerror}"
+        except AttachmentError as error:
+            return str(error)
+        return None
+
+    def attach(self, urls):
+        for url in urls:
+            url = PySide6.QtCore.QUrl(url)
+            if not url.isLocalFile():
+                self.failed.emit(f"Only files on this computer can be attached, not {url.toString()}")
+            elif (error := self.add_file(pathlib.Path(url.toLocalFile()))) is not None:
+                self.failed.emit(error)
+
+    # Attaches the files or the image copied, and gives whether there were any.
+    def paste(self):
+        copied = PySide6.QtGui.QGuiApplication.clipboard().mimeData()
+        files = [url for url in copied.urls() if url.isLocalFile()] if copied.hasUrls() else []
+        if files:
+            self.attach(files)
+            return True
+        if not copied.hasImage() or copied.hasText():
+            return False
+        encoded = PySide6.QtCore.QByteArray()
+        output = PySide6.QtCore.QBuffer(encoded)
+        output.open(PySide6.QtCore.QIODevice.OpenModeFlag.WriteOnly)
+        PySide6.QtGui.QImage(copied.imageData()).save(output, "PNG")
+        try:
+            self.add("Pasted image.png", bytes(encoded.data()))
+        except AttachmentError as error:
+            self.failed.emit(str(error))
+        return True
+
+    def detach(self, index):
+        if 0 <= index < len(self.items):
+            del self.items[index]
+            self.changed.emit()
+
+    def take(self):
+        items, self.items = self.items, []
+        if items:
+            self.changed.emit()
+        return items
+
+    def put_back(self, items):
+        if items:
+            self.items = [*items, *self.items]
+            self.changed.emit()

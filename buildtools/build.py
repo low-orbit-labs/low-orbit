@@ -1,3 +1,4 @@
+import argparse
 import importlib.metadata
 import pathlib
 import re
@@ -17,10 +18,11 @@ APPS = {
             "terminal/toolchains.toml": "terminal/toolchains.toml",
             "terminal/Starship-ISC.txt": "terminal/Starship-ISC.txt",
         },
-        {"terminal/zsh": "terminal/zsh"},
+        {"terminal/zsh": "terminal/zsh", "shell/zsh": "shell/zsh"},
         ["terminal/Starship-ISC.txt"],
     ),
     "chat": ("Low-Orbit Chat", {}, {}, []),
+    "harness": ("Low-Orbit Harness", {}, {"shell/zsh": "shell/zsh"}, []),
 }
 # Where the source is. The notices point to it as it was at the commit an installer was built from.
 REPOSITORY = "https://gitlab.com/dustin_lee/low-orbit"
@@ -36,9 +38,11 @@ PACKAGE_NOTICES = {
 QT = {"pyside6", "pyside6-addons", "pyside6-essentials", "pyside6-pdf", "pyside6-webengine", "shiboken6"}
 
 
-# Builds the app named first on the command line, or else the terminal, as an installer in build.
+# Builds the app named on the command line as an installer in build.
 def main():
-    app = sys.argv[1] if len(sys.argv) > 1 else "terminal"
+    parser = argparse.ArgumentParser()
+    parser.add_argument("app", choices=APPS)
+    app = parser.parse_args().app
     title, own_data, own_folders, own_notices = APPS[app]
     name = f"low-orbit-{app}"
     project = pathlib.Path(__file__).parent.parent
@@ -64,8 +68,10 @@ def main():
             "--noinclude-custom-mode=pygments:bytecode",
             # The font and symbols that LaTeX is typeset with.
             "--include-package-data=ziamath",
+            # It finds its font through ziamath.fonts, which it imports by name, which Nuitka can't follow.
+            "--include-package=ziamath",
             "--include-package-data=latex2mathml",
-            "--noinclude-data-files=terminal/zsh/.zcompdump",
+            "--noinclude-data-files=shell/zsh/.zcompdump",
             f"--output-dir={project / 'build'}",
             f"--output-folder-name={app}",
             f"--output-filename={name}",

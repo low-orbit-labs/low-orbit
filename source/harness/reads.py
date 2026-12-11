@@ -1,0 +1,160 @@
+import re
+import shlex
+
+# Commands that only read, which run in Auto mode without being checked, each with the options that would make it do
+# more. Git's are by subcommand. Sed only prints lines, as sed -n 1,20p does, and uniq only reads what's piped to it.
+CLEARED = {
+    "[": (),
+    "basename": (),
+    "cat": (),
+    "cd": (),
+    "cmp": (),
+    "column": (),
+    "comm": (),
+    "cut": (),
+    "date": ("-s", "--set"),
+    "df": (),
+    "diff": (),
+    "dirname": (),
+    "du": (),
+    "echo": (),
+    "false": (),
+    "fd": ("-x", "-X", "--exec", "--exec-batch"),
+    "file": ("-C", "--compile"),
+    "find": ("-delete", "-exec", "-execdir", "-ok", "-okdir", "-fls", "-fprint", "-fprint0", "-fprintf"),
+    "grep": (),
+    "head": (),
+    "id": (),
+    "jq": (),
+    "ls": (),
+    "md5sum": (),
+    "nl": (),
+    "nproc": (),
+    "od": (),
+    "paste": (),
+    "printf": (),
+    "ps": (),
+    "pwd": (),
+    "readlink": (),
+    "realpath": (),
+    "rev": (),
+    "rg": ("--pre",),
+    "sed": (),
+    "seq": (),
+    "sha1sum": (),
+    "sha256sum": (),
+    "sort": ("-o", "--output", "--compress-program"),
+    "stat": (),
+    "tac": (),
+    "tail": (),
+    "test": (),
+    "tr": (),
+    "tree": ("-o",),
+    "true": (),
+    "type": (),
+    "uname": (),
+    "uniq": (),
+    "wc": (),
+    "which": (),
+    "whoami": (),
+    "git blame": (),
+    "git describe": (),
+    "git diff": ("--output", "--ext-diff"),
+    "git grep": ("-O", "--open-files-in-pager"),
+    "git log": ("--output", "--ext-diff"),
+    "git ls-files": (),
+    "git rev-parse": (),
+    "git shortlog": (),
+    "git show": ("--output", "--ext-diff"),
+    "git status": (),
+}
+# What joins commands, what redirects one, and the characters of both.
+JOINS = ("|", "|&", "||", "&&", ";")
+REDIRECTS = (">", ">>", "&>", "&>>", ">&", "<")
+PUNCTUATION = set("();<>|&")
+
+
+# Whether a command runs only commands that read: each is cleared and given none of the options that would make it do
+# more, and nothing is written but to /dev/null.
+def cleared(command):
+    # What the shell reads as more than text: what isn't quoted, and $ in double quotes.
+    def live():
+        found, quote, escaped = [], "", False
+        for char in command:
+            if escaped:
+                escaped = False
+            elif char == "\\" and quote != "'":
+                escaped = True
+            elif quote == "'":
+                quote = "" if char == "'" else quote
+            elif char in "'\"" and quote in ("", char):
+                quote = "" if quote else char
+            elif not quote or char == "$":
+                found.append(char)
+        return found
+
+    # The words of each command joined, or None when they can't be told apart or something is written to a file.
+    def split():
+        lexer = shlex.shlex(command, posix=True, punctuation_chars=True)
+        lexer.whitespace_split = True
+        lexer.commenters = ""
+        try:
+            tokens = iter(list(lexer))
+        except ValueError:
+            return None
+        commands = [[]]
+        for token in tokens:
+            if token in JOINS:
+                commands.append([])
+            elif token in REDIRECTS:
+                target = next(tokens, "")
+                if commands[-1] and commands[-1][-1].isdigit():
+                    commands[-1].pop()
+                if token == "<":
+                    if not target or set(target) <= PUNCTUATION:
+                        return None
+                elif target != "/dev/null" and not (token == ">&" and target.isdigit()):
+                    return None
+            elif set(token) <= PUNCTUATION:
+                return None
+            else:
+                commands[-1].append(token)
+        return commands
+
+    # Whether a command, as its words, is cleared.
+    def reads(words):
+        # Whether a word gives an option. Long options may be shortened, and short ones given together.
+        def gives(word, option):
+            if option.startswith("--"):
+                spelled = word[2:].partition("=")[0]
+                return word.startswith("--") and bool(spelled) and option[2:].startswith(spelled)
+            if len(option) == 2:
+                return bool(re.match(r"-[^-]", word)) and option[1] in word[1:]
+            return word == option
+
+        if words[:2] == ["git", "--no-pager"]:
+            words = ["git", *words[2:]]
+        name = " ".join(words[:2]) if words[0] == "git" else words[0]
+        if name not in CLEARED:
+            return False
+        given = words[len(name.split()) :]
+        # A glob or a variable could become an option, as a file named -delete does for find.
+        if (CLEARED[name] or name in ("sed", "uniq")) and risky:
+            return False
+        if name == "sed":
+            return (
+                given[:1] == ["-n"]
+                and len(given) > 1
+                and bool(re.fullmatch(r"(\d+|\$)(,(\d+|\$))?p", given[1]))
+                and not any(word.startswith("-") for word in given[2:])
+            )
+        if name == "uniq":
+            return all(word.startswith("-") for word in given)
+        return not any(gives(word, option) for word in given for option in CLEARED[name])
+
+    # Substitutions, and anything over more than a line, are checked.
+    if not isinstance(command, str) or "\n" in command or re.search(r"\$[({\[]|`", command):
+        return False
+    risky = bool(set(live()) & set("$*?[{^#"))
+    commands = split()
+    return commands is not None and any(commands) and all(reads(words) for words in commands if words)

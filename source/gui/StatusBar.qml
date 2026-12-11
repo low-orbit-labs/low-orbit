@@ -9,14 +9,16 @@ ToolBar {
     // with one, like the chat.
     property var choice: null
     property var assistantChoice: null
-    // The app's own popups, if it has them, which its segments open, like the terminal's file explorer. Given the bar,
-    // to read its status, put text in the input, run a command or open a tab, they open one with open(action, segment,
-    // query).
+    // The app's own popups, which its segments open with open(action, segment, query). They're given the bar.
     property url popups
+    // The tab's input box, which an app's popup can open above, like the harness's /btw answer.
+    property Item input: null
     signal openPage(string kind)
     signal runCommand(string command)
     signal insertText(string text)
     signal openTab(url target)
+    // One of its popups closed, like after something in it was picked, for the tab to give its input the keys back.
+    signal popupClosed()
     position: ToolBar.Footer
     leftPadding: 8
     rightPadding: 8
@@ -91,16 +93,25 @@ ToolBar {
                 }
             }
         }
+        // One that no segment opens, like the terminal's /ssh, opens above the bar's left end.
+        appPopups.item?.open(action, bar, query ?? "");
     }
 
     ModelPicker {
         id: picker
         onOpenPage: kind => bar.openPage(kind)
+        onClosed: bar.popupClosed()
     }
 
     Loader {
         id: appPopups
         Component.onCompleted: if (bar.popups.toString() !== "") setSource(bar.popups, { bar: bar })
+        onLoaded: {
+            for (const each of item.data) {
+                if (each instanceof Popup)
+                    each.closed.connect(bar.popupClosed);
+            }
+        }
     }
 
     RowLayout {

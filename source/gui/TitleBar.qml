@@ -5,13 +5,15 @@ import QtQuick.Controls
 import QtQuick.Layouts
 import QtQuick.VectorImage
 
-// The window draws its own frame, so this is its title bar: the logo, the search button, the gear menu and the window's
-// buttons.
+// The window draws its own frame, so this is its title bar: the logo, what the current tab works in, the search button,
+// the gear menu and the window's buttons.
 Rectangle {
     id: titleBar
     required property url logo
     // Whether the current tab has text to find, which pages, like Settings, don't.
     property bool findable: false
+    // What the current tab works in, like the harness's folder, shown in the middle; empty for nothing.
+    property string location: ""
     // The window's buttons, which the find bar drops from.
     readonly property alias windowButtons: buttons
     signal openPage(string kind)
@@ -58,6 +60,17 @@ Rectangle {
         source: titleBar.logo
         fillMode: VectorImage.PreserveAspectFit
         preferredRendererType: VectorImage.CurveRenderer
+    }
+
+    // Kept clear of the buttons on both sides, so it stays in the middle; a long one loses its middle.
+    Label {
+        anchors.centerIn: parent
+        width: Math.min(implicitWidth, parent.width - 2 * (buttons.width + 16))
+        visible: titleBar.location !== ""
+        text: titleBar.location
+        color: Theme.muted
+        elide: Text.ElideMiddle
+        horizontalAlignment: Text.AlignHCenter
     }
 
     RowLayout {

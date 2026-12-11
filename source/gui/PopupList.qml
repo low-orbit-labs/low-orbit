@@ -2,11 +2,8 @@ import QtQuick
 import QtQuick.Controls
 import QtQuick.Layouts
 
-// The rows of a status bar popup, as status.py's popup_row makes them: headings, notes, and items to click, each item
-// with its icon, or a check if it's the one chosen, and in bold and color if it's the current one. An item can have
-// buttons too, each {name, icon, tip}, shown while hovering over it, and its icon can be one, {name, tip}, like a pinned
-// chat's, which unpins it. An item or button with confirm, {text, button}, like one that deletes, asks first in a
-// ConfirmDialog.
+// The rows of a status bar popup, as status.py's popup_row makes them. An item can have buttons, each {name, icon,
+// tip}, and one with confirm, {text, button}, asks first.
 ListView {
     id: list
     property var rows: []
@@ -26,12 +23,56 @@ ListView {
     boundsBehavior: Flickable.StopAtBounds
     ScrollBar.vertical: ScrollBar {}
     Component.onCompleted: model = rows
+    // What Up from the first item goes to, like a search field over the list.
+    property Item above
+    // With the keyboard, which it has in a popup unless something else there takes it, like a search field: the first
+    // item is current, Up and Down go between items, the current one stands out as hovering does, and Enter picks it.
+    // In a tree, Right opens the current folder, Left closes it, and Tab does either.
+    focus: true
+    keyNavigationEnabled: false
+    onActiveFocusChanged: {
+        if (activeFocus && rows[currentIndex]?.kind !== "item") {
+            currentIndex = -1;
+            step(1);
+        }
+    }
+    Keys.onUpPressed: if (!step(-1) && above) above.forceActiveFocus()
+    Keys.onDownPressed: step(1)
+    Keys.onLeftPressed: if (tree && rows[currentIndex]?.expanded === true) toggled(rows[currentIndex])
+    Keys.onRightPressed: if (tree && rows[currentIndex]?.expanded === false) toggled(rows[currentIndex])
+    Keys.onTabPressed: event => {
+        if (tree && typeof rows[currentIndex]?.expanded === "boolean")
+            toggled(rows[currentIndex]);
+        event.accepted = tree;
+    }
+    Keys.onReturnPressed: if (rows[currentIndex]?.kind === "item") pick(rows[currentIndex])
+    Keys.onEnterPressed: if (rows[currentIndex]?.kind === "item") pick(rows[currentIndex])
 
-    // Set here rather than bound, so new rows, like when a folder in a tree opens, keep the scroll where it was instead
-    // of going back to the top.
+    function step(by) {
+        for (let index = currentIndex + by; index >= 0 && index < rows.length; index += by) {
+            if (rows[index].kind === "item") {
+                currentIndex = index;
+                positionViewAtIndex(index, ListView.Contain);
+                return true;
+            }
+        }
+        return false;
+    }
+
+    function pick(data) {
+        if (data.confirm)
+            confirmation.ask(data.confirm, () => list.picked(data));
+        else
+            list.picked(data);
+    }
+
+    // Set here rather than bound, so new rows, like when a folder in a tree opens, keep the scroll and the current
+    // item where they were instead of going back to the top.
     onRowsChanged: {
         const y = contentY;
+        const current = currentIndex;
         model = rows;
+        currentIndex = current < rows.length ? current : -1;
         forceLayout();
         contentY = Math.max(originY, Math.min(y, originY + contentHeight - height));
     }
@@ -57,8 +98,8 @@ ListView {
         height: isItem ? list.rowHeight : implicitHeight
         // The text follows the icon, unless an item in a tree has none, like the top folder.
         leftPadding: !isItem ? lead : list.tree && modelData.icon === "" ? iconX : iconX + 20
-        // Clear of the buttons while they show.
-        rightPadding: 8 + (buttons.visible ? buttons.width : 0)
+        // Clear of the buttons while they show, and of its detail.
+        rightPadding: 8 + (buttons.visible ? buttons.width : 0) + (detail.visible ? detail.implicitWidth + 12 : 0)
         topPadding: 4
         bottomPadding: 4
         verticalAlignment: Text.AlignVCenter
@@ -71,7 +112,7 @@ ListView {
 
         background: Rectangle {
             radius: 8
-            color: row.isItem && (hover.hovered || row.modelData.chosen) ? list.raisedColor : "transparent"
+            color: row.isItem && (hover.hovered || row.modelData.chosen || row.ListView.isCurrentItem && list.activeFocus) ? list.raisedColor : "transparent"
         }
 
         // Codicons' triangle-down when open and triangle-right when closed.
@@ -125,11 +166,21 @@ ListView {
                     list.toggled(data);
                 else if (iconHover.hovered)
                     list.acted(data, data.icon_button.name);
-                else if (data.confirm)
-                    confirmation.ask(data.confirm, () => list.picked(data));
                 else
-                    list.picked(data);
+                    list.pick(data);
             }
+        }
+
+        // An item's detail, if it has one, muted at its right end, like how long a command has run; left of its buttons
+        // while they show.
+        Label {
+            id: detail
+            anchors.right: buttons.visible ? buttons.left : parent.right
+            anchors.rightMargin: buttons.visible ? 6 : 8
+            anchors.verticalCenter: parent.verticalCenter
+            visible: row.isItem && (row.modelData.detail ?? "") !== ""
+            text: row.modelData.detail ?? ""
+            color: Theme.muted
         }
 
         Row {

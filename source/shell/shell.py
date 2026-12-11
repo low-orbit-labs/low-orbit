@@ -1,4 +1,5 @@
 import collections
+import contextlib
 import os
 import pathlib
 import re
@@ -8,6 +9,18 @@ import urllib.parse
 import ptyprocess
 import PySide6.QtCore
 
+# The shell integration, which zsh starts from: it marks where each command's output starts and ends, and the folder.
+INTEGRATION = pathlib.Path(__file__).parent / "zsh"
+
+
+# The environment that starts zsh from the integration, which loads the user's own startup files from where they were.
+def environment():
+    return os.environ | {
+        "TERM": "xterm-256color",
+        "ZDOTDIR": str(INTEGRATION),
+        "LOW_ORBIT_ZDOTDIR": os.environ.get("ZDOTDIR", ""),
+    }
+
 
 class Shell(PySide6.QtCore.QObject):
     started = PySide6.QtCore.Signal()
@@ -15,16 +28,21 @@ class Shell(PySide6.QtCore.QObject):
     finished = PySide6.QtCore.Signal(int)
     moved = PySide6.QtCore.Signal(str)
     exited = PySide6.QtCore.Signal()
+    # The machine zsh went to, as user@host, by /ssh's command, or "" once it's back on this one.
+    remote_changed = PySide6.QtCore.Signal(str)
 
-    def __init__(self, directory, parent=None):
+    # Wrap, if it's given, turns zsh's command line into the one that starts it, like a sandbox's.
+    def __init__(self, directory, parent=None, wrap=None):
         super().__init__(parent)
-        environment = os.environ | {
-            "TERM": "xterm-256color",
-            # zsh reads its startup files from the integration, which loads the user's own from here.
-            "ZDOTDIR": str(pathlib.Path(__file__).parent / "zsh"),
-            "LOW_ORBIT_ZDOTDIR": os.environ.get("ZDOTDIR", ""),
-        }
-        self._process = ptyprocess.PtyProcess.spawn(["zsh"], cwd=directory, env=environment)
+        program = wrap(["zsh"]) if wrap is not None else ["zsh"]
+        self._process = ptyprocess.PtyProcess.spawn(program, cwd=directory, env=environment())
+        # zsh's own process group, which is in the foreground at its prompt; None until its first, since the process
+        # started may only wrap zsh, like a sandbox does, and isn't to be interrupted.
+        self._group = None
+        self._remote = ""
+        # What it printed before its first prompt, the last of it, like why a login over ssh failed.
+        self.before = b""
+        self._prompted = False
         self._running = False
         self._unread = b""
         # Commands wait until zsh is at its prompt: one typed while another runs would be echoed into its output.
@@ -52,10 +70,16 @@ class Shell(PySide6.QtCore.QObject):
         self._process.setwinsize(rows, columns)
 
     def kill(self):
+        # On another machine, the program in this one's foreground is ssh, and killing it would end the connection.
+        if self._remote:
+            self.write("\x03")
+            return
+        if self._group is None:
+            return
         try:
             group = os.tcgetpgrp(self._process.fd)
             # zsh itself is in the foreground when it runs a command of its own, like a loop, and an interrupt stops it.
-            if group != self._process.pid:
+            if group != self._group:
                 # Signal 0 only checks that the job can be signaled.
                 os.killpg(group, 0)
         except PermissionError:
@@ -64,8 +88,8 @@ class Shell(PySide6.QtCore.QObject):
         except OSError:
             return
         # zsh is interrupted first, so it can't start the line's next command once this one is killed.
-        os.kill(self._process.pid, signal.SIGINT)
-        if group != self._process.pid:
+        os.killpg(self._group, signal.SIGINT)
+        if group != self._group:
             try:
                 os.killpg(group, signal.SIGKILL)
             except ProcessLookupError:
@@ -78,8 +102,9 @@ class Shell(PySide6.QtCore.QObject):
             pids = [int(name) for name in os.listdir("/proc") if name.isdigit()]
         except OSError:
             return []
-        # zsh itself is in the foreground when it runs a command of its own, like a loop.
-        if group == self._process.pid:
+        # zsh itself is in the foreground when it runs a command of its own, like a loop. On another machine, only ssh
+        # is to be seen.
+        if self._group is None or group == self._group or self._remote:
             return []
         programs = []
         for pid in pids:
@@ -96,6 +121,11 @@ class Shell(PySide6.QtCore.QObject):
                 programs.append((name, [os.fsdecode(part) for part in command_line.removesuffix(b"\0").split(b"\0")]))
         return programs
 
+    # How the process ended, once it has: its exit status, or None if a signal ended it.
+    @property
+    def status(self):
+        return self._process.exitstatus
+
     def close(self):
         self._notifier.setEnabled(False)
         self._process.close()
@@ -104,6 +134,8 @@ class Shell(PySide6.QtCore.QObject):
         def pass_on(chunk):
             if self._running and chunk:
                 self.output.emit(chunk)
+            elif not self._prompted:
+                self.before = (self.before + chunk)[-16384:]
 
         try:
             data = self._unread + self._process.read(65536)
@@ -122,21 +154,33 @@ class Shell(PySide6.QtCore.QObject):
             self._unread = b""
 
         position = 0
-        for mark in re.finditer(rb"\x1b\]133;(?:C|D;(\d+))\x07|\x1b\]7;file://[^/\x07]*([^\x07]*)\x07", data):
+        marks = rb"\x1b\]133;(?:C|D;(\d+)(?:;aid=([^\x07]*))?)\x07|\x1b\]7;file://[^/\x07]*([^\x07]*)\x07"
+        for mark in re.finditer(marks, data):
             pass_on(data[position : mark.start()])
             position = mark.end()
-            if mark[2] is not None:
-                if mark[2]:
-                    self.moved.emit(os.fsdecode(urllib.parse.unquote_to_bytes(mark[2])))
+            if mark[3] is not None:
+                if mark[3]:
+                    self.moved.emit(os.fsdecode(urllib.parse.unquote_to_bytes(mark[3])))
             elif mark[1] is None:
                 if not self._running:
                     self._running = True
                     self.started.emit()
             else:
-                # zsh is at its prompt, which it also marks once when it starts.
+                # zsh is at its prompt, which it also marks once when it starts. The mark names the machine only when
+                # it's another; the first from there ends /ssh's command, which did all it was meant to.
+                status = int(mark[1])
+                remote = os.fsdecode(mark[2] or b"")
+                if remote != self._remote:
+                    status = 0 if remote else status
+                    self._remote = remote
+                    self.remote_changed.emit(remote)
                 if self._running:
                     self._running = False
-                    self.finished.emit(int(mark[1]))
+                    self.finished.emit(status)
                 self._at_prompt = True
+                self._prompted = True
+                if not self._remote:
+                    with contextlib.suppress(OSError):
+                        self._group = os.tcgetpgrp(self._process.fd)
                 self._send_command()
         pass_on(data[position:])

@@ -1,51 +1,36 @@
+import collections
 import html
 import itertools
+import re
+import socket
+import urllib.parse
 
 import pyte
-
-import gui.theme
 
 # The private modes by which programs like vim switch to a screen of their own, and back when they quit.
 ALTERNATE_SCREEN = {47, 1047, 1049}
 
+# A link a program prints, by OSC 8, which lasts until it prints one to nothing.
+LINK = re.compile(rb"\x1b\]8;[^;\x07\x1b]*;([^\x07\x1b]*)(?:\x07|\x1b\\)")
+# A web address printed as text, without the punctuation of the sentence it ends or a bracket it's in.
+URL = re.compile(r"https?://(?:[^\s<>\"'`()]|\([^\s<>\"'`()]*\))+(?<![.,;:!?])")
+
+# A cell as pyte has it, and the link it's part of.
+Cell = collections.namedtuple(
+    "Cell", (*pyte.screens.Char._fields, "link"), defaults=(*pyte.screens.Char._field_defaults.values(), "")
+)
+
 
 def palette(theme):
-    colors = {"foreground": theme.color("text").name(), "background": theme.color("surface").name()}
+    colors = {
+        "foreground": theme.color("text").name(),
+        "background": theme.color("surface").name(),
+        "link": theme.color("accent").name(),
+    }
     pyte_names = ("black", "red", "green", "brown", "blue", "magenta", "cyan", "white")
-    for name, theme_name in zip(pyte_names, gui.theme.ANSI_NAMES):
-        colors[name] = colors["bright" + name] = theme.color(theme_name).name()
+    for name, color in zip(pyte_names, theme.ansi()):
+        colors[name] = colors["bright" + name] = color.name()
     return colors
-
-
-# A file's text shown as output is, with the runs that gui.code.file_colors gives it in the theme's colors. Tabs are
-# expanded as a terminal shows them only once it's colored, since some languages, like make's, are known by their tabs.
-def file_html(text, runs, theme):
-    def expand(part):
-        nonlocal column
-        lines = part.split("\n")
-        for index, line in enumerate(lines):
-            if index:
-                column = 0
-            if "\t" in line:
-                line = (" " * column + line).expandtabs(8)[column:]
-            column += len(line)
-            lines[index] = html.escape(line)
-        return "<br>".join(lines)
-
-    # Blank lines at the end aren't shown, as a command's aren't.
-    text = text.rstrip("\n")
-    column = 0
-    colors = {}
-    pieces = []
-    position = 0
-    for start, end, name in runs:
-        if name not in colors:
-            colors[name] = theme.color(name).name()
-        pieces.append(expand(text[position:start]))
-        pieces.append(f'<span style="color: {colors[name]}">{expand(text[start:end])}</span>')
-        position = end
-    pieces.append(expand(text[position:]))
-    return '<div style="white-space: pre-wrap">' + "".join(pieces) + "</div>" if text else ""
 
 
 class Output(pyte.Screen):
@@ -57,6 +42,7 @@ class Output(pyte.Screen):
         self._scrolled = []
         # The output's own lines while a program shows its own screen.
         self._main = None
+        self._unread = b""
 
     @property
     def application_keys(self):
@@ -66,8 +52,35 @@ class Output(pyte.Screen):
     def alternate(self):
         return self._main is not None
 
+    @property
+    def default_char(self):
+        return Cell(*super().default_char)
+
+    def reset(self):
+        super().reset()
+        # pyte's cursor starts with its own kind of cell.
+        self.cursor.attrs = self.default_char
+
     def feed(self, data):
-        self._stream.feed(data)
+        def follow(link):
+            # ls --hyperlink names this machine in a file's link, which opens here only without it.
+            url = urllib.parse.urlsplit(link.decode(errors="replace"))
+            if url.scheme == "file" and url.hostname in (socket.gethostname().lower(), "localhost"):
+                url = url._replace(netloc="")
+            self.cursor.attrs = self.cursor.attrs._replace(link=url.geturl())
+
+        data = self._unread + data
+        # A link can be split between reads, so what may be the start of one waits for the next.
+        start = data.rfind(b"\x1b]8;")
+        if start == -1 or re.search(rb"\x07|\x1b\\", data[start:]):
+            start = next((len(data) - n for n in (3, 2, 1) if data.endswith(b"\x1b]8;"[:n])), len(data))
+        data, self._unread = data[:start], data[start:]
+        position = 0
+        for link in LINK.finditer(data):
+            self._stream.feed(data[position : link.start()])
+            position = link.end()
+            follow(link[1])
+        self._stream.feed(data[position:])
 
     def html(self, cursor=False):
         lines = [
@@ -110,7 +123,10 @@ class Output(pyte.Screen):
     # others, such as to ask how keys are reported, which pyte doesn't support, so they're ignored.
     def select_graphic_rendition(self, *attrs, private=False):
         if not private:
+            # A link lasts until the program ends it, whatever colors it changes.
+            link = self.cursor.attrs.link
             super().select_graphic_rendition(*attrs)
+            self.cursor.attrs = self.cursor.attrs._replace(link=link)
 
     def report_device_status(self, mode, private=False):
         if not private:
@@ -122,14 +138,28 @@ class Output(pyte.Screen):
 
     def _line_html(self, line, cursor=None):
         def style_of(cell):
-            return cell.fg, cell.bg, cell.bold, cell.italics, cell.underscore, cell.strikethrough, cell.reverse
+            return (
+                cell.fg,
+                cell.bg,
+                cell.bold,
+                cell.italics,
+                cell.underscore,
+                cell.strikethrough,
+                cell.reverse,
+                cell.link,
+            )
 
         def span(style, text):
             def color(name):
                 # Colors past the sixteen come as hex codes.
                 return self._colors.get(name, "#" + name)
 
-            foreground, background, bold, italics, underscore, strikethrough, reverse = style
+            foreground, background, bold, italics, underscore, strikethrough, reverse, link = style
+            # A link is underlined, in the color of links unless the program gave it one.
+            if link:
+                underscore = True
+                if foreground == "default":
+                    foreground = "link"
             if reverse:
                 foreground, background = (
                     "background" if background == "default" else background,
@@ -150,6 +180,12 @@ class Output(pyte.Screen):
             text = html.escape(text)
             return f'<span style="{"; ".join(css)}">{text}</span>' if css else text
 
+        def linked(link, cells):
+            text = "".join(
+                span(style, "".join(cell.data for cell in run)) for style, run in itertools.groupby(cells, style_of)
+            )
+            return f'<a href="{html.escape(link)}">{text}</a>' if link else text
+
         cells = [line[x] for x in range(self.columns)]
         if cursor is not None:
             # The cursor shows as a reversed cell. After the last column, it waits on it.
@@ -158,6 +194,11 @@ class Output(pyte.Screen):
         # Blank cells at the end of a line are the screen's, not the output's.
         while cells and cells[-1].data in (" ", "") and cells[-1].bg == "default" and not cells[-1].reverse:
             cells.pop()
-        return "".join(
-            span(style, "".join(cell.data for cell in run)) for style, run in itertools.groupby(cells, style_of)
-        )
+        text = "".join(cell.data for cell in cells)
+        # The cell each character of the text is in; a wide one's second cell has none.
+        owners = [x for x, cell in enumerate(cells) for _ in cell.data]
+        for url in URL.finditer(text):
+            for x in range(owners[url.start()], owners[url.end() - 1] + 1):
+                if not cells[x].link:
+                    cells[x] = cells[x]._replace(link=url[0])
+        return "".join(linked(link, run) for link, run in itertools.groupby(cells, lambda cell: cell.link))

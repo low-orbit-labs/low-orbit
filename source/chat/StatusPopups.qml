@@ -15,9 +15,8 @@ Item {
             chatSearch.text = query;
     }
 
-    // The saved chats, the pinned first, with the tab's own in bold; one picked opens in a new tab, or its tab if it's
-    // open. Their buttons pin and delete them, and the last row deletes all but the pinned. Typing finds chats by what's
-    // in them, and Enter opens the first found.
+    // The saved chats, pinned first; one picked opens in a new tab, or its own if it's open. Typing finds chats by
+    // what's in them.
     StatusPopup {
         id: chatList
         focus: true
@@ -28,6 +27,7 @@ Item {
             id: chatSearch
             Layout.fillWidth: true
             Layout.bottomMargin: 4
+            KeyNavigation.down: chatRows
             onAccepted: {
                 const first = chatRows.rows.find(row => row.target);
                 if (first) {
@@ -39,6 +39,7 @@ Item {
 
         PopupList {
             id: chatRows
+            above: chatSearch
             rows: {
                 if (!chatList.visible)
                     return [];

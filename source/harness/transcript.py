@@ -1,0 +1,228 @@
+import base64
+import re
+
+import harness.tools
+
+# Each kind of call's icon on its line in a reply: Codicons' file, folder, search and edit; commands have the
+# terminal's, and subagents their own.
+CALL_ICONS = {
+    "read_file": "\uea7b",
+    "list_files": "\uea83",
+    "search_files": "\uea6d",
+    "write_file": "\uea73",
+    "edit_file": "\uea73",
+}
+SUBAGENT_ICON = "\uea7e"
+# Codicons' terminal, for a command.
+TERMINAL_ICON = ""
+# The most lines of a call's details shown.
+DETAIL_LINES = 60
+# What the model is told of a command's output at most: its start and end, without what's between.
+OUTPUT_HEAD = 10_000
+OUTPUT_TAIL = 20_000
+ANSI = re.compile(rb"\x1b\[[0-?]*[ -/]*[@-~]|\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)|\x1b[@-Z\\-_]")
+
+
+def fenced(text, language=""):
+    longest = max((len(run) for run in re.findall(r"`+", text)), default=0)
+    fence = "`" * max(3, longest + 1)
+    return f"{fence}{language}\n{text}\n{fence}"
+
+
+# The text files among those given, each under its name, for where files can't be attached.
+def attached_text(files, most=4000):
+    texts = []
+    for file in files:
+        if file.get("type") == "text/plain":
+            texts.append(f"{file['name']}:\n{base64.b64decode(file['data']).decode(errors='replace')[:most]}")
+    return "\n\n".join(texts)
+
+
+# Text as a file given to the agent with a note.
+def text_file(name, text):
+    return {"name": name, "type": "text/plain", "data": base64.b64encode(text.encode()).decode()}
+
+
+# What a command printed, as text, without its colors, and with only what was last written over a line.
+def plain(data):
+    text = ANSI.sub(b"", data).decode(errors="replace").replace("\r\n", "\n")
+    text = "\n".join(line.rsplit("\r", 1)[-1] for line in text.split("\n")).strip("\n")
+    if len(text) > OUTPUT_HEAD + OUTPUT_TAIL:
+        cut = len(text) - OUTPUT_HEAD - OUTPUT_TAIL
+        text = f"{text[:OUTPUT_HEAD]}\n\n(… {cut} characters cut …)\n\n{text[-OUTPUT_TAIL:]}"
+    return text
+
+
+# What a command printed, as text, without its colors, and with only what was last written over a line.
+# What the agent said last in a turn.
+def last_text(turn):
+    return next((step["text"] for step in reversed(turn["steps"]) if step["kind"] == "text" and step["text"]), "")
+
+
+# Counts a file as changed in the turn: what it held before its first change there, and what it holds now.
+def changed(turn, path, before, after):
+    turn["changes"].setdefault(path, {"before": before})["after"] = after
+
+
+# A call as a line in its reply, as (text, style, href): red if it failed, yellow while it waits to be allowed.
+def line(step, files, subagents):
+    arguments = step["arguments"] or {}
+    state = step["state"]
+    command = " ".join(str(arguments.get("command", "")).split())
+    command = command if len(command) <= 80 else command[:79] + "…"
+    path = arguments.get("path", "")
+    pattern = arguments.get("pattern", "")
+    background = bool(arguments.get("background"))
+    name = step["name"]
+    if name in harness.tools.EDITING:
+        verbs = {
+            "edit_file": ("Editing", "Edited", "edit"),
+            "write_file": ("Writing", "Wrote", "write"),
+            "replace": ("Replacing", "Replaced", "replace"),
+        }[name]
+        doing, done, wants = f"{verbs[0]} {path}", f"{verbs[1]} {path}", f"Wants to {verbs[2]} {path}"
+        if step.get("diff"):
+            lines = step["diff"].split("\n")
+            added = sum(line.startswith("+") for line in lines)
+            removed = sum(line.startswith("-") for line in lines)
+            done += f"  +{added} −{removed}"
+    elif name == "run" and background:
+        doing = done = f"Started {command} in the background"
+        wants = f"Wants to run {command} in the background"
+        if step.get("code") is not None:
+            done += " · it ended" + (f", exit {step['code']}" if step["code"] else "")
+    elif name == "run":
+        doing, done, wants = f"Running {command}", f"Ran {command}", f"Wants to run {command}"
+        done += f" · {step['duration']}" if step.get("duration") else ""
+        done += f" · exit {step['code']}" if step.get("code") else ""
+    elif name == "task":
+        description = arguments.get("description", "")
+        doing = done = wants = f"Subagent: {description}"
+        if step.get("reply") is not None:
+            done += " · done"
+    else:
+        words = {
+            "read_file": ("Reading", "Read", path),
+            "list_files": ("Listing", "Listed", pattern),
+            "search_files": ("Searching the files for", "Searched the files for", pattern),
+            "command_output": ("Checking", "Checked", arguments.get("id", "")),
+            "kill_command": ("Stopping", "Stopped", arguments.get("id", "")),
+        }.get(name, (name, name, ""))
+        doing, done, wants = f"{words[0]} {words[2]}", f"{words[1]} {words[2]}", f"Wants to {name}"
+    icon = SUBAGENT_ICON if name == "task" else CALL_ICONS.get(name, TERMINAL_ICON)
+    # One that couldn't be checked says why.
+    if state == "asking":
+        line, style = f"{wants} — {step['doubt']}" if step.get("doubt") else wants, "yellow"
+    elif state in ("waiting", "checking", "running"):
+        line, style = doing + "…", ""
+    elif step["failed"]:
+        line, style = f"{done} — {step.get('reason', '')}".rstrip(" —"), "red"
+    else:
+        line, style = done, ""
+    if name == "task":
+        href = (
+            f"action:transcript:{step['id']}" if step.get("subagent") in subagents else f"action:details:{step['id']}"
+        )
+    else:
+        href = f"action:details:{step['id']}" if details(step, files) else ""
+    return f"{icon} {line}", style, href
+
+
+# What a call's line shows when it's clicked, as Markdown, or "" for nothing.
+def details(step, files):
+    arguments = step["arguments"] or {}
+    name = step["name"]
+    if name in harness.tools.EDITING:
+        diff = step.get("diff")
+        if diff is None and step["state"] == "asking":
+            diff = harness.tools.preview(files, name, arguments)
+        if not diff:
+            return ""
+        lines = diff.split("\n")
+        return fenced("\n".join(lines[: DETAIL_LINES * 2]), "diff")
+    if name == "run":
+        if step["state"] == "asking":
+            return fenced(str(arguments.get("command", "")), "sh")
+        printed = plain(step["data"]) if "data" in step else step["content"]
+        if not printed.strip():
+            return ""
+        return fenced("\n".join(printed.split("\n")[-DETAIL_LINES:]))
+    if name == "task":
+        return step.get("reply") or ""
+    if name in ("list_files", "search_files", "command_output") and step["state"] == "done":
+        return fenced("\n".join(step["content"].split("\n")[:DETAIL_LINES]))
+    return ""
+
+
+# A session as Markdown, under its name and where it works.
+def exported(name, location, turns):
+    lines = [f"# {name}", "", f"In `{location}`"]
+
+    # Your message, or the harness's note with what it told of, then the agent's heading, whose work follows it.
+    def said(message, files, turn, note=False):
+        if note:
+            told = attached_text(files)
+            return [
+                "",
+                "## Harness",
+                "",
+                message,
+                *(["", fenced(told)] if told else []),
+                "",
+                f"## {turn['model'] or 'Agent'}",
+            ]
+        names = [item["name"] for item in files]
+        sent = ["", f"(With {', '.join(names)})"] if names else []
+        return ["", "## You", "", message, *sent, "", f"## {turn['model'] or 'Agent'}"]
+
+    for turn in turns:
+        lines += said(turn["message"], [*turn["attached"], *turn["included"]], turn, turn.get("note"))
+        for step in turn["steps"]:
+            if step["kind"] == "text":
+                lines += ["", step["text"]]
+                continue
+            if step["kind"] == "message" and step.get("user"):
+                lines += said(step["text"], [*step["attached"], *step["included"]], turn)
+                continue
+            if step["kind"] == "message":
+                told = attached_text(step["included"])
+                lines += ["", f"*{step['text']}*", *(["", fenced(told)] if told else [])]
+                continue
+            lines += ["", f"**{harness.tools.summary(step['name'], step['arguments'])}**"]
+            if step.get("diff"):
+                lines += ["", fenced(step["diff"], "diff")]
+            elif step["name"] == "run" and step["content"]:
+                lines += ["", fenced(step["content"])]
+        if turn["error"]:
+            lines += ["", f"*{turn['error']}*"]
+    return "\n".join(lines) + "\n"
+
+
+# Turns as text for the assistant to summarize, a part for each side of each.
+def summarized(turns):
+    def worked(turn):
+        parts = []
+        for step in turn["steps"]:
+            if step["kind"] == "text":
+                parts.append(step["text"])
+                continue
+            if step["kind"] == "message":
+                note = f"{step['text']}\n\n{attached_text(step['included'])}".strip()
+                parts.append(f"(The user, while it worked: {step['text']})" if step.get("user") else note)
+                continue
+            parts.append(harness.tools.summary(step["name"], step["arguments"]))
+            result = step.get("diff") or (step["content"] if step["name"] == "run" else "")
+            if result:
+                parts.append(result[:2000])
+        return "\n\n".join(parts) or turn["error"] or "(Nothing.)"
+
+    parts = []
+    for turn in turns:
+        if turn.get("note"):
+            parts += [f"The harness:\n\n{turn['message']}\n\n{attached_text(turn['included'])}".strip()]
+        else:
+            names = ", ".join(item["name"] for item in [*turn["attached"], *turn["included"]])
+            said = f"{turn['message']}\n\n(With {names})" if names else turn["message"]
+            parts += [f"The user:\n\n{said}"]
+        parts += [f"The agent:\n\n{worked(turn)}"]
+    return parts

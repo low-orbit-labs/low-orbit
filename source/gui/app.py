@@ -20,14 +20,23 @@ import gui.tabs
 import gui.theme
 
 
-# Runs one of the apps, like the terminal, as name. Its folder holds its own parts of the window: its
-# Start.qml, and if it has them, its StatusPopups.qml, which its status bar's segments open, and its AISection.qml, which
-# the AI page shows. Each new tab gets the session that new_session makes from what the tab opens, like a folder.
-# Commands are the app's own meta-commands, besides those every app has. Targets are what the first tabs open, like the
-# folder given on the command line; with none, the app's start screen shows. One with an assistant, like the chat, has a
-# second model for work like naming its tabs. Tab keys are the app's own keybindings that open a new tab with a target,
-# like the chat's incognito tab, each as its label, default keys and target, by its action.
-def run(name, app_id, folder, new_session, commands=None, targets=(), assistant=False, tab_keys=None):
+# Runs an app. Its folder holds its own QML: Start.qml, and optionally StatusPopups.qml, AISection.qml and
+# SettingsSection.qml. Tab keys are its keybindings that open a tab with a target, each as (label, default keys, target)
+# by its action, and popup keys those that open or close a status bar popup, each as (label, default keys, popup). Setup is called with the settings and providers before any tab opens, and quitting with the tabs'
+# sessions as the app quits.
+def run(
+    name,
+    app_id,
+    folder,
+    new_session,
+    commands=None,
+    targets=(),
+    assistant=False,
+    tab_keys=None,
+    popup_keys=None,
+    setup=None,
+    quitting=None,
+):
     # The app reads its own command line, so Qt isn't given it to read options from, like a folder named -reverse.
     app = PySide6.QtGui.QGuiApplication(sys.argv[:1])
     app.setApplicationName(name)
@@ -66,6 +75,8 @@ def run(name, app_id, folder, new_session, commands=None, targets=(), assistant=
     PySide6.QtQml.qmlRegisterType(gui.search.Highlighter, "gui", 1, 0, "SearchHighlighter")
     PySide6.QtQml.qmlRegisterType(gui.code.CodeBlocks, "gui", 1, 0, "CodeBlocks")
     PySide6.QtQml.qmlRegisterType(gui.commands.Completion, "gui", 1, 0, "CommandCompletion")
+    if setup is not None:
+        setup(settings, providers)
 
     gui.commands.COMMANDS.update(commands or {})
     # Every meta-command can be bound to keys but /close, which Close tab does.
@@ -73,7 +84,10 @@ def run(name, app_id, folder, new_session, commands=None, targets=(), assistant=
         {f"commands.{name}": (f"/{name}", "") for name in gui.commands.COMMANDS if name != "close"}
     )
     tab_keys = tab_keys or {}
-    gui.keybindings.ACTIONS.update({action: (label, keys) for action, (label, keys, _) in tab_keys.items()})
+    popup_keys = popup_keys or {}
+    gui.keybindings.ACTIONS.update(
+        {action: (label, keys) for action, (label, keys, _) in (tab_keys | popup_keys).items()}
+    )
 
     tabs = gui.tabs.Tabs(lambda target, parent: new_session(target, theme, fonts, providers, parent), targets)
     commands = gui.commands.Commands(tabs, app)
@@ -83,8 +97,15 @@ def run(name, app_id, folder, new_session, commands=None, targets=(), assistant=
     engine.addImportPath(gui.qml.IMPORT_PATH)
     logo = PySide6.QtCore.QUrl.fromLocalFile(str(assets / "logo.svg"))
     tab_targets = {action: target for action, (_, _, target) in tab_keys.items()}
-    properties = {"tabs": tabs, "logo": logo, "tabTargets": tab_targets}
-    for key, file in (("start", "Start.qml"), ("statusPopups", "StatusPopups.qml"), ("aiSection", "AISection.qml")):
+    popups = {action: popup for action, (_, _, popup) in popup_keys.items()}
+    properties = {"tabs": tabs, "logo": logo, "tabTargets": tab_targets, "popupActions": popups}
+    parts = {
+        "start": "Start.qml",
+        "statusPopups": "StatusPopups.qml",
+        "aiSection": "AISection.qml",
+        "settingsSection": "SettingsSection.qml",
+    }
+    for key, file in parts.items():
         part = folder / file
         properties[key] = PySide6.QtCore.QUrl.fromLocalFile(str(part)) if part.exists() else PySide6.QtCore.QUrl()
     engine.setInitialProperties(properties)
@@ -93,6 +114,8 @@ def run(name, app_id, folder, new_session, commands=None, targets=(), assistant=
         return 1
 
     code = app.exec()
+    if quitting is not None:
+        quitting(tabs.sessions)
     del engine
 
     return code

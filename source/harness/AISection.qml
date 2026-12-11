@@ -1,0 +1,63 @@
+import QtQuick
+import QtQuick.Controls
+import QtQuick.Layouts
+import gui
+import harness
+
+// The harness's own settings on the AI page.
+Section {
+    title: "Agent"
+
+    RowLayout {
+        Layout.fillWidth: true
+
+        Label {
+            Layout.fillWidth: true
+            text: "Check commands in Auto mode with"
+        }
+
+        ComboBox {
+            model: [{ id: "assistant", name: "Assistant" }, { id: "main", name: "Main" }]
+            textRole: "name"
+            valueRole: "id"
+            currentIndex: model.findIndex(option => option.id === Harness.checker)
+            onActivated: Harness.set_checker(currentValue)
+        }
+    }
+
+    RowLayout {
+        Layout.fillWidth: true
+
+        Label {
+            Layout.fillWidth: true
+            text: "Search the web"
+        }
+
+        Toggle {
+            checked: AI.search
+            onToggled: AI.set_search(checked)
+        }
+    }
+
+    RowLayout {
+        Layout.fillWidth: true
+
+        Label {
+            Layout.fillWidth: true
+            text: "Compact automatically"
+        }
+
+        Toggle {
+            checked: AI.auto_compact
+            onToggled: AI.set_auto_compact(checked)
+        }
+    }
+
+    Label {
+        Layout.fillWidth: true
+        visible: Harness.problem !== ""
+        text: Harness.problem
+        color: Theme.red
+        wrapMode: Text.Wrap
+    }
+}

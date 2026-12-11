@@ -1,0 +1,9 @@
+[Desktop Entry]
+Type=Application
+Name=Low-Orbit Harness
+Comment=An AI agent that works in a folder of your choice
+Exec=low-orbit-harness
+Icon=low-orbit-harness
+Terminal=false
+Categories=Development;
+StartupWMClass=low-orbit-harness

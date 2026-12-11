@@ -1,0 +1,66 @@
+import QtQuick
+import QtQuick.Controls
+import QtQuick.Dialogs
+import QtQuick.Layouts
+import gui
+import terminal
+
+// The terminal's own settings on the Settings page: the programs that /editor and /harness open, from those found
+// installed or any other picked with Other….
+Section {
+    title: "Apps"
+
+    component AppRow: RowLayout {
+        id: row
+        required property string label
+        required property var choices
+        required property string chosen
+        signal chose(string program)
+        Layout.fillWidth: true
+
+        Label {
+            Layout.fillWidth: true
+            text: row.label
+        }
+
+        ComboBox {
+            id: box
+            readonly property var options: row.choices.concat([{ id: null, name: "Other…" }])
+            Layout.preferredWidth: 360
+            model: options
+            textRole: "name"
+            valueRole: "id"
+            currentIndex: options.findIndex(option => option.id === row.chosen)
+            onActivated: currentValue === null ? dialog.open() : row.chose(currentValue)
+
+            // Picking Other… moved it there, away from the program set.
+            function follow() {
+                currentIndex = Qt.binding(() => options.findIndex(option => option.id === row.chosen));
+            }
+        }
+
+        FileDialog {
+            id: dialog
+            title: `Pick the ${row.label.toLowerCase()}'s program`
+            onAccepted: {
+                row.chose(Apps.path(selectedFile));
+                box.follow();
+            }
+            onRejected: box.follow()
+        }
+    }
+
+    AppRow {
+        label: "Editor"
+        choices: Apps.editors
+        chosen: Apps.editor
+        onChose: program => Apps.set_editor(program)
+    }
+
+    AppRow {
+        label: "Harness"
+        choices: Apps.harnesses
+        chosen: Apps.harness
+        onChose: program => Apps.set_harness(program)
+    }
+}

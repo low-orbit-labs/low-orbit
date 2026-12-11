@@ -1,0 +1,181 @@
+import os
+import pathlib
+import subprocess
+
+import PySide6.QtCore
+import pytest
+import test_harness
+
+import harness.files
+import harness.hosts
+import harness.sandbox
+import harness.session
+import harness.sessions
+import shell.ssh
+import terminal.status
+
+# The harness tests' folders, kept out of the user's own.
+places = test_harness.places
+
+# Stands in for ssh: runs the remote command with sh, as the machine's own shell would, in a home of its own, with none
+# of this machine's zsh setup, as a login there has none. The shared login's own commands do nothing.
+FAKE_SSH = """#!/bin/sh
+for argument; do case $argument in -Ocheck|-fN) exit 0 ;; esac; done
+for last; do :; done
+unset ZDOTDIR LOW_ORBIT_ZDOTDIR
+[ -n "$FAKE_PATH" ] && PATH=$FAKE_PATH:$PATH
+HOME=$FAKE_HOME
+export HOME
+cd "$HOME" || exit 255
+exec /bin/sh -c "$last"
+"""
+
+
+@pytest.fixture
+def host(tmp_path, monkeypatch):
+    folder = tmp_path / "bin"
+    folder.mkdir()
+    (folder / "ssh").write_text(FAKE_SSH)
+    (folder / "ssh").chmod(0o755)
+    home = tmp_path / "home"
+    home.mkdir()
+    (home / ".zshrc").write_text("")
+    monkeypatch.setenv("PATH", f"{folder}:{os.environ['PATH']}")
+    monkeypatch.setenv("FAKE_HOME", str(home))
+    monkeypatch.setattr(shell.ssh, "SOCKETS", tmp_path / "sockets")
+    return shell.ssh.Host(["-p", "2222", "me@box"])
+
+
+def test_targets_name_a_folder_and_how_to_reach_it():
+    target = shell.ssh.target(["-p", "2222", "me@box"], "/home/me/my project")
+    passed = PySide6.QtCore.QUrl(target).toString(PySide6.QtCore.QUrl.ComponentFormattingOption.FullyEncoded)
+    assert shell.ssh.parse(passed) == (["-p", "2222", "me@box"], pathlib.PurePosixPath("/home/me/my project"))
+    assert shell.ssh.parse("/home/me") is None
+
+
+def test_the_file_tools_work_on_the_host(tmp_path, host):
+    workspace = tmp_path / "project"
+    (workspace / ".git").mkdir(parents=True)
+    (workspace / "node_modules").mkdir()
+    (workspace / "node_modules" / "skipped.js").write_text("")
+    (workspace / ".env").write_text("KEY=1")
+    (tmp_path / "outside.txt").write_text("outside")
+    (workspace / "out").symlink_to(tmp_path)
+    real = host.connect(workspace)
+    assert real == pathlib.PurePosixPath(workspace.resolve())
+    files = harness.files.RemoteFiles(harness.sandbox.remote(real, host.home), host)
+
+    files.write("a/b.txt", "hi")
+    assert (workspace / "a" / "b.txt").read_text() == "hi"
+    assert files.text("a/b.txt") == "hi"
+    assert files.kind("a") == ("folder", 0) and files.kind("a/b.txt") == ("file", 2)
+    files.write("data.bin", b"\0\1\2")
+    assert files.data("data.bin") == b"\0\1\2"
+    assert files.data("missing.txt") is None
+    with pytest.raises(harness.files.Missing):
+        files.kind("missing.txt")
+    local = harness.files.Files(harness.sandbox.policy(workspace))
+    assert list(files.walk()) == list(local.walk()) == ["data.bin", "a/b.txt"]
+    for path, said in (("../outside.txt", "outside"), ("out/outside.txt", "outside"), (".env", "secrets")):
+        with pytest.raises(harness.files.ToolError, match=said):
+            files.text(path)
+    with pytest.raises(harness.files.ToolError, match="read-only"):
+        files.write(".git/config", "changed")
+    files.delete("a/b.txt")
+    assert not (workspace / "a" / "b.txt").exists()
+
+
+def test_instructions_come_from_the_host(tmp_path, host):
+    repository = tmp_path / "repository"
+    workspace = repository / "project"
+    workspace.mkdir(parents=True)
+    (repository / ".git").mkdir()
+    (repository / "AGENTS.md").write_text("Use tabs.")
+    (workspace / "CLAUDE.md").write_text("Be brief.")
+    host.connect(workspace)
+    told = harness.session.instructions(pathlib.Path(workspace), host)
+    assert told.index("Use tabs.") < told.index("Be brief.")
+    assert f"Instructions from box:{repository}/AGENTS.md" in told
+
+
+# A harness session on the stand-in host, which ran a command and read what it wrote: what the model was told of it.
+def work_on(qtbot, workspace, host, command, mode=None):
+    answers = [
+        test_harness.reply("", test_harness.call(1, "run", command=command)),
+        test_harness.reply("", test_harness.call(2, "read_file", path="where.txt")),
+        test_harness.reply("Done."),
+    ]
+    providers = test_harness.Providers(answers)
+    settings = test_harness.Settings({"harness.permissions": "auto"})
+    folder = host.connect(workspace)
+    session = harness.session.Session(
+        harness.sessions.Sessions(),
+        folder,
+        None,
+        settings,
+        test_harness.Theme(),
+        test_harness.Fonts(),
+        providers,
+        host=host,
+    )
+    if mode is not None:
+        session.set_permissions(mode)
+    with qtbot.waitSignal(session.finished, timeout=30000):
+        session.submit("Where are you?")
+    session.close()
+    return session, providers.choice
+
+
+def test_the_harness_works_on_a_host_that_cant_sandbox(qtbot, places, host, tmp_path, monkeypatch):
+    failing = tmp_path / "failing"
+    failing.mkdir()
+    (failing / "bwrap").write_text("#!/bin/sh\necho 'bwrap: No permissions to create a new namespace' >&2\nexit 1\n")
+    (failing / "bwrap").chmod(0o755)
+    monkeypatch.setenv("FAKE_PATH", str(failing))
+    (tmp_path / "home" / "secret.txt").write_text("reached")
+    session, _ = work_on(qtbot, places, host, "pwd > where.txt; cat ~/secret.txt >> where.txt", "dangerous")
+    assert session.problem == (
+        "bubblewrap couldn't start on box, so commands can't be sandboxed: No permissions to create a new namespace"
+    )
+    assert (places / "where.txt").read_text().split() == [str(places.resolve()), "reached"]
+
+
+def test_a_password_is_given_to_ssh_once(host):
+    program, secret = shell.ssh.login(["me@box"], "it's secret")
+    assert "SSH_ASKPASS_REQUIRE=force" in program and "-oNumberOfPasswordPrompts=1" in program
+    assert "it's secret" not in " ".join(program) and pathlib.Path(secret).stat().st_mode & 0o777 == 0o600
+    askpass = shell.ssh.SOCKETS / "askpass"
+    given = subprocess.run([askpass, "Password:"], env={"LOW_ORBIT_PASSWORD": secret}, capture_output=True, check=False)
+    assert given.stdout == b"it's secret" and not pathlib.Path(secret).exists()
+    # Without a password, nothing waits to be typed: it logs in with keys or not at all.
+    program, secret = shell.ssh.login(["me@box"])
+    assert secret is None and "-oBatchMode=yes" in program
+
+
+def test_the_login_box_gives_ssh_its_arguments(qtbot, tmp_path):
+    status = terminal.status.Status(tmp_path)
+    asked = []
+    status.log_in_asked.connect(lambda arguments, password: asked.append((arguments, password)))
+    assert status.log_in("me", "box", "secret")
+    assert status.log_in(" ", "box:2222", "")
+    assert status.log_in("me", "fe80::1", "")
+    assert not status.log_in("me", " ", "secret")
+    assert not status.log_in("me and you", "box", "")
+    assert asked == [(["me@box"], "secret"), (["-p", "2222", "box"], ""), (["me@fe80::1"], "")]
+    assert shell.ssh.shown(["-p", "2222", "box"]) == "box:2222"
+
+
+def test_connections_last_as_long_as_their_logins(host):
+    shell.ssh.remember(["me@box"])
+    assert shell.ssh.connections() == [["me@box"]]
+
+
+def test_the_start_page_opens_a_folder_on_a_host(qtbot, tmp_path, host):
+    (tmp_path / "home" / "project").mkdir()
+    hosts = harness.hosts.Hosts()
+    with qtbot.waitSignal(hosts.opened, timeout=10000) as opened:
+        assert hosts.open("me", "box:2222", "", "project")
+    folder = pathlib.PurePosixPath((tmp_path / "home" / "project").resolve())
+    assert shell.ssh.parse(opened.args[0]) == (["-p", "2222", "me@box"], folder)
+    assert hosts.fields(opened.args[0]) == {"user": "me", "server": "box:2222", "folder": str(folder)}
+    assert not hosts.open("me", " ", "", "") and hosts.problem == "It needs a server."
