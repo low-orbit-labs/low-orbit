@@ -1,9 +1,12 @@
 import os
+import secrets
+import sys
 
-import ptyprocess
 import PySide6.QtCore
+import PySide6.QtNetwork
 
 import gui.commands
+import shell.process
 import shell.shell
 import terminal.shells
 
@@ -24,6 +27,11 @@ class Completer(PySide6.QtCore.QObject):
         # bash and fish read requests from a pipe; zsh takes them as pastes.
         self._piped = terminal.shells.of(program).piped
         self._requests = None
+        # On Windows, where bash can't be passed a pipe, it connects to this instead, and answers there too: what it
+        # prints goes through a console that draws it again. Only the bash started knows the token.
+        self._server = None
+        self._connection = None
+        self._token = None
         self._enabled = True
         # The input box's text and cursor.
         self._text = ""
@@ -53,13 +61,20 @@ class Completer(PySide6.QtCore.QObject):
         command, environment = shell.shell.startup(self._program)
         environment["LOW_ORBIT_COMPLETION"] = str(terminal.shells.completion(self._program))
         passed = ()
-        if self._piped:
+        if self._piped and sys.platform == "win32":
+            self._server = PySide6.QtNetwork.QTcpServer(self)
+            self._server.newConnection.connect(self._connect)
+            self._server.listen(PySide6.QtNetwork.QHostAddress(PySide6.QtNetwork.QHostAddress.SpecialAddress.LocalHost))
+            self._token = secrets.token_hex(16)
+            environment["LOW_ORBIT_PORT"] = str(self._server.serverPort())
+            environment["LOW_ORBIT_TOKEN"] = self._token
+        elif self._piped:
             reading, self._requests = os.pipe()
             os.set_inheritable(reading, True)
             environment["LOW_ORBIT_REQUESTS"] = str(reading)
             passed = (reading,)
         try:
-            self._process = ptyprocess.PtyProcess.spawn(
+            self._process = shell.process.Process.spawn(
                 command, cwd=self._directory, env=environment, dimensions=(24, 1000), pass_fds=passed
             )
         finally:
@@ -129,6 +144,11 @@ class Completer(PySide6.QtCore.QObject):
         if self._requests is not None:
             os.close(self._requests)
             self._requests = None
+        for made in (self._connection, self._server):
+            if made is not None:
+                made.close()
+                made.deleteLater()
+        self._connection = self._server = None
 
     # Shell commands are completed while they're colored, and the arguments of the meta-commands in ARGUMENTS always
     # are. Other meta-commands aren't.
@@ -165,7 +185,9 @@ class Completer(PySide6.QtCore.QObject):
         if (span := gui.commands.name_span(before + after)) is not None:
             before = before[: span[0]] + ARGUMENTS[before[span[0] + 1 : span[1]]] + before[span[1] :]
         request = f"{number}\n{self._directory}\n{pick}\n{before}"
-        if self._piped:
+        if self._connection is not None:
+            self._connection.write(f"{request}\0".encode())
+        elif self._piped:
             os.write(self._requests, f"{request}\0".encode())
         else:
             self._process.write(f"\x1b[200~{request}\x1b[201~".encode())
@@ -182,7 +204,23 @@ class Completer(PySide6.QtCore.QObject):
         self._sent = None
         self._send()
 
+    # Only the first to connect is heard, and only once it gives the token.
+    def _connect(self):
+        connection = self._server.nextPendingConnection()
+        self._server.close()
+        self._connection = connection
+        connection.readyRead.connect(lambda: self._take(bytes(connection.readAll().data())))
+
     def _read(self):
+        try:
+            data = self._process.read(65536)
+        except EOFError:
+            self.close()
+            return
+        if self._server is None:
+            self._take(data)
+
+    def _take(self, data):
         def handle(answer):
             def options_of(matches):
                 options = {}
@@ -194,7 +232,10 @@ class Completer(PySide6.QtCore.QObject):
                 return [{"word": word, "description": description} for word, description in options.items()]
 
             if not self._ready:
-                # The first answer is empty: it says zsh is ready.
+                # The first answer is empty: it says zsh is ready. Over a connection, it's the token.
+                if self._token is not None and not secrets.compare_digest(answer.encode(), self._token.encode()):
+                    self.close()
+                    return
                 self._ready = True
                 self._send()
                 return
@@ -230,11 +271,7 @@ class Completer(PySide6.QtCore.QObject):
                 self.replace.emit(completed + after, len(left))
             self._send()
 
-        try:
-            data = self._unread + self._process.read(65536)
-        except EOFError:
-            self.close()
-            return
+        data = self._unread + data
         # Answers come between \x02 and \x03, maybe over several reads; anything else is zsh drawing its line.
         while (end := data.find(b"\x03")) != -1:
             start = data.rfind(b"\x02", 0, end)

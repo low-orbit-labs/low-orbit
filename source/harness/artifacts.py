@@ -34,7 +34,7 @@ def run(folder, arguments):
     path = folder / f"{name}.html"
     try:
         folder.mkdir(parents=True, exist_ok=True)
-        path.write_text(content)
+        path.write_text(content, encoding="utf-8")
     except OSError as error:
         raise harness.files.ToolError(f"Couldn't make it: {error.strerror}.") from None
     PySide6.QtGui.QDesktopServices.openUrl(PySide6.QtCore.QUrl.fromLocalFile(str(path)))

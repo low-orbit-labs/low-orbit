@@ -236,7 +236,7 @@ class Status(PySide6.QtCore.QObject):
                 )
                 git = root / ".git"
                 if git.is_file():
-                    git = root / git.read_text().removeprefix("gitdir:").strip()
+                    git = root / git.read_text(encoding="utf-8").removeprefix("gitdir:").strip()
                 return next((state for name, state in states if (git / name).exists()), "")
 
             def git_summary(output, state):

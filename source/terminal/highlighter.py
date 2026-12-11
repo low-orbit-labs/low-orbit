@@ -2,6 +2,7 @@ import itertools
 import os
 import pathlib
 import re
+import sys
 
 import PySide6.QtCore
 import PySide6.QtGui
@@ -344,5 +345,8 @@ class Highlighter(gui.commands.Highlighter):
     def _load_names(self):
         output = bytes(self._process.readAllStandardOutput().data()).decode(errors="replace")
         self._names = set(output.splitlines()) or None
+        # Windows' programs are run by their names without .exe, too.
+        if sys.platform == "win32" and self._names:
+            self._names |= {name[:-4] for name in self._names if name.lower().endswith(".exe")}
         self._text = None
         self.rehighlight()

@@ -1,4 +1,5 @@
 import shutil
+import types
 
 import pytest
 
@@ -87,6 +88,24 @@ def test_tab_completes_files(qtbot, home, name, typed, completed):
         with qtbot.waitSignal(completer.replace, timeout=10000) as replaced:
             completer.tab()
         assert replaced.args == [completed, len(completed)]
+    finally:
+        completer.close()
+
+
+# On Windows, bash is asked over a connection, which works anywhere.
+@pytest.mark.skipif(not shutil.which("bash"), reason="bash isn't installed")
+def test_bash_completes_over_a_connection(qtbot, home, monkeypatch):
+    monkeypatch.setattr(terminal.completer, "sys", types.SimpleNamespace(platform="win32"))
+    completer = terminal.completer.Completer(home / "project", shutil.which("bash"), None)
+    try:
+        completer.changed("ls sr", 5)
+        with qtbot.waitSignal(completer.replace, timeout=10000) as replaced:
+            completer.tab()
+        assert replaced.args == ["ls src/", 7]
+        completer.changed("ls src/fo", 9)
+        with qtbot.waitSignal(completer.options_changed, timeout=10000):
+            completer.tab()
+        assert [option["word"] for option in completer.options] == ["fob.py", "foo.py"]
     finally:
         completer.close()
 

@@ -14,6 +14,7 @@ import PySide6.QtCore
 
 import ai.llm
 import ai.providers
+import gui.folders
 
 # Anthropic has no speech, so it isn't one.
 INPUTS = {
@@ -38,7 +39,7 @@ WHISPER_MODELS = {"small": "Small, 466 MB", "large-v3-turbo": "Large, 1.6 GB"}
 WHISPER_URL = "https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-{}.bin"
 # Where models are downloaded to, in a folder for each, like whisper; and where an app has those it comes with, at the
 # top of its own folder, which it doesn't have when it's run from source.
-DOWNLOADED = pathlib.Path.home() / ".local" / "share" / "low-orbit"
+DOWNLOADED = gui.folders.DATA
 BUNDLED = pathlib.Path(__file__).resolve().parent.parent / "models"
 # The rate speech is heard at, which Whisper needs.
 RATE = 16000

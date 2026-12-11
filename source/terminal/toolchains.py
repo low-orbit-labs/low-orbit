@@ -5,6 +5,8 @@ import sys
 import time
 import tomllib
 
+import gui.folders
+
 _listings = {}
 
 
@@ -12,7 +14,7 @@ _listings = {}
 def load():
     with (pathlib.Path(__file__).parent / "toolchains.toml").open("rb") as file:
         table = tomllib.load(file)
-    your_file = pathlib.Path.home() / ".config" / "low-orbit" / "toolchains.toml"
+    your_file = gui.folders.CONFIG / "toolchains.toml"
     try:
         with your_file.open("rb") as file:
             yours = tomllib.load(file)

@@ -1,17 +1,17 @@
 import contextlib
 import copy
 import hashlib
-import pathlib
 import re
 import secrets
 
 import PySide6.QtCore
 
 import ai.attachments
+import gui.folders
 import gui.saved
 import gui.status
 
-FOLDER = pathlib.Path.home() / ".local" / "share" / "low-orbit" / "chats"
+FOLDER = gui.folders.DATA / "chats"
 # An attachment's id, which its file in its chat's folder is named: a hash of what's in it, and its kind's suffix.
 ATTACHMENT_ID = re.compile(r"[0-9a-f]{64}\.[a-z]+")
 

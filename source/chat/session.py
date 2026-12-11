@@ -394,7 +394,7 @@ class Session(PySide6.QtCore.QObject):
                         turn["reply"],
                     ]
             try:
-                path.write_text("\n".join(lines) + "\n")
+                path.write_text("\n".join(lines) + "\n", encoding="utf-8")
             except OSError:
                 return False
         elif name == "compact":

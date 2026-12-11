@@ -1,8 +1,10 @@
 import argparse
 import hashlib
 import importlib.metadata
+import os
 import pathlib
 import re
+import shutil
 import subprocess
 import sys
 import sysconfig
@@ -31,7 +33,7 @@ APPS = {
         ["terminal/Starship-ISC.txt"],
     ),
     "chat": ("Low-Orbit Chat", {}, {}, []),
-    "harness": ("Low-Orbit Harness", {}, {"shell/zsh": "shell/zsh"}, []),
+    "harness": ("Low-Orbit Harness", {}, {"shell/zsh": "shell/zsh", "shell/bash": "shell/bash"}, []),
 }
 # The packages whose data files an app needs besides those every app has: the chat's Kokoro has its settings in its
 # own, and reads text with the eSpeak NG that espeakng_loader has.
@@ -81,7 +83,7 @@ PACKAGE_NOTICES = {
 QT = {"pyside6", "pyside6-addons", "pyside6-essentials", "pyside6-pdf", "pyside6-webengine", "shiboken6"}
 
 
-# Builds the app named on the command line as an installer in build.
+# Builds the app named on the command line as an installer in build; on Windows, as a zip of its folder.
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("app", choices=APPS)
@@ -122,6 +124,8 @@ def main():
             "--standalone",
             "--assume-yes-for-downloads",
             "--enable-plugin=pyside6",
+            # On Windows, it's a window with no console behind it.
+            *(["--windows-console-mode=disable"] if sys.platform == "win32" else []),
             # Sound is played and heard through multimedia, and the system's voice speaks through texttospeech.
             "--include-qt-plugins=qml,multimedia,texttospeech",
             "--noinclude-custom-mode=anthropic:bytecode",
@@ -189,6 +193,9 @@ def main():
             for file in distribution.files or []:
                 owners[pathlib.Path(str(distribution.locate_file(file))).resolve()] = normal(distribution.name)
         python = [pathlib.Path(sysconfig.get_path(name)).resolve() for name in ("stdlib", "platstdlib")]
+        # On Windows, Python's own libraries are beside it, and Microsoft's are there or in Windows' own folder.
+        if sys.platform == "win32":
+            python += [pathlib.Path(sys.base_prefix).resolve(), pathlib.Path(os.environ["SystemRoot"]).resolve()]
         packages = {normal(n) for module in root.iter("module") for n in module.get("distribution", "").split(",") if n}
         systems = set()
         for element in root:
@@ -198,7 +205,7 @@ def main():
             ):
                 continue
             reported = element.get("source_path") or element.get("source", "")
-            place = reported.split("/", 1)[0]
+            place = re.split(r"[/\\]", reported, maxsplit=1)[0]
             path = pathlib.Path(places[place] + reported[len(place) :] if place in places else reported)
             real = path.resolve()
             if real in owners:
@@ -222,11 +229,15 @@ def main():
             "from others, each under its own license.",
             120,
         )
+        # Python's license is among its library's files, or on Windows beside them.
+        python_license = pathlib.Path(sysconfig.get_path("stdlib")) / "LICENSE.txt"
+        if not python_license.exists():
+            python_license = pathlib.Path(sys.base_prefix) / "LICENSE.txt"
         parts = [
             header,
             section(
                 f"Python {sys.version.split()[0]}",
-                [(pathlib.Path(sysconfig.get_path("stdlib")) / "LICENSE.txt").read_text()],
+                [python_license.read_text(encoding="utf-8")],
             ),
         ]
         if packages & QT:
@@ -243,19 +254,20 @@ def main():
             )
             parts.append(
                 section(
-                    f"Qt {version} and PySide6 {version}", [about, (source / "gui/licenses/LGPL-3.0.txt").read_text()]
+                    f"Qt {version} and PySide6 {version}",
+                    [about, (source / "gui/licenses/LGPL-3.0.txt").read_text(encoding="utf-8")],
                 )
             )
         for package in sorted(packages - QT):
             distribution = importlib.metadata.distribution(package)
             # They're in its dist-info folder, or for some, like onnxruntime, at the top of its own.
             texts = [
-                pathlib.Path(str(distribution.locate_file(file))).read_text(errors="replace")
+                pathlib.Path(str(distribution.locate_file(file))).read_text(encoding="utf-8", errors="replace")
                 for file in sorted(distribution.files or [], key=str)
                 if (file.parts[0].endswith(".dist-info") or len(file.parts) == 2)
                 and re.match(r"(LICEN[CS]E|COPYING|NOTICE|AUTHORS|ThirdPartyNotices)", file.name, re.IGNORECASE)
             ]
-            texts += [(source / path).read_text() for path in PACKAGE_NOTICES.get(package, [])]
+            texts += [(source / path).read_text(encoding="utf-8") for path in PACKAGE_NOTICES.get(package, [])]
             if not texts:
                 sys.exit(f"{package} comes with no license text, so it needs one in PACKAGE_NOTICES.")
             version = distribution.version
@@ -277,10 +289,15 @@ def main():
                     section(f"The {named} license, which the copyright files above refer to", [path.read_text()])
                 )
         for path in FONT_NOTICES + own_notices + [MODELS[model][1] for model in APP_MODELS[app]]:
-            parts.append(section(pathlib.Path(path).stem.split("-")[0], [(source / path).read_text()]))
+            parts.append(section(pathlib.Path(path).stem.split("-")[0], [(source / path).read_text(encoding="utf-8")]))
         return "\n\n".join(parts)
 
-    (project / "build" / f"{app}.dist" / "THIRD-PARTY-NOTICES.txt").write_text(notices())
+    (project / "build" / f"{app}.dist" / "THIRD-PARTY-NOTICES.txt").write_text(notices(), encoding="utf-8")
+    if sys.platform == "win32":
+        shutil.rmtree(project / "build" / name, ignore_errors=True)
+        shutil.copytree(project / "build" / f"{app}.dist", project / "build" / name)
+        shutil.make_archive(str(project / "build" / f"{name}-windows"), "zip", project / "build", name)
+        return
     installer = project / "build" / f"install-{name}.sh"
     script = (project / "buildtools" / "install.sh").read_text()
     script = script.replace("name=low-orbit-terminal\n", f"name={name}\n", 1)

@@ -62,7 +62,7 @@ def search(folder, query=""):
         if path.name.startswith("."):
             continue
         try:
-            found.append((path.stat().st_mtime, path.stem, path.read_text(errors="replace")))
+            found.append((path.stat().st_mtime, path.stem, path.read_text(encoding="utf-8", errors="replace")))
         except OSError:
             continue
     found.sort(reverse=True)
@@ -101,11 +101,11 @@ def run(folder, name, arguments):
     path = folder / f"{given}.md"
     try:
         if name == "remember":
-            text = path.read_text(errors="replace")
+            text = path.read_text(encoding="utf-8", errors="replace")
             return {"content": text or "(It's empty.)", "output": text, "changed": None}
         if name == "memorize":
             folder.mkdir(parents=True, exist_ok=True)
-            path.write_text(get("content"))
+            path.write_text(get("content"), encoding="utf-8")
             return {"content": f"Saved {given}.", "output": "", "changed": None}
         if name == "forget":
             path.unlink()
