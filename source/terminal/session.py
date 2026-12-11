@@ -78,8 +78,9 @@ class Session(PySide6.QtCore.QObject):
         self._requests = gui.history.History(self)
         self.mode_changed.connect(self._commands.reset)
         self.mode_changed.connect(self._requests.reset)
+        program = apps.shell
         instructions = (
-            "You turn a request into one shell command for zsh on Linux. "
+            f"You turn a request into one shell command for {shell.shell.kind(program)} on Linux. "
             "Reply with only the command: no explanation, no comments and no code fences."
         )
         # The tab's own model, which the status bar's picker changes.
@@ -96,7 +97,7 @@ class Session(PySide6.QtCore.QObject):
         self._show_usage()
         # The tab's shell: this machine's, or while /ssh has it on another machine, that one's, with this machine's
         # waiting for it to end.
-        self._local = shell.shell.Shell(directory, self)
+        self._local = shell.shell.Shell(directory, self, program=program)
         self._shell = self._local
         self._attach(self._local)
         self._status.log_in_asked.connect(lambda arguments, password: self.ssh(arguments, password, shown=True))
@@ -125,8 +126,8 @@ class Session(PySide6.QtCore.QObject):
         # Ticks the running command's duration, which a command quicker than one tick never shows until it finishes.
         self._clock_timer = PySide6.QtCore.QTimer(self, interval=100)
         self._clock_timer.timeout.connect(self._show_duration)
-        self._highlighter = terminal.highlighter.Highlighter(directory, theme, self)
-        self._completer = terminal.completer.Completer(directory, self)
+        self._highlighter = terminal.highlighter.Highlighter(directory, theme, program, self)
+        self._completer = terminal.completer.Completer(directory, program, self)
         self.mode_changed.connect(self._follow_mode)
 
     @PySide6.QtCore.Property(str, notify=name_changed)

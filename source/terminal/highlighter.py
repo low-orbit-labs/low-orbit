@@ -7,6 +7,7 @@ import PySide6.QtCore
 import PySide6.QtGui
 
 import gui.commands
+import terminal.shells
 
 
 def _style(color=None, bold=False, underline=False):
@@ -49,17 +50,18 @@ STYLES = {
 HISTORY = re.compile(r"!(?:[!$^*]|-?\d+)")
 
 
-def spans(text, command_style, is_path):
-    scanner = _Scanner(text, command_style, is_path)
+def spans(text, command_style, is_path, fish):
+    scanner = _Scanner(text, command_style, is_path, fish)
     scanner.commands(0, None)
     return scanner.spans
 
 
 class _Scanner:
-    def __init__(self, text, command_style, is_path):
+    def __init__(self, text, command_style, is_path, fish):
         self.text = text
         self.command_style = command_style
         self.is_path = is_path
+        self.fish = fish
         self.spans = []
 
     def add(self, start, end, style):
@@ -81,6 +83,12 @@ class _Scanner:
             "function", "if", "repeat", "select", "then", "time", "until", "while",
         }  # fmt: skip
         leads = {"!", "{", "coproc", "do", "elif", "else", "if", "then", "time", "until", "while"}
+        if self.fish:
+            reserved = {
+                "!", "and", "begin", "break", "case", "continue", "else", "end", "for", "function", "if", "not", "or",
+                "return", "switch", "time", "while",
+            }  # fmt: skip
+            leads = {"!", "and", "begin", "else", "if", "not", "or", "time", "while"}
         precommands = {
             "builtin": "", "command": "", "doas": "Cu", "env": "CSu", "exec": "a", "nice": "n", "nocorrect": "",
             "noglob": "", "nohup": "", "setsid": "", "stdbuf": "eio", "sudo": "CDghpRrTtUu",
@@ -161,6 +169,8 @@ class _Scanner:
                 i = self.nested(i, 2, ")")
             elif c in " \t\n|&;<>" or (c == ")" and depth == 0) or (c == "`" and closer == "`"):
                 break
+            elif c == "(" and self.fish:
+                i = self.nested(i, 1, ")")
             elif c in "()":
                 depth += 1 if c == "(" else -1
                 i += 1
@@ -172,13 +182,13 @@ class _Scanner:
                 end = len(text) if end == -1 else end + 1
                 self.add(i, end, "quoted")
                 i = end
-            elif text.startswith("$'", i):
+            elif text.startswith("$'", i) and not self.fish:
                 i = self.dollar_quoted(i)
             elif c == '"':
                 i = self.double_quoted(i)
             elif c == "$":
                 i = self.dollar(i, quoted=False)
-            elif c == "`":
+            elif c == "`" and not self.fish:
                 i = self.nested(i, 1, "`")
             elif c in "*?":
                 self.add(i, i + 1, "globbing")
@@ -264,19 +274,19 @@ class _Scanner:
 
 
 class Highlighter(gui.commands.Highlighter):
-    def __init__(self, directory, theme, parent):
+    def __init__(self, directory, theme, program, parent):
         super().__init__(theme, parent)
         self._enabled = True
         # The shell's working directory, for telling which words are files.
         self.directory = pathlib.Path(directory)
-        self._names = None  # Of zsh's aliases, functions, builtins and commands, once it has listed them.
+        self._names = None  # Of the shell's aliases, functions, builtins and commands, once it has listed them.
+        self._fish = terminal.shells.of(program).fish
         self._text = None
         self._spans = []
         self._process = PySide6.QtCore.QProcess(self)
         self._process.setStandardInputFile(PySide6.QtCore.QProcess.nullDevice())
         self._process.finished.connect(self._load_names)
-        listing = "print -rl -- ${(k)aliases} ${(k)functions} ${(k)builtins} ${(k)commands}"
-        self._process.start("zsh", ["-i", "-c", listing])
+        self._process.start(program, ["-i", "-c", terminal.shells.of(program).listing])
 
     def set_enabled(self, enabled):
         if enabled != self._enabled:
@@ -306,7 +316,7 @@ class Highlighter(gui.commands.Highlighter):
                     return None
             return self._command_style(word)
 
-        found = spans(text, command_style, lambda word: False)
+        found = spans(text, command_style, lambda word: False, self._fish)
         return bool(text.strip()) and all(style != "unknown-token" for _, _, style in found)
 
     def highlight_input(self, text, document):
@@ -322,7 +332,7 @@ class Highlighter(gui.commands.Highlighter):
             self._text = document
             # Qt counts positions in UTF-16 units, so a character outside the BMP, like an emoji, counts twice.
             offsets = list(itertools.accumulate((2 if ord(c) > 0xFFFF else 1 for c in document), initial=0))
-            found = spans(document, command_style, is_path)
+            found = spans(document, command_style, is_path, self._fish)
             self._spans = [(offsets[start], offsets[end], style) for start, end, style in found]
         block = self.currentBlock()
         first, last = block.position(), block.position() + block.length()

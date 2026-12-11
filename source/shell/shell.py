@@ -22,6 +22,24 @@ def environment():
     }
 
 
+# A shell's name, by its program: zsh, bash or fish, which each have an integration in the folder of that name.
+def kind(program):
+    return pathlib.Path(program).name
+
+
+# The command line and environment that start a shell from its integration.
+def startup(program):
+    folder = pathlib.Path(__file__).parent
+    variables = os.environ | {"TERM": "xterm-256color"}
+    match kind(program):
+        case "bash":
+            return [program, "--rcfile", str(folder / "bash" / "integration.bash"), "-i"], variables
+        case "fish":
+            variables["LOW_ORBIT_INTEGRATION"] = str(folder / "fish" / "integration.fish")
+            return [program, "--init-command", "source $LOW_ORBIT_INTEGRATION"], variables
+    return [program], environment()
+
+
 class Shell(PySide6.QtCore.QObject):
     started = PySide6.QtCore.Signal()
     output = PySide6.QtCore.Signal(bytes)
@@ -32,10 +50,11 @@ class Shell(PySide6.QtCore.QObject):
     remote_changed = PySide6.QtCore.Signal(str)
 
     # Wrap, if it's given, turns zsh's command line into the one that starts it, like a sandbox's.
-    def __init__(self, directory, parent=None, wrap=None):
+    def __init__(self, directory, parent=None, wrap=None, program="zsh"):
         super().__init__(parent)
-        program = wrap(["zsh"]) if wrap is not None else ["zsh"]
-        self._process = ptyprocess.PtyProcess.spawn(program, cwd=directory, env=environment())
+        command, variables = startup(program)
+        command = wrap(command) if wrap is not None else command
+        self._process = ptyprocess.PtyProcess.spawn(command, cwd=directory, env=variables)
         # zsh's own process group, which is in the foreground at its prompt; None until its first, since the process
         # started may only wrap zsh, like a sandbox does, and isn't to be interrupted.
         self._group = None
