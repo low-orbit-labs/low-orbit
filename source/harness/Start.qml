@@ -6,16 +6,30 @@ import gui
 import harness
 
 // Once every tab is closed: a folder to work in, picked or one worked in before. With the keyboard, opening a folder is
-// picked at first, and the arrows go to the rest.
+// picked at first, and the arrows go to the rest. Once the window works in a folder, only a new session there.
 Item {
     id: start
     signal newTab(url folder)
-    onVisibleChanged: if (visible) openFolder.forceActiveFocus()
-    Component.onCompleted: Qt.callLater(() => { if (visible) openFolder.forceActiveFocus() })
+    property url workspace
+    readonly property Item first: workspace.toString() !== "" ? newSession : openFolder
+    onVisibleChanged: if (visible) first.forceActiveFocus()
+    onFirstChanged: if (visible) first.forceActiveFocus()
+    Component.onCompleted: Qt.callLater(() => { if (visible) first.forceActiveFocus() })
+
+    // Codicons' add.
+    StartButton {
+        id: newSession
+        anchors.centerIn: parent
+        visible: start.first === newSession
+        glyph: ""
+        text: "New Session"
+        onClicked: start.newTab(start.workspace)
+    }
 
     ColumnLayout {
         anchors.centerIn: parent
         width: Math.min(420, parent.width - 32)
+        visible: start.first === openFolder
         spacing: 16
 
         RowLayout {
