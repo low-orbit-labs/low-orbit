@@ -9,7 +9,8 @@ ApplicationWindow {
     id: window
     required property var tabs
     required property url logo
-    // The app's own view for once every tab is closed, which asks for a tab with its newTab signal.
+    // The app's own view for once every tab is closed, which asks for a tab with its newTab signal. One with a workspace
+    // property is given the window's, below, to offer a new tab in.
     required property url start
     // The app's own popups for its status bars, which their segments open, and its own sections of the AI and Settings
     // pages; each empty if it has none.
@@ -34,11 +35,16 @@ ApplicationWindow {
             page?.focusInput?.();
     }
 
+    // The place the window works in, like the harness's folder, which only some sessions give: the last current tab's
+    // location, and what a new tab there opens. It's kept once every tab is closed, so the window stays in it.
+    property string location
+    property url workspace
+
     // New tabs open right of the current one. With no target, one opens what the current tab's session gives for new
-    // tabs, like the harness's folder.
+    // tabs, like the harness's folder, or with no tab, the window's workspace.
     function newTab(target) {
         const session = tabBar.currentItem ? tabBar.currentItem.session : null;
-        const opened = target ?? (session && session.new_tab_target) ?? "";
+        const opened = target ?? (session ? session.new_tab_target : window.workspace) ?? "";
         tabBar.currentIndex = window.tabs.add(tabBar.currentIndex + 1, opened);
     }
 
@@ -92,8 +98,9 @@ ApplicationWindow {
             Layout.fillWidth: true
             logo: window.logo
             findable: window.findable
-            // Only some sessions work in something to show, like the harness's folder.
-            location: (tabBar.currentItem && tabBar.currentItem.session.location) || ""
+            // Only some sessions work in something to show, like the harness's folder, which stays once every tab is
+            // closed.
+            location: tabBar.currentItem ? tabBar.currentItem.session.location || "" : window.location
             onOpenPage: kind => window.openPage(kind)
             onFind: window.find()
         }
@@ -115,6 +122,13 @@ ApplicationWindow {
                 // Closing the first tab while it's current keeps the index, but TabBar doesn't check the tab that takes its
                 // place.
                 onCountChanged: if (currentItem && !currentItem.checked) currentItem.checked = true
+                onCurrentItemChanged: {
+                    const session = currentItem ? currentItem.session : null;
+                    if (session && session.location) {
+                        window.location = session.location;
+                        window.workspace = session.new_tab_target;
+                    }
+                }
 
                 Repeater {
                     model: window.tabs
@@ -272,11 +286,19 @@ ApplicationWindow {
         }
 
         Loader {
+            id: startView
             Layout.fillWidth: true
             Layout.fillHeight: true
             visible: tabBar.count === 0
             source: window.start
             onLoaded: item.newTab.connect(window.newTab)
+
+            Binding {
+                target: startView.item
+                property: "workspace"
+                value: window.workspace
+                when: !!startView.item && "workspace" in startView.item
+            }
         }
 
         StackLayout {
