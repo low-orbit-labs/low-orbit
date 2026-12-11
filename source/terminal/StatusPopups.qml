@@ -29,6 +29,7 @@ Item {
             // Listed only while open, so it's fresh each time, and a big folder isn't listed for nothing.
             rows: explorer.visible ? bar.status.entries : []
             tree: true
+            maximumHeight: explorer.roomAbove(bar)
             onPicked: row => {
                 if (row.up) {
                     bar.status.up();

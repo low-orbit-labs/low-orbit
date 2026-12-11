@@ -14,6 +14,10 @@ Popup {
     focus: true
     y: -height - 6
 
+    function roomAbove(bar) {
+        return bar.y - 6 - topPadding - bottomPadding - margins;
+    }
+
     // Closes instead if it's open there already, as when its keys are pressed again.
     function openAbove(item) {
         if (opened && parent === item) {

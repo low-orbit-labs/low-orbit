@@ -43,6 +43,7 @@ Item {
         PopupList {
             id: sessionRows
             above: sessionSearch
+            maximumHeight: sessionList.roomAbove(bar) - y
             rows: {
                 if (!sessionList.visible)
                     return [];
