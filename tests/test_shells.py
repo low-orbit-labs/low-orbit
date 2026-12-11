@@ -104,3 +104,16 @@ def test_tab_lists_the_options_and_picks_one(qtbot, home, name):
         assert replaced.args[0] == "ls src/foo.py "
     finally:
         completer.close()
+
+
+@pytest.mark.parametrize("name", ["zsh", *SHELLS])
+def test_comments_are_ignored_and_a_command_of_only_them_ends(qtbot, home, name):
+    running = shell.shell.Shell(home, program=shutil.which(name))
+    try:
+        output, status = run(qtbot, running, "echo one # two")
+        assert output.replace("\r", "").splitlines()[-1] == "one" and status == 0
+        run(qtbot, running, "false")
+        assert run(qtbot, running, "# only") == ("", 0)
+        assert run(qtbot, running, "echo three")[0].strip() == "three"
+    finally:
+        running.close()

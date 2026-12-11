@@ -8,6 +8,58 @@ PageView {
     property url section
     title: "Settings"
 
+    Loader {
+        Layout.fillWidth: true
+        visible: item !== null
+        source: page.section
+    }
+
+    Section {
+        title: "Sounds"
+
+        RowLayout {
+            Layout.fillWidth: true
+
+            Label {
+                Layout.fillWidth: true
+                text: "Sound effects"
+            }
+
+            Toggle {
+                checked: Sounds.enabled
+                onToggled: Sounds.set_enabled(checked)
+            }
+        }
+
+        RowLayout {
+            Layout.fillWidth: true
+            enabled: Sounds.enabled
+
+            Label {
+                Layout.fillWidth: true
+                text: "Volume"
+            }
+
+            // It's saved once it's let go of, or moved by keys, and plays a sound at that volume to hear it.
+            Slider {
+                id: volume
+                Layout.preferredWidth: 260
+                from: 0
+                to: 100
+                stepSize: 1
+                value: Sounds.volume
+
+                function save() {
+                    Sounds.set_volume(Math.round(volume.value));
+                    Sounds.play("done");
+                }
+
+                onMoved: if (!pressed) save()
+                onPressedChanged: if (!pressed) save()
+            }
+        }
+    }
+
     Section {
         title: "Appearance"
 
@@ -59,11 +111,5 @@ PageView {
                 onValueModified: Fonts.set_size(value)
             }
         }
-    }
-
-    Loader {
-        Layout.fillWidth: true
-        visible: item !== null
-        source: page.section
     }
 }

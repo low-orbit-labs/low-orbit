@@ -70,8 +70,8 @@ class _How(ctypes.Structure):
     _fields_ = [("flags", ctypes.c_uint64), ("mode", ctypes.c_uint64), ("resolve", ctypes.c_uint64)]
 
 
-# The files a tab's agent works on: only those in its workspace, as the kernel resolves their paths, and never its
-# secrets; and it changes none that run commands later, like git's hooks.
+# The files a tab's agent works on: only those in its workspace, its scratchpad and its artifacts, as the kernel
+# resolves their paths, and never its secrets; and it changes none that run commands later, like git's hooks.
 class Files:
     def __init__(self, policy):
         self.policy = policy
@@ -82,7 +82,7 @@ class Files:
         self.outside = False
 
     # A path the model gave, relative to the workspace, or absolute inside it; or absolute, or from ~, in a folder
-    # added, or with outside mode, anywhere.
+    # added or the agent's own, or with outside mode, anywhere.
     def relative(self, path):
         path = (path or ".").strip()
         if path.startswith("~"):
@@ -91,13 +91,20 @@ class Files:
             given = pathlib.Path(os.path.normpath(path))
             if given.is_relative_to(self.policy.workspace):
                 return str(given.relative_to(self.policy.workspace)) or "."
-            if not self.outside and not any(given.is_relative_to(folder) for folder in self.policy.added):
+            added = any(given.is_relative_to(folder) for folder in self.policy.added)
+            if not self.outside and not added and self.own(given) is None:
                 raise ToolError(
                     f"{path} is outside the workspace, {self.policy.workspace}. The user can let you reach it with "
                     "/add-dir or /confine."
                 )
             return str(given)
         return path
+
+    # The agent's own folder an absolute path is in, its scratchpad or its artifacts, or else None.
+    def own(self, path):
+        given = pathlib.PurePath(path)
+        folders = (self.policy.scratch, self.policy.artifacts)
+        return next((folder for folder in folders if folder is not None and given.is_relative_to(folder)), None)
 
     # Opens path beneath the workspace, or raises ToolError. A file to write is checked before it's made, and isn't
     # reached through a link or opened if it has other names. Nothing that waits, like a named pipe, is opened.
@@ -123,17 +130,21 @@ class Files:
             flags |= os.O_NOFOLLOW
         if not flags & os.O_PATH:
             flags |= os.O_NONBLOCK
-        # One in a folder added is opened beneath it, as one in the workspace is beneath that; one outside them all, as
-        # outside mode reaches, has an absolute path, which may lead anywhere.
+        # One in a folder added, or the agent's own, is opened beneath it, as one in the workspace is beneath that; one
+        # outside them all, as outside mode reaches, has an absolute path, which may lead anywhere.
         base, inside, resolve = self.policy.workspace, relative, RESOLVE_BENEATH | RESOLVE_NO_MAGICLINKS
         if os.path.isabs(relative):
             given = pathlib.Path(relative)
             folder = next((folder for folder in self.policy.added if given.is_relative_to(folder)), None)
-            if folder is None:
-                resolve = RESOLVE_NO_MAGICLINKS
-            else:
+            folder = folder or self.own(given)
+            if folder is not None:
                 base, inside = folder, str(given.relative_to(folder)) or "."
-        root = os.open(base, os.O_PATH | os.O_DIRECTORY | os.O_CLOEXEC)
+            else:
+                resolve = RESOLVE_NO_MAGICLINKS
+        try:
+            root = os.open(base, os.O_PATH | os.O_DIRECTORY | os.O_CLOEXEC)
+        except FileNotFoundError:
+            raise Missing(f"{path} doesn't exist.") from None
         try:
             how = _How(flags | os.O_CLOEXEC, mode if flags & os.O_CREAT else 0, resolve)
             descriptor = _libc.syscall(OPENAT2, root, os.fsencode(inside), ctypes.byref(how), ctypes.sizeof(how))
@@ -214,11 +225,12 @@ class Files:
     # turn's changes keep, as contents gives it.
     def write(self, path, given):
         relative = self.writable(path)
-        # One with an absolute path, in a folder added or, with outside mode, anywhere, has its folders made from that
-        # folder's, or from the root.
+        # One with an absolute path, in a folder added, the agent's own or, with outside mode, anywhere, has its folders
+        # made from that folder's, or from the root.
         folder, parts = ".", relative.parent.parts
         if relative.is_absolute():
-            base = next((added for added in self.policy.added if relative.is_relative_to(added)), pathlib.Path("/"))
+            root = self.own(relative) or pathlib.PurePath("/")
+            base = next((added for added in self.policy.added if relative.is_relative_to(added)), root)
             folder, parts = str(base), relative.parent.relative_to(base).parts
         for part in parts:
             folder = os.path.join(folder, part)

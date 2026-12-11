@@ -7,6 +7,7 @@ import PySide6.QtGui
 import PySide6.QtQml
 
 import ai.providers
+import ai.speech
 import gui.clipboard
 import gui.code
 import gui.commands
@@ -16,14 +17,17 @@ import gui.keybindings
 import gui.qml
 import gui.search
 import gui.settings
+import gui.sounds
 import gui.tabs
 import gui.theme
+import gui.voice
 
 
-# Runs an app. Its folder holds its own QML: Start.qml, and optionally StatusPopups.qml, AISection.qml and
-# SettingsSection.qml. Tab keys are its keybindings that open a tab with a target, each as (label, default keys, target)
+# Runs an app. Its folder holds its own QML: Start.qml, and optionally StatusPopups.qml, AISection.qml, AIModels.qml
+# and SettingsSection.qml. Tab keys are its keybindings that open a tab with a target, each as (label, default keys, target)
 # by its action, and popup keys those that open or close a status bar popup, each as (label, default keys, popup). Setup is called with the settings and providers before any tab opens, and quitting with the tabs'
-# sessions as the app quits.
+# sessions as the app quits. Command keys are the default keys of its meta-commands that have any, like the chat's /read,
+# by name.
 def run(
     name,
     app_id,
@@ -34,6 +38,7 @@ def run(
     assistant=False,
     tab_keys=None,
     popup_keys=None,
+    command_keys=None,
     setup=None,
     quitting=None,
 ):
@@ -71,6 +76,12 @@ def run(
     PySide6.QtQml.qmlRegisterSingletonInstance(gui.clipboard.Clipboard, "gui", 1, 0, "Clipboard", clipboard)
     glyphs = gui.font.Glyphs(app)
     PySide6.QtQml.qmlRegisterSingletonInstance(gui.font.Glyphs, "gui", 1, 0, "Glyphs", glyphs)
+    sounds = gui.sounds.Sounds(settings, app)
+    PySide6.QtQml.qmlRegisterSingletonInstance(gui.sounds.Sounds, "gui", 1, 0, "Sounds", sounds)
+    speech = ai.speech.Speech(settings, providers, app)
+    PySide6.QtQml.qmlRegisterSingletonInstance(ai.speech.Speech, "gui", 1, 0, "Speech", speech)
+    voice = gui.voice.Voice(speech, app)
+    PySide6.QtQml.qmlRegisterSingletonInstance(gui.voice.Voice, "gui", 1, 0, "Voice", voice)
     PySide6.QtQml.qmlRegisterType(gui.search.Search, "gui", 1, 0, "Search")
     PySide6.QtQml.qmlRegisterType(gui.search.Highlighter, "gui", 1, 0, "SearchHighlighter")
     PySide6.QtQml.qmlRegisterType(gui.code.CodeBlocks, "gui", 1, 0, "CodeBlocks")
@@ -80,8 +91,13 @@ def run(
 
     gui.commands.COMMANDS.update(commands or {})
     # Every meta-command can be bound to keys but /close, which Close tab does.
+    command_keys = command_keys or {}
     gui.keybindings.COMMANDS.update(
-        {f"commands.{name}": (f"/{name}", "") for name in gui.commands.COMMANDS if name != "close"}
+        {
+            f"commands.{name}": (f"/{name}", command_keys.get(name, ""))
+            for name in gui.commands.COMMANDS
+            if name != "close"
+        }
     )
     tab_keys = tab_keys or {}
     popup_keys = popup_keys or {}
@@ -90,7 +106,7 @@ def run(
     )
 
     tabs = gui.tabs.Tabs(lambda target, parent: new_session(target, theme, fonts, providers, parent), targets)
-    commands = gui.commands.Commands(tabs, app)
+    commands = gui.commands.Commands(tabs, sounds, app)
     PySide6.QtQml.qmlRegisterSingletonInstance(gui.commands.Commands, "gui", 1, 0, "Commands", commands)
 
     engine = PySide6.QtQml.QQmlApplicationEngine()
@@ -103,6 +119,7 @@ def run(
         "start": "Start.qml",
         "statusPopups": "StatusPopups.qml",
         "aiSection": "AISection.qml",
+        "aiModels": "AIModels.qml",
         "settingsSection": "SettingsSection.qml",
     }
     for key, file in parts.items():

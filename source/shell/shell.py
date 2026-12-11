@@ -67,6 +67,8 @@ class Shell(PySide6.QtCore.QObject):
         # Commands wait until zsh is at its prompt: one typed while another runs would be echoed into its output.
         self._commands = collections.deque()
         self._at_prompt = False
+        # The command sent that hasn't ended yet, or None.
+        self._sent = None
         self._notifier = PySide6.QtCore.QSocketNotifier(
             self._process.fd, PySide6.QtCore.QSocketNotifier.Type.Read, self
         )
@@ -79,8 +81,9 @@ class Shell(PySide6.QtCore.QObject):
     def _send_command(self):
         if self._at_prompt and self._commands:
             self._at_prompt = False
+            self._sent = self._commands.popleft()
             # Sent as a paste, so zsh takes a command of several lines as one.
-            self.write(f"\x1b[200~{self._commands.popleft()}\x1b[201~\r")
+            self.write(f"\x1b[200~{self._sent}\x1b[201~\r")
 
     def write(self, text):
         self._process.write(text.encode())
@@ -193,6 +196,15 @@ class Shell(PySide6.QtCore.QObject):
                     status = 0 if remote else status
                     self._remote = remote
                     self.remote_changed.emit(remote)
+                # A command with nothing to run, like one that's all comments or can't be parsed, ends without
+                # having started, so it's started here. The status is then the one before's, unless it couldn't be
+                # parsed, so one that's all comments, or blank, is given none.
+                if self._sent is not None and not self._running:
+                    self._running = True
+                    self.started.emit()
+                    if not self._sent.strip() or self._sent.lstrip().startswith("#"):
+                        status = 0
+                self._sent = None
                 if self._running:
                     self._running = False
                     self.finished.emit(status)

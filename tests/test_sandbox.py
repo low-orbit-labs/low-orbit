@@ -6,6 +6,7 @@ import subprocess
 import pytest
 
 import harness.bubblewrap
+import harness.commands
 import harness.files
 import harness.sandbox
 import harness.tools
@@ -289,6 +290,63 @@ def test_commands_cant_get_out(places, script):
 def test_commands_change_nothing_outside(places):
     assert sandboxed(places, "echo changed > ~/notes.txt; cat ~/notes.txt").stdout == "changed\n"
     assert (places.home / "notes.txt").read_text() == "private\n"
+
+
+# A command in the scratchpad reads the workspace, but writes only the scratchpad, even with the sandbox off.
+@needs_bubblewrap
+@pytest.mark.parametrize(
+    "script",
+    [
+        "echo changed > {workspace}/a.txt",
+        "echo made > {workspace}/made.txt",
+        "echo cached > ~/.npm/cached",
+        "python3 -c 'import socket; socket.create_connection((\"1.1.1.1\", 53), 3)'",
+        "kill -0 1 && kill -0 {pid}",
+    ],
+)
+def test_scratch_commands_change_nothing_but_the_scratchpad(places, tmp_path, script):
+    (tmp_path / "scratch").mkdir()
+    (places.home / ".npm").mkdir()
+    places = dataclasses.replace(places, scratch=tmp_path / "scratch", write=[places.home / ".npm"])
+    policy = harness.sandbox.in_scratch(harness.sandbox.unconfined(places))
+    result = sandboxed(policy, f"pwd; cat {places.workspace}/a.txt; echo kept > kept")
+    assert result.stdout.splitlines() == [str(places.scratch), "one", "two", "three"], result.stderr
+    assert (places.scratch / "kept").read_text() == "kept\n"
+    assert sandboxed(policy, script.format(workspace=places.workspace, pid=os.getpid())).returncode != 0
+    assert (places.workspace / "a.txt").read_text() == "one\ntwo\nthree\n"
+    assert not (places.workspace / "made.txt").exists() and not (places.home / ".npm" / "cached").exists()
+
+
+def test_files_reach_the_scratchpad(places, tmp_path):
+    scratch = tmp_path / "scratch"
+    with pytest.raises(harness.files.ToolError, match="outside the workspace"):
+        harness.tools.run(files(places), "write_file", {"path": f"{scratch}/notes.txt", "content": "made"})
+    scratch.mkdir()
+    tools = files(dataclasses.replace(places, scratch=scratch))
+    harness.tools.run(tools, "write_file", {"path": f"{scratch}/deep/notes.txt", "content": "made"})
+    assert (scratch / "deep" / "notes.txt").read_text() == "made"
+    listed = harness.tools.run(tools, "list_files", {"pattern": "**/*.txt", "path": str(scratch)})["content"]
+    assert listed == f"{scratch}/deep/notes.txt"
+    # A link in it leads nowhere outside it.
+    (scratch / "link").symlink_to(places.workspace)
+    with pytest.raises(harness.files.ToolError, match="leads outside"):
+        harness.tools.run(tools, "read_file", {"path": f"{scratch}/link/a.txt"})
+
+
+# The artifacts are written by commands, in the scratchpad too, and by the file tools, though they're among the app's
+# files, which are kept read-only.
+@needs_bubblewrap
+def test_commands_and_files_reach_the_artifacts(places, tmp_path):
+    artifacts = places.home / ".local" / "share" / "low-orbit" / "harness" / "artifacts"
+    artifacts.mkdir(parents=True)
+    (tmp_path / "scratch").mkdir()
+    places = dataclasses.replace(places, scratch=tmp_path / "scratch", artifacts=artifacts)
+    for number, policy in enumerate([places, harness.sandbox.in_scratch(harness.sandbox.unconfined(places))]):
+        result = sandboxed(policy, f"echo made > {artifacts}/{number}.svg")
+        assert result.returncode == 0, result.stderr
+        assert (artifacts / f"{number}.svg").read_text() == "made\n"
+    harness.tools.run(files(places), "write_file", {"path": f"{artifacts}/page.html", "content": "made"})
+    assert (artifacts / "page.html").read_text() == "made"
 
 
 @needs_bubblewrap

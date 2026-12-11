@@ -1,9 +1,11 @@
 import base64
+import contextlib
 import copy
 import html
 import os
 import pathlib
 import platform
+import shutil
 import time
 
 import PySide6.QtCore
@@ -18,12 +20,13 @@ import gui.markdown
 import gui.response_blocks
 import gui.saved
 import gui.status
+import harness.artifacts
 import harness.calls
 import harness.commands
 import harness.diffs
 import harness.files
 import harness.includes
-import harness.layers
+import harness.memories
 import harness.queue
 import harness.review
 import harness.sandbox
@@ -98,8 +101,8 @@ MODES = {
     "dangerous": {"name": "Dangerous", "style": "red"},
 }
 CHAT = (
-    "This is Chat mode: talk it over with the user and plan. Read and search all you need, but change no files and run "
-    "no commands; they're turned down."
+    "This is Chat mode: talk it over with the user and plan. Read and search all you need, but change no files, and run "
+    "commands only in your scratchpad, if you have one; the rest are turned down."
 )
 # A waiting call's buttons, Codicons' check and close; and a message's, refresh and discard.
 APPROVE = {"name": "approve", "icon": "", "tip": "Allow", "shown": True, "style": "green"}
@@ -125,6 +128,32 @@ OUTSIDE = (
 UNSANDBOXED = (
     "The sandbox is off: commands run outside it, as the user, and reach everything the user can but secrets. Take "
     "care with them."
+)
+# What the agent is told of its scratchpad, where it has one.
+SCRATCH = (
+    "Besides the folder, you have a scratchpad, {scratch}, for trying things out apart from the work, like code to see "
+    "how something behaves. The file tools and commands reach it by its path. A command run with scratch set runs in "
+    "it, sandboxed even when the sandbox is off: it can read the folder, but write only in the scratchpad and your "
+    "artifacts, and it starts there.{network} Since it can change nothing else, it runs without the user's asking to "
+    "allow it, even in Chat mode. Your subagents share it. It's kept with the session, and the user doesn't review it, "
+    "so what's to be kept with the work goes in the folder."
+)
+ARTIFACTS = (
+    "To show the user what's better seen than told, like logos to pick from, a diagram or a chart, make a web page, an "
+    "artifact, with make_artifact, which opens it in their browser. Your artifacts are kept in {artifacts}, with the "
+    "session, and the user doesn't review them. Your subagents share them. {reach}"
+)
+# What the agent is told of its memories of the workspace, before they're listed as the session started.
+MEMORIES = (
+    "You keep memories of this folder for later sessions: recall searches them, remember reads one in full, memorize "
+    "saves one, and forget deletes one. Each is a short Markdown note, named in a few words in lowercase joined by "
+    "dashes, like tabs-not-spaces, that starts with a line summing it up, then says what to do, why, and when it "
+    "applies. Memorize what a later session would need and couldn't find in the folder, like what the user prefers, a "
+    "correction they made, or a decision and why; not what only this session needs, or what the folder's files or its "
+    "history already say. Update a memory before saving another like it, and fix or forget one that turns out wrong. "
+    "They're your own: changing them never asks the user, even in Chat mode, and isn't reviewed or undone with the "
+    "work. Your subagents share them. Here they are as this session started, with their first lines; remember one in "
+    "full when it bears on the work."
 )
 # What a message sent while the agent works starts with, as it's given to it.
 SENT_WHILE_WORKING = "(The user sent this while you worked. Take it into account from here on.)"
@@ -278,12 +307,25 @@ class Session(PySide6.QtCore.QObject):
         super().__init__(parent)
         self._subagent = subagent
         self.kept = subagent is not None
-        self._settings = settings
         self._sessions = sessions
         self._host = subagent["host"] if subagent else host
         self._workspace = pathlib.Path(workspace) if self._host else pathlib.Path(workspace).resolve()
+        # The settings.toml in the workspace's own folder goes over the shared settings; a subagent has its agent's.
+        if not subagent:
+            settings = settings.with_overrides(harness.sessions.workspace_folder(self.key) / "settings.toml")
+        self._settings = settings
         self._theme = theme
         self._fonts = fonts
+        # The session's scratchpad and artifacts, which opening a session picks, where the session is saved, or will be,
+        # and its folder, with what else is kept of it.
+        self._scratch = None
+        self._artifacts = None
+        self._own_path = None
+        self._folder = None
+        # The workspace's memories, kept here for one on another machine too; and what the agent is given of them, as
+        # they were when the session first asked for it, or None before.
+        self._memories = harness.sessions.memories(self.key)
+        self._remembered = None
         if self._host is None:
             self._policy = harness.sandbox.policy(self._workspace, settings)
             self._files = harness.files.Files(self._policy)
@@ -301,9 +343,16 @@ class Session(PySide6.QtCore.QObject):
         )
         self._pending.changed.connect(self.attachments_changed)
         self._pending.failed.connect(lambda error: self.notice(error, True))
-        self._choice = subagent["choice"] if subagent else providers.tab_choice(self)
-        self._assistant_choice = subagent["assistant"] if subagent else providers.tab_choice(self, assistant=True)
-        self._tools = harness.tools.TOOLS if subagent else [*harness.tools.TOOLS, harness.tools.TASK]
+        self._choice = subagent["choice"] if subagent else providers.tab_choice(self, settings=settings)
+        self._assistant_choice = (
+            subagent["assistant"] if subagent else providers.tab_choice(self, assistant=True, settings=settings)
+        )
+        self._tools = [
+            *harness.tools.TOOLS,
+            *harness.memories.TOOLS,
+            harness.artifacts.TOOL,
+            *([] if subagent else [harness.tools.TASK]),
+        ]
         self._agent = ai.agent.Agent(self._choice, "", self._tools, self)
         self._calls = harness.calls.Calls(
             self._checker, self._mode, self._run, self._check_request, self._working_in_background, self
@@ -328,7 +377,13 @@ class Session(PySide6.QtCore.QObject):
         self._namer = ai.llm.LLM(self._assistant_choice, NAMING, self)
         self._namer.answered.connect(self._take_title)
         self._commands = harness.commands.Commands(
-            self._workspace, self._host, self._policy, theme, self._assistant_choice, self
+            self._workspace,
+            self._host,
+            self._policy,
+            theme,
+            self._assistant_choice,
+            harness.sessions.workspace_folder(self.key),
+            self,
         )
         self._commands.printed.connect(self._show_soon)
         self._commands.finished.connect(self._calls.finish)
@@ -523,7 +578,9 @@ class Session(PySide6.QtCore.QObject):
     # with them.
     def _add_folders(self, folders):
         self._added = list(folders)
-        self._policy = harness.sandbox.policy(self._workspace, self._settings, self._added)
+        self._policy = harness.sandbox.policy(
+            self._workspace, self._settings, self._added, self._scratch, self._artifacts
+        )
         self._files.policy = self._policy
         self._commands.set_policy(self._policy)
         self.folders_changed.emit()
@@ -540,7 +597,7 @@ class Session(PySide6.QtCore.QObject):
             return f"{folder} is the workspace, or in it, or holds it."
         if any(folder.is_relative_to(other) or other.is_relative_to(folder) for other in self._added):
             return f"{folder} is added already, or in one added, or holds one."
-        if harness.layers.ROOT.resolve().is_relative_to(folder):
+        if harness.sessions.FOLDER.resolve().is_relative_to(folder):
             return f"{folder} holds the app's own files, so it can't be added."
         self._add_folders([*self._added, folder])
         self._save()
@@ -875,6 +932,28 @@ class Session(PySide6.QtCore.QObject):
     def _open(self, path):
         saved = self._sessions.load(path) if path is not None else None
         self._path = path if saved is not None else None
+        # Its folder is the one it's saved in, or will be, with its scratchpad and what's pending of its commands, made
+        # once the agent works in it, as nothing of the workspace's is made before; nothing in it is deleted but with
+        # the session. A subagent's folder is in its agent's, and it shares its scratchpad. There's no scratchpad
+        # without the sandbox, nor on another machine.
+        self._own_path = None if self._subagent else self._path or self._sessions.new_path(self.key)
+        if self._subagent:
+            self._folder = self._subagent["folder"] / "subagents" / self._subagent["key"]
+        else:
+            self._folder = self._own_path.parent
+        self._commands.keep_pending_in(self._folder / "pending")
+        self._scratch = None
+        if self._subagent:
+            self._scratch = self._subagent.get("scratch")
+        elif self._host is None and harness.sandbox.available() is None:
+            self._scratch = harness.sessions.scratchpad(self._own_path).resolve()
+        # Its artifacts are here even for a workspace on another machine, since they open in this one's browser.
+        if self._subagent:
+            self._artifacts = self._subagent.get("artifacts")
+        else:
+            self._artifacts = harness.sessions.artifacts(self._own_path).resolve()
+        # It's given the memories as they are when it starts.
+        self._remembered = None
         saved = saved or {"name": "", "turns": []}
         self._name = saved["name"] if saved.get("renamed") else None
         self._search = bool(saved.get("search", self._search))
@@ -948,8 +1027,12 @@ class Session(PySide6.QtCore.QObject):
         else:
             self._ask(index)
 
-    # Starts the agent on the turn at index, from its message.
+    # Starts the agent on the turn at index, from its message, with the session's scratchpad made, if it isn't.
     def _ask(self, index):
+        for folder in (self._scratch, self._artifacts):
+            if folder is not None and not self._subagent:
+                with contextlib.suppress(OSError):
+                    folder.mkdir(parents=True, exist_ok=True)
         turn = self._turns[index]
         turn.update(steps=[], messages=[], error=None, duration="", model="", tokens=0, truncated=False, context=0)
         if index < self._compactor.covered:
@@ -995,12 +1078,29 @@ class Session(PySide6.QtCore.QObject):
             told += f"\n\n{OUTSIDE}"
         if not self._commands.sandboxed:
             told += f"\n\n{UNSANDBOXED}"
+        if self._policy.scratch is not None:
+            network = "" if self._policy.scratch_network else " It can't reach the network."
+            told += f"\n\n{SCRATCH.format(scratch=self._policy.scratch, network=network)}"
+        if self._artifacts is not None:
+            if self._policy.artifacts is not None:
+                reach = (
+                    "The file tools and commands reach them by their paths, scratch commands too: change a page with "
+                    "edit_file, and make what it shows, like images, beside it, to link by name."
+                )
+            else:
+                reach = "Only make_artifact reaches them: change a page by making it again, with what it shows in it."
+            told += f"\n\n{ARTIFACTS.format(artifacts=self._artifacts, reach=reach)}"
         if self._added:
             listed = "\n".join(f"- {folder}" for folder in self._added)
             told += (
                 "\n\nThese folders are added besides it, and you work in them as in it, by their absolute paths, "
                 f"with the file tools and commands:\n{listed}"
             )
+        # The memories are listed once, as the session starts, so saving one leaves the instructions as the provider
+        # cached them.
+        if self._remembered is None:
+            self._remembered = harness.memories.search(self._memories)
+        told += f"\n\n{MEMORIES}\n\n{self._remembered}"
         told += self._compactor.told("session")
         start = self._compactor.covered
         messages = []
@@ -1140,6 +1240,9 @@ class Session(PySide6.QtCore.QObject):
             "unsandboxed": self._commands.unsandboxed,
             "added": self._added,
             "host": self._host,
+            "scratch": self._scratch,
+            "artifacts": self._artifacts,
+            "folder": self._folder,
         }
         return Session(
             self._sessions,
@@ -1207,11 +1310,21 @@ class Session(PySide6.QtCore.QObject):
             self._commands.run(step, self._turn)
             return
         try:
-            result = harness.tools.run(self._files, step["name"], step["arguments"])
+            if step["name"] in harness.memories.NAMES:
+                result = harness.memories.run(self._memories, step["name"], step["arguments"])
+            elif step["name"] == harness.artifacts.TOOL["name"]:
+                result, made = harness.artifacts.run(self._artifacts, step["arguments"])
+                step["artifact"] = str(made)
+                # Where the file tools reach it, it can be edited now without being read.
+                if self._policy.artifacts is not None:
+                    self._files.saw(str(made), step["arguments"]["content"])
+            else:
+                result = harness.tools.run(self._files, step["name"], step["arguments"])
         except harness.files.ToolError as error:
             self._calls.finish(step, str(error), str(error), 1)
             return
-        if result["changed"] is not None:
+        # What's changed in the scratchpad or the artifacts isn't the work's, so it isn't reviewed or undone.
+        if result["changed"] is not None and self._files.own(self._files.relative(result["changed"][0])) is None:
             path, before = result["changed"]
             path = os.path.normpath(self._files.relative(path))
             try:
@@ -1427,10 +1540,31 @@ class Session(PySide6.QtCore.QObject):
             return False
         app = harness.diffs.DiffApps(self._settings)
         if app.compares:
-            return app.open(*harness.diffs.copies(self._workspace, before, self.name))
+            return app.open(*harness.diffs.copies(self._folder / "diff", self._workspace, before, self.name))
         paths = [path for path in before if not os.path.isabs(path)]
-        folder = self._review.make(self._workspace, paths, self.name, self._files) if paths else None
-        return folder is not None and app.open(folder)
+        if not paths or (patch := self._write_patch()) is None:
+            return False
+        changes = self._changes(0)
+        made = self._review.make(
+            self._folder / "review", patch, changes, self._workspace, paths, self.name, self._files
+        )
+        return made is not None and app.open(made)
+
+    # Writes the session's changes to its folder as a patch, which /git makes its review from, rebased onto what's
+    # current; gives its path, or None if it couldn't be written.
+    def _write_patch(self):
+        made = harness.diffs.patch(self._changes(0))
+        path = self._folder / "changes.patch"
+        if made is None:
+            return None
+        try:
+            path.parent.mkdir(parents=True, exist_ok=True)
+            written = path.with_name(path.name + ".new")
+            written.write_bytes(made)
+            written.replace(path)
+        except OSError:
+            return None
+        return path
 
     # Retrying or rewinding the turn at index drops what came after it, so it asks first whether to undo the changes
     # those turns made to files, if they made any.
@@ -1540,13 +1674,17 @@ class Session(PySide6.QtCore.QObject):
                 self.target_changed.emit()
             return
         if self._path is None:
-            self._path = self._sessions.new_path()
+            self._path = self._own_path
             self.target_changed.emit()
         try:
             pin, self._pin = self._pin, False
             self._sessions.save(self._path, self._saved(self._turns), pin)
         except OSError as error:
             self.notice(f"Couldn't save the session: {error.strerror}", True)
+            return
+        # Its changes are kept beside it as a patch, once it has any.
+        if self._changes(0) or (self._folder / "changes.patch").exists():
+            self._write_patch()
 
     def _follow_deletion(self, target):
         if self._path is not None and target == self.target.toString():
@@ -1556,7 +1694,7 @@ class Session(PySide6.QtCore.QObject):
 
     # The session as it's saved, with these of its turns.
     def _saved(self, turns):
-        transient = ("row", "data", "screen", "started", "shell", "layered", "since", "turn")
+        transient = ("row", "data", "screen", "started", "shell", "tab_shell", "layered", "since", "turn")
         kept = []
         for turn in turns:
             steps = [{key: value for key, value in step.items() if key not in transient} for step in turn["steps"]]
@@ -1577,17 +1715,25 @@ class Session(PySide6.QtCore.QObject):
             "turns": kept,
         }
 
-    # A copy of the session up to the turn at index, saved and opened in a new tab, in the same folder; or else why it
-    # couldn't be saved. The folder isn't copied, so the fork can't undo what the agent changed before it.
+    # A copy of the session up to the turn at index, saved and opened in a new tab, in the same folder, with a copy of
+    # its scratchpad and artifacts, as far as they can be copied; or else why it couldn't be saved. The folder isn't
+    # copied, so the fork can't undo what the agent changed before it.
     def _fork(self, index):
         turns = [turn | {"changes": {}} for turn in self._turns[: index + 1]]
         tokens = sum(turn["tokens"] for turn in turns)
         session = self._saved(turns) | {"name": f"{self.name} (fork)", "renamed": True, "tokens": tokens}
-        path = self._sessions.new_path()
+        path = self._sessions.new_path(self.key)
+        artifacts = harness.sessions.artifacts(path).resolve()
+        for step in [step for turn in session["turns"] for step in turn["steps"] if step.get("artifact")]:
+            step["artifact"] = str(artifacts / pathlib.Path(step["artifact"]).name)
         try:
             self._sessions.save(path, session)
         except OSError as error:
             return f"Couldn't save the fork: {error.strerror}"
+        for folder, target in [(self._scratch, harness.sessions.scratchpad(path)), (self._artifacts, artifacts)]:
+            if folder is not None and folder.exists():
+                with contextlib.suppress(OSError):
+                    shutil.copytree(folder, target, symlinks=True)
         self.open.emit(PySide6.QtCore.QUrl.fromLocalFile(str(path)))
         return None
 

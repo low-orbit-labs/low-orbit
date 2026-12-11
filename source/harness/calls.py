@@ -15,6 +15,8 @@ WAITING = (
     "Don't wait for work in the background with sleep: go on with something else, or end your turn. You're told when "
     "it ends."
 )
+
+
 # What the checker is told, to check a command in Auto mode before it runs.
 CHECKING = (
     "You check the commands an agent runs for its user, before they run, in a mode where the user isn't asked. Allow "
@@ -26,6 +28,12 @@ CHECKING = (
     "the system's files and the network; be very suspicious of one outside it, which reaches everything the user "
     "can. Reply with only allow, or with deny: and one short sentence saying why, which the agent is told."
 )
+
+
+# Whether a call is a command in the scratchpad, which never asks first nor is checked, and runs in Chat mode too, since
+# it can change nothing outside it: where there's no scratchpad, it's turned down.
+def in_scratch(step):
+    return step["name"] == "run" and (step["arguments"] or {}).get("scratch") is True
 
 
 # The calls of the agent's answer, as their steps, run one after another: each at once, or once you allow it, or once
@@ -111,7 +119,7 @@ class Calls(PySide6.QtCore.QObject):
         return batch
 
     def _asks(self, step):
-        if step["name"] in harness.tools.UNASKED:
+        if step["name"] in harness.tools.UNASKED or in_scratch(step):
             return False
         if step["name"] in harness.tools.EDITING:
             return self.mode == "ask"
@@ -135,17 +143,18 @@ class Calls(PySide6.QtCore.QObject):
                 if sleeps(step):
                     step["state"] = "running"
                     self.finish(step, WAITING, "Not waited: you're told when work in the background ends", 1)
-                elif self.mode == "chat" and step["name"] not in harness.tools.UNASKED:
+                elif self.mode == "chat" and step["name"] not in harness.tools.UNASKED and not in_scratch(step):
                     step["state"] = "running"
                     self.finish(step, CHATTING, "Not done in Chat mode", 1)
                 elif self._asks(step):
                     step["state"] = "asking"
                     self.waiting_changed.emit()
                     self.changed.emit(step)
-                # In Auto mode, a command is checked before it runs, unless it only reads.
+                # In Auto mode, a command is checked before it runs, unless it only reads, or runs in the scratchpad.
                 elif (
                     self.mode == "auto"
                     and step["name"] == "run"
+                    and not in_scratch(step)
                     and not harness.reads.cleared((step["arguments"] or {}).get("command"))
                 ):
                     step["state"] = "checking"

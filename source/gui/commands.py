@@ -13,6 +13,7 @@ COMMANDS = {
     "stop": ("/stop", "Stop what's running, like the stop button"),
     "model": ("/model [name]", "Pick the tab's model, or use the one named"),
     "effort": ("/effort [level]", "Pick the effort the model puts in, or set it"),
+    "sound": ("/sound", "Turn sound effects on or off"),
 }
 
 
@@ -23,20 +24,32 @@ def name_span(text):
     return match.span(1) if match and match.group(2) in COMMANDS else None
 
 
+# Where a name that looks like a meta-command's is in text, with its slash, as name_span gives it, and the name, whether
+# it's one or not; None if text doesn't start with one. A path, like /usr/bin/ls, has another slash, and one that's
+# there, like /tmp, is taken as a path.
+def named(text):
+    match = re.match(r"\s*(/([\w-]+))(?=\s|$)", text)
+    if match is None or os.path.exists(match.group(1)):
+        return None
+    return match.span(1), match.group(2)
+
+
 # Meta-commands work the same in every app's tabs. What a tab holds is its session's, which gives clear, last_output,
 # notice, rename, kill, choice and popup for them.
 class Commands(PySide6.QtCore.QObject):
-    def __init__(self, tabs, parent=None):
+    def __init__(self, tabs, sounds, parent=None):
         super().__init__(parent)
         self._tabs = tabs
+        self._sounds = sounds
 
     # Runs the text if it's a meta-command, which says nothing, but only acts. Gives "" if it isn't one; "failed" if it
-    # couldn't be done, like /rename with no name, which the tab keeps to fix; or else "done".
+    # couldn't be done, like /rename with no name, or only looks like one the app doesn't have, like /voice outside the
+    # chat, which the tab keeps to fix; or else "done".
     @PySide6.QtCore.Slot(PySide6.QtCore.QObject, str, result=str)
     def run(self, session, text):
         text = text.strip()
         if name_span(text) is None:
-            return ""
+            return "" if named(text) is None else "failed"
         session.history.add(text)
         return self._run(session, text)
 
@@ -73,6 +86,10 @@ class Commands(PySide6.QtCore.QObject):
         # With nothing given, the status bar's model picker, which has the efforts too.
         elif name in ("model", "effort"):
             session.popup.emit("model", "")
+        # Turned on, one plays, to hear it's on.
+        elif name == "sound":
+            self._sounds.set_enabled(not self._sounds.enabled)
+            self._sounds.play("done")
         # Or one of the app's own, like the chat's /retry, which its session runs with the text after the name, and says
         # whether it could.
         elif name in ("rename", "copy") or not session.command(name, text[1 + len(name) :].strip()):
@@ -80,8 +97,9 @@ class Commands(PySide6.QtCore.QObject):
         return "done"
 
 
-# Colors a meta-command's name green in the input. A session colors the rest in highlight_input, which gets the line's
-# text and the whole input's.
+# Colors a meta-command's name green in the input, and red a name no meta-command has, once none starts with it, so
+# not while one's still being typed. A session colors the rest in highlight_input, which gets the line's text and the
+# whole input's.
 class Highlighter(PySide6.QtGui.QSyntaxHighlighter):
     def __init__(self, theme, parent=None):
         super().__init__(parent)
@@ -91,13 +109,18 @@ class Highlighter(PySide6.QtGui.QSyntaxHighlighter):
     def highlightBlock(self, text):
         document = self.document().toPlainText()
         span = name_span(document)
+        found = named(document) if span is None else None
+        if found is not None and not any(name.startswith(found[1]) for name in COMMANDS):
+            span, color = found[0], "red"
+        else:
+            color = "green"
         if span is None:
             self.highlight_input(text, document)
         else:
             start = span[0] - self.currentBlock().position()
             if 0 <= start < len(text):
                 style = PySide6.QtGui.QTextCharFormat()
-                style.setForeground(self._theme.color("green"))
+                style.setForeground(self._theme.color(color))
                 self.setFormat(start, span[1] - span[0], style)
         # A change can recolor the lines after it, as when it opens a quote or makes the input a meta-command; a new
         # state makes Qt go on to them.

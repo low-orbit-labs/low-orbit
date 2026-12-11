@@ -1,4 +1,5 @@
 import argparse
+import hashlib
 import importlib.metadata
 import pathlib
 import re
@@ -7,6 +8,7 @@ import sys
 import sysconfig
 import tarfile
 import textwrap
+import urllib.request
 import xml.etree.ElementTree
 
 # Each app's title, the files and folders it has besides those every app has, by where they are in source and where
@@ -31,14 +33,48 @@ APPS = {
     "chat": ("Low-Orbit Chat", {}, {}, []),
     "harness": ("Low-Orbit Harness", {}, {"shell/zsh": "shell/zsh"}, []),
 }
+# The packages whose data files an app needs besides those every app has: the chat's Kokoro has its settings in its
+# own, and reads text with the eSpeak NG that espeakng_loader has.
+PACKAGE_DATA = {"chat": ["kokoro_onnx", "espeakng_loader"]}
+# The models the apps come with, each as its files, by where they go in an app, as where they're downloaded from and
+# their SHA-256, and its license text in source: Whisper's small model, for voice input, and Kokoro, for the chat's
+# reading aloud. Whisper's large model is downloaded once it's picked.
+MODELS = {
+    "whisper": (
+        {
+            "models/whisper/ggml-small.bin": (
+                "https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-small.bin",
+                "1be3a9b2063867b937e64e2ec7483364a79917e157fa98c5d94b5c1fffea987b",
+            ),
+        },
+        "gui/licenses/Whisper-MIT.txt",
+    ),
+    "kokoro": (
+        {
+            "models/kokoro/kokoro-v1.0.fp16.onnx": (
+                "https://github.com/thewh1teagle/kokoro-onnx/releases/download/model-files-v1.1/kokoro-v1.0.fp16.onnx",
+                "f3a290d384fbb27966d462905c71a46cef9e5fd00516b40df32a0b4afe77ac96",
+            ),
+            "models/kokoro/voices-v1.0.bin": (
+                "https://github.com/thewh1teagle/kokoro-onnx/releases/download/model-files-v1.1/voices-v1.0.bin",
+                "bca610b8308e8d99f32e6fe4197e7ec01679264efed0cac9140fe9c29f1fbf7d",
+            ),
+        },
+        "gui/licenses/Kokoro-Apache-2.0.txt",
+    ),
+}
+APP_MODELS = {"terminal": ["whisper"], "chat": ["whisper", "kokoro"], "harness": ["whisper"]}
 # Where the source is. The notices point to it as it was at the commit an installer was built from.
 REPOSITORY = "https://gitlab.com/dustin_lee/low-orbit"
 # The license texts in source of the fonts every app has.
 FONT_NOTICES = ["gui/fonts/FiraCode-OFL.txt", "gui/fonts/JetBrainsMono-OFL.txt", "gui/fonts/NerdFonts-NOTICE.txt"]
-# License texts in source that packages don't come with, by package: latex2mathml's own, and the font's ziamath draws
+# License texts in source that packages don't come with, by package: espeakng-loader's own and that of eSpeak NG, which
+# it includes, latex2mathml's own, the font's ziamath draws with, and that of whisper.cpp, which pywhispercpp is built
 # with.
 PACKAGE_NOTICES = {
+    "espeakng-loader": ["gui/licenses/espeakng-loader-MIT.txt", "gui/licenses/espeak-ng-GPL.txt"],
     "latex2mathml": ["gui/licenses/latex2mathml-MIT.txt"],
+    "pywhispercpp": ["gui/licenses/whisper.cpp-MIT.txt"],
     "ziamath": ["gui/licenses/STIXTwoMath-OFL.txt"],
 }
 # Qt's packages, which come with no license texts. Qt has a part of its own in the notices.
@@ -56,6 +92,27 @@ def main():
     source = project / "source"
     report = project / "build" / f"{app}-report.xml"
     data = {"gui/*.qml": "gui/", "gui/qmldir": "gui/qmldir", f"{app}/*.qml": "./"} | own_data
+
+    # A model the app comes with, downloaded once into .cache/models, which CI keeps between builds, and checked
+    # against its hash.
+    def fetch(url, digest):
+        def hashed(path):
+            with path.open("rb") as file:
+                return hashlib.file_digest(file, "sha256").hexdigest()
+
+        path = project / ".cache" / "models" / url.rsplit("/", 1)[1]
+        if not path.exists() or hashed(path) != digest:
+            path.parent.mkdir(parents=True, exist_ok=True)
+            partial = path.with_name(path.name + ".part")
+            print(f"Downloading {url}", flush=True)
+            urllib.request.urlretrieve(url, partial)
+            if hashed(partial) != digest:
+                partial.unlink()
+                sys.exit(f"{url} isn't the file expected: its SHA-256 differs.")
+            partial.replace(path)
+        return path
+
+    models = {target: fetch(*source) for model in APP_MODELS[app] for target, source in MODELS[model][0].items()}
     folders = {"gui/fonts": "gui/fonts", "gui/themes": "gui/themes"} | own_folders
     subprocess.run(
         [
@@ -65,7 +122,8 @@ def main():
             "--standalone",
             "--assume-yes-for-downloads",
             "--enable-plugin=pyside6",
-            "--include-qt-plugins=qml",
+            # Sound is played and heard through multimedia, and the system's voice speaks through texttospeech.
+            "--include-qt-plugins=qml,multimedia,texttospeech",
             "--noinclude-custom-mode=anthropic:bytecode",
             "--noinclude-custom-mode=openai:bytecode",
             "--noinclude-custom-mode=google.genai:bytecode",
@@ -78,6 +136,8 @@ def main():
             # It finds its font through ziamath.fonts, which it imports by name, which Nuitka can't follow.
             "--include-package=ziamath",
             "--include-package-data=latex2mathml",
+            *(f"--include-package-data={package}" for package in PACKAGE_DATA.get(app, [])),
+            *(f"--include-data-files={path}={target}" for target, path in models.items()),
             "--noinclude-data-files=shell/zsh/.zcompdump",
             f"--output-dir={project / 'build'}",
             f"--output-folder-name={app}",
@@ -188,11 +248,12 @@ def main():
             )
         for package in sorted(packages - QT):
             distribution = importlib.metadata.distribution(package)
+            # They're in its dist-info folder, or for some, like onnxruntime, at the top of its own.
             texts = [
                 pathlib.Path(str(distribution.locate_file(file))).read_text(errors="replace")
                 for file in sorted(distribution.files or [], key=str)
-                if file.parts[0].endswith(".dist-info")
-                and re.match(r"(LICEN[CS]E|COPYING|NOTICE|AUTHORS)", file.name, re.IGNORECASE)
+                if (file.parts[0].endswith(".dist-info") or len(file.parts) == 2)
+                and re.match(r"(LICEN[CS]E|COPYING|NOTICE|AUTHORS|ThirdPartyNotices)", file.name, re.IGNORECASE)
             ]
             texts += [(source / path).read_text() for path in PACKAGE_NOTICES.get(package, [])]
             if not texts:
@@ -215,7 +276,7 @@ def main():
                 parts.append(
                     section(f"The {named} license, which the copyright files above refer to", [path.read_text()])
                 )
-        for path in FONT_NOTICES + own_notices:
+        for path in FONT_NOTICES + own_notices + [MODELS[model][1] for model in APP_MODELS[app]]:
             parts.append(section(pathlib.Path(path).stem.split("-")[0], [(source / path).read_text()]))
         return "\n\n".join(parts)
 
