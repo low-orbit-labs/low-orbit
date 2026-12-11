@@ -1,9 +1,13 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="12 22 104 84">
-  <g transform="translate(0 -7.1) rotate(-20 64 64)" fill="none" stroke="#ffffff" stroke-width="5" stroke-linecap="round">
-    <path d="M14 64 A50 15.7 0 0 1 114 64"/>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="12 16.8 104 84">
+  <g transform="translate(0 -7.1) rotate(-20 64 64)" fill="none" stroke-width="3.5" stroke-linecap="round">
+    <path d="M14 64 A50 15.7 0 0 1 114 64" stroke="#1568b8"/>
+    <path d="M21 64 A43 13.5 0 0 1 107 64" stroke="#a86a00"/>
+    <path d="M28 64 A36 11.3 0 0 1 100 64" stroke="#13803f"/>
   </g>
-  <g transform="translate(64 64) scale(1.4286) translate(-64 -64)"><circle cx="64" cy="64" r="28" fill="#ffffff"/></g>
-  <g transform="translate(0 -7.1) rotate(-20 64 64)" fill="none" stroke="#ffffff" stroke-width="5" stroke-linecap="round">
-    <path d="M114 64 A50 15.7 0 0 1 14 64"/>
+  <circle cx="64" cy="56.9" r="29" fill="#ffffff"/>
+  <g transform="translate(0 -7.1) rotate(-20 64 64)" fill="none" stroke-width="3.5" stroke-linecap="round">
+    <path d="M114 64 A50 15.7 0 0 1 14 64" stroke="#1568b8"/>
+    <path d="M107 64 A43 13.5 0 0 1 21 64" stroke="#a86a00"/>
+    <path d="M100 64 A36 11.3 0 0 1 28 64" stroke="#13803f"/>
   </g>
 </svg>
