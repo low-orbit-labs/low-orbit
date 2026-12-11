@@ -254,15 +254,24 @@ _low_orbit_complete() {
     REPLY=${line:0:from}$REPLY
 }
 
-printf '\x02\x03'
+# On Windows, bash can't be passed a file descriptor, and what it prints is drawn again by a console: it connects to the
+# port LOW_ORBIT_PORT names instead, which requests come from and answers go to, the first of them the token it was given.
+_low_orbit_answers=1
+if [[ -n $LOW_ORBIT_PORT ]]; then
+    exec {LOW_ORBIT_REQUESTS}<> "/dev/tcp/127.0.0.1/$LOW_ORBIT_PORT" || exit
+    _low_orbit_answers=$LOW_ORBIT_REQUESTS
+fi
+printf '\x02%s\x03' "$LOW_ORBIT_TOKEN" >&"$_low_orbit_answers"
+unset LOW_ORBIT_PORT LOW_ORBIT_TOKEN
 while IFS= read -r -d '' -u "$LOW_ORBIT_REQUESTS" _low_orbit_request; do
     _low_orbit_number=${_low_orbit_request%%$'\n'*}
     _low_orbit_request=${_low_orbit_request#*$'\n'}
     builtin cd -- "${_low_orbit_request%%$'\n'*}" > /dev/null 2>&1
     _low_orbit_request=${_low_orbit_request#*$'\n'}
     _low_orbit_complete "${_low_orbit_request#*$'\n'}" "${_low_orbit_request%%$'\n'*}"
-    printf '\x02%s\x1f%s\x1f' "$_low_orbit_number" "$REPLY"
-    ((${#LOW_ORBIT_SHOWN[@]})) && printf '\x1e%s\x1f' "${LOW_ORBIT_SHOWN[@]}"
-    printf '\x03'
+    _low_orbit_shown=
+    ((${#LOW_ORBIT_SHOWN[@]})) && printf -v _low_orbit_shown '\x1e%s\x1f' "${LOW_ORBIT_SHOWN[@]}"
+    # All at once, as a connection holds back the rest of an answer that comes in parts.
+    printf '\x02%s\x1f%s\x1f%s\x03' "$_low_orbit_number" "$REPLY" "$_low_orbit_shown" >&"$_low_orbit_answers"
 done
 exit

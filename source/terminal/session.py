@@ -2,6 +2,7 @@ import collections
 import html
 import os
 import pathlib
+import platform
 import shlex
 import time
 import urllib.parse
@@ -80,7 +81,7 @@ class Session(PySide6.QtCore.QObject):
         self.mode_changed.connect(self._requests.reset)
         program = apps.shell
         instructions = (
-            f"You turn a request into one shell command for {shell.shell.kind(program)} on Linux. "
+            f"You turn a request into one shell command for {shell.shell.kind(program)} on {platform.system()}. "
             "Reply with only the command: no explanation, no comments and no code fences."
         )
         # The tab's own model, which the status bar's picker changes.

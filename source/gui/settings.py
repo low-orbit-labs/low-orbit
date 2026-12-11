@@ -16,7 +16,7 @@ class Settings:
 
     def _read(self):
         try:
-            return tomlkit.parse(self._path.read_text())
+            return tomlkit.parse(self._path.read_text(encoding="utf-8"))
         except FileNotFoundError:
             return tomlkit.document()
 
@@ -67,5 +67,5 @@ class Settings:
             table[name] = value
         self._path.parent.mkdir(parents=True, exist_ok=True)
         written = self._path.with_name(self._path.name + ".new")
-        written.write_text(tomlkit.dumps(self._document))
+        written.write_text(tomlkit.dumps(self._document), encoding="utf-8")
         written.replace(self._path)

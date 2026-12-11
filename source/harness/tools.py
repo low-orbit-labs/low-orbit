@@ -116,7 +116,7 @@ TOOLS = [
     {
         "name": "run",
         "description": (
-            "Run a command in zsh, in the workspace, and give what it printed and its exit status. Each command "
+            "Run a command in your shell, in the workspace, and give what it printed and its exit status. Each command "
             "starts in the folder the last one ended in, with the variables it exported. Unless you're told the "
             "sandbox is off, it runs in a sandbox: it can read and write only the workspace, the folders added to it "
             "and /tmp, read the system's folders, and reach the network, unless the settings cut it off; and .git is "
@@ -132,7 +132,7 @@ TOOLS = [
         "parameters": {
             "type": "object",
             "properties": {
-                "command": {"type": "string", "description": "The command, as typed in zsh."},
+                "command": {"type": "string", "description": "The command, as typed in your shell."},
                 "background": {"type": "boolean", "description": "Run it in the background."},
                 "direct": {
                     "type": "boolean",

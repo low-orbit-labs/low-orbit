@@ -3,6 +3,7 @@ import os
 import pathlib
 import shlex
 import subprocess
+import sys
 import tempfile
 import urllib.parse
 
@@ -12,6 +13,8 @@ import shell.shell
 # this many seconds after the last tab on the machine closes.
 if "XDG_RUNTIME_DIR" in os.environ:
     SOCKETS = pathlib.Path(os.environ["XDG_RUNTIME_DIR"]) / "low-orbit" / "ssh"
+elif sys.platform == "win32":
+    SOCKETS = pathlib.Path(tempfile.gettempdir()) / "low-orbit" / "ssh"
 else:
     SOCKETS = pathlib.Path(tempfile.gettempdir()) / f"low-orbit-{os.getuid()}" / "ssh"
 PERSIST = 600
@@ -19,6 +22,9 @@ PERSIST = 600
 
 # ssh's options for the shared login.
 def options():
+    # Windows' ssh can't share a login, which everything here counts on.
+    if sys.platform == "win32":
+        raise OSError("Logging in to another machine isn't supported on Windows yet.")
     SOCKETS.mkdir(mode=0o700, parents=True, exist_ok=True)
     # Another user's folder, as one could make in /tmp, would let them use the logins.
     if SOCKETS.stat().st_uid != os.getuid():

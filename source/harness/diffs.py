@@ -30,12 +30,23 @@ def data(held):
     return base64.b64decode(held["data"]) if isinstance(held, dict) else held.encode("utf-8", "surrogateescape")
 
 
+# On Windows, a program started from an app with no console gets a console window of its own, unless it's started so.
+HIDDEN = getattr(subprocess, "CREATE_NO_WINDOW", 0)
+
+
 # git run in folder, on files of the harness's own, outside any repository, with none of your settings, so none of them
 # changes what it gives, nor has it run a program of yours, like an external diff.
 def alone(folder, *arguments, given=None):
     environment = os.environ | {"GIT_CONFIG_GLOBAL": os.devnull, "GIT_CONFIG_NOSYSTEM": "1"}
     return subprocess.run(
-        ["git", *arguments], cwd=folder, input=given, capture_output=True, check=False, timeout=60, env=environment
+        ["git", *arguments],
+        cwd=folder,
+        input=given,
+        capture_output=True,
+        check=False,
+        timeout=60,
+        env=environment,
+        creationflags=HIDDEN,
     )
 
 
@@ -79,7 +90,7 @@ def patched(given, before):
 
 # A setting's program as its path, when it names one on PATH, like code; else as it's set.
 def resolved(program):
-    return shutil.which(program) or program if program and "/" not in program else program
+    return shutil.which(program) or program if program and pathlib.Path(program).name == program else program
 
 
 # Two folders of what the session changed, before and now, for an app that compares folders, in folder, the session's,

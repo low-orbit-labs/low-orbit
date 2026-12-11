@@ -68,7 +68,7 @@ class Saved(PySide6.QtCore.QObject):
     # The one saved at path, or None if it isn't there or can't be read.
     def load(self, path):
         try:
-            data = json.loads(pathlib.Path(path).read_text())
+            data = json.loads(pathlib.Path(path).read_text(encoding="utf-8"))
         except OSError, ValueError:
             return None
         return data if self.valid(data) else None
@@ -135,5 +135,7 @@ class Saved(PySide6.QtCore.QObject):
     def _write(self, path, data):
         path.parent.mkdir(parents=True, exist_ok=True)
         written = path.with_name(path.name + ".new")
-        written.write_text(json.dumps(data | {"pinned": path in self._pinned}, indent=1, ensure_ascii=False))
+        written.write_text(
+            json.dumps(data | {"pinned": path in self._pinned}, indent=1, ensure_ascii=False), encoding="utf-8"
+        )
         written.replace(path)

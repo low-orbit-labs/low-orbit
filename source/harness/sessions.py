@@ -5,6 +5,7 @@ import re
 
 import PySide6.QtCore
 
+import gui.folders
 import gui.saved
 import gui.status
 import harness.pending
@@ -13,13 +14,13 @@ import harness.sandbox
 import shell.ssh
 
 # Where each workspace has a folder of its own, as workspace_folder names it.
-FOLDER = pathlib.Path.home() / ".local" / "share" / "low-orbit" / "harness"
+FOLDER = gui.folders.DATA / "harness"
 # The folders worked in, the last first, which the start screen lists.
-RECENT = pathlib.Path.home() / ".local" / "state" / "low-orbit" / "harness-folders.json"
+RECENT = gui.folders.STATE / "harness-folders.json"
 RECENT_COUNT = 12
 # The saved sessions open in tabs in each folder when the harness last quit with a tab there, as their paths, by the
 # folder as they're saved with it. Opening the harness on the folder opens them again.
-TABS = pathlib.Path.home() / ".local" / "state" / "low-orbit" / "harness-tabs.json"
+TABS = gui.folders.STATE / "harness-tabs.json"
 
 
 def kept_tabs():

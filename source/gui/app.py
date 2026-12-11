@@ -1,5 +1,4 @@
 import contextlib
-import pathlib
 import sys
 
 import PySide6.QtCore
@@ -12,6 +11,7 @@ import gui.clipboard
 import gui.code
 import gui.commands
 import gui.editing
+import gui.folders
 import gui.font
 import gui.keybindings
 import gui.qml
@@ -53,8 +53,8 @@ def run(
     app.setWindowIcon(PySide6.QtGui.QIcon(str(assets / "icon.svg")))
 
     # All the apps share one settings file. The terminal once had its own.
-    path = pathlib.Path.home() / ".config" / "low-orbit" / "settings.toml"
-    old = pathlib.Path.home() / ".config" / "low-orbit-terminal" / "settings.toml"
+    path = gui.folders.CONFIG / "settings.toml"
+    old = gui.folders.CONFIG.with_name("low-orbit-terminal") / "settings.toml"
     if old.exists() and not path.exists():
         path.parent.mkdir(parents=True, exist_ok=True)
         old.replace(path)

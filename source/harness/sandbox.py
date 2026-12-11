@@ -5,6 +5,7 @@ import pathlib
 import re
 import sys
 
+import gui.folders
 import harness.bubblewrap
 import shell.shell
 
@@ -101,6 +102,25 @@ RUNS_CODE = [
     ".local/share/low-orbit/harness",
 ]
 APP = [pathlib.Path(__file__).resolve().parents[1], pathlib.Path(sys.prefix).resolve()]
+# The same on Windows, where commands aren't sandboxed yet, so only the file tools keep to these.
+if sys.platform == "win32":
+    HIDDEN += [
+        "AppData/Roaming/gcloud",
+        "AppData/Roaming/Microsoft/Credentials",
+        "AppData/Roaming/Microsoft/Protect",
+        "AppData/Local/Microsoft/Credentials",
+        "AppData/Roaming/Mozilla",
+        "AppData/Roaming/Thunderbird",
+        "AppData/Local/Google/Chrome/User Data",
+        "AppData/Local/Microsoft/Edge/User Data",
+        "AppData/Local/BraveSoftware",
+    ]
+    RUNS_CODE += [
+        "Documents/PowerShell",
+        "Documents/WindowsPowerShell",
+        "AppData/Roaming/Microsoft/Windows/Start Menu/Programs/Startup",
+    ]
+    APP += [gui.folders.CONFIG, gui.folders.DATA / "harness"]
 # Files in a workspace kept read-only: git's, since you do git, and among them its hooks and config, which run commands
 # later, outside the sandbox, as .envrc does. Those deeper in it are too, like a submodule's.
 PROTECTED = [".git", ".envrc"]
@@ -294,12 +314,21 @@ def resolver():
     return [str(found.parent)] if found.exists() and not found.is_relative_to("/etc") else []
 
 
+# A name in a path as the file system takes it: on Windows, in any case, and without the dots, spaces and stream's name
+# that it drops from the end, so .GIT. is .git.
+def named(part):
+    if sys.platform != "win32" or part.endswith(("\\", "/")):
+        return part
+    return part.partition(":")[0].rstrip(". ").lower() or part
+
+
 # Whether path is one the agent mustn't see, or else mustn't change, as a path that's already resolved.
 def hidden(policy, path):
     return any(path == entry or path.is_relative_to(entry) for entry in [*policy.hidden, *SYSTEM_HIDDEN])
 
 
 def protected(policy, path):
+    path = path.with_segments(*(named(part) for part in path.parts))
     if any(path == entry or path.is_relative_to(entry) for entry in policy.protected):
         return True
     if not policy.confined:
@@ -319,7 +348,7 @@ def protected(policy, path):
 
 # Whether a file holds secrets by its name, like .env or a private key, which the file tools never show.
 def secret_file(path):
-    name = pathlib.PurePath(path).name
+    name = named(pathlib.PurePath(path).name)
     return name not in EXAMPLES and any(fnmatch.fnmatch(name, pattern) for pattern in SECRET_FILES)
 
 
@@ -333,6 +362,8 @@ def unusable(folder):
 
 
 def available():
+    if sys.platform == "win32":
+        return "Commands can't be sandboxed on Windows yet."
     return BACKEND.available()
 
 
@@ -343,6 +374,8 @@ def layers(workspace, folder):
 
 # The secrets of the user's runtime folder: the session bus, and the keyring's socket.
 def runtime_secrets():
+    if sys.platform == "win32":
+        return []
     runtime = pathlib.Path(os.environ.get("XDG_RUNTIME_DIR") or f"/run/user/{os.getuid()}")
     return [runtime / "bus", runtime / "keyring"]
 

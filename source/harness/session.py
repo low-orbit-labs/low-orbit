@@ -15,6 +15,7 @@ import ai.agent
 import ai.attachments
 import ai.compaction
 import ai.llm
+import gui.folders
 import gui.history
 import gui.markdown
 import gui.response_blocks
@@ -35,12 +36,13 @@ import harness.status
 import harness.subagents
 import harness.tools
 import harness.transcript
+import shell.shell
 import shell.ssh
 
 INSTRUCTIONS = (
     "You're the agent in Low-Orbit Harness, a desktop app, working in the folder {workspace} on {system}. Do what "
     "you're asked with your tools: read, write and edit the folder's files, list and search them, and run commands "
-    "in zsh. Paths are relative to the folder, and nothing outside it can be reached. Commands run in a sandbox with "
+    "in {shell}. Paths are relative to the folder, and nothing outside it can be reached. Commands run in a sandbox with "
     "an empty home folder. Keep going until the work is done, and then say briefly what you did. Replies are shown "
     "as Markdown.\n\n"
     "Understand what you're changing before you change it: read the code involved, and what uses it, until you know "
@@ -59,7 +61,7 @@ INSTRUCTIONS = (
 # Instruction files, read from the workspace and each folder above it up to its repository's root, the outermost first;
 # a folder's CLAUDE.md only when it has no AGENTS.md. Personal ones, for every project, come before them.
 INSTRUCTION_FILES = ("AGENTS.md", "CLAUDE.md")
-PERSONAL = pathlib.Path.home() / ".config" / "low-orbit" / "AGENTS.md"
+PERSONAL = gui.folders.CONFIG / "AGENTS.md"
 # What a subagent is told, besides what any agent is.
 SUBAGENT = (
     "You're a subagent: another agent handed you this work. Do it alone, without asking the user anything, and end with "
@@ -200,7 +202,7 @@ def instructions(workspace, host=None):
             file = next((folder / name for name in INSTRUCTION_FILES if (folder / name).is_file()), None)
             try:
                 if file is not None:
-                    found.append((harness.sessions.shown(file), file.read_text(errors="replace")))
+                    found.append((harness.sessions.shown(file), file.read_text(encoding="utf-8", errors="replace")))
             except OSError:
                 pass
         return f"{platform.system()} {platform.release()}".strip(), found
@@ -229,9 +231,11 @@ def instructions(workspace, host=None):
         return parts[0], found
 
     system, found = local() if host is None else remote()
-    texts = [INSTRUCTIONS.format(workspace=workspace, system=system)]
+    # Another machine's shell is always zsh.
+    named = shell.shell.kind(shell.shell.default()) if host is None else "zsh"
+    texts = [INSTRUCTIONS.format(workspace=workspace, system=system, shell=named)]
     try:
-        found.insert(0, (harness.sessions.shown(PERSONAL), PERSONAL.read_text(errors="replace")))
+        found.insert(0, (harness.sessions.shown(PERSONAL), PERSONAL.read_text(encoding="utf-8", errors="replace")))
     except OSError:
         pass
     for where, text in found:
@@ -328,7 +332,7 @@ class Session(PySide6.QtCore.QObject):
         self._remembered = None
         if self._host is None:
             self._policy = harness.sandbox.policy(self._workspace, settings)
-            self._files = harness.files.Files(self._policy)
+            self._files = harness.files.local(self._policy)
         else:
             self._policy = harness.sandbox.remote(self._workspace, self._host.home, settings)
             self._files = harness.files.RemoteFiles(self._policy, self._host)
@@ -1747,7 +1751,9 @@ class Session(PySide6.QtCore.QObject):
         else:
             path = gui.saved.export_path(self.name or "Session")
         try:
-            path.write_text(harness.transcript.exported(self.name, harness.sessions.shown(self.key), self._turns))
+            path.write_text(
+                harness.transcript.exported(self.name, harness.sessions.shown(self.key), self._turns), encoding="utf-8"
+            )
         except OSError:
             return False
         return True

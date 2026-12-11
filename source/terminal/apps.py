@@ -26,7 +26,7 @@ def start(program, folder):
 
 # A setting's program as its path, when it names one on PATH, like code; else as it's set.
 def resolved(program):
-    if program and "/" not in program:
+    if program and pathlib.Path(program).name == program:
         return shutil.which(program) or program
     return program
 
@@ -40,15 +40,21 @@ class Apps(PySide6.QtCore.QObject):
         super().__init__(parent)
         self._settings = settings
 
-    # zsh unless the settings name another of the shells there are integrations for.
+    # zsh, or on Windows Git's bash, unless the settings name another of the shells there are integrations for.
     @PySide6.QtCore.Property(str, notify=changed)
     def shell(self):
         program = resolved(str(self._settings.get("shell", "")))
-        return program if shell.shell.kind(program) in terminal.shells.KINDS else resolved("zsh")
+        return program if shell.shell.kind(program) in terminal.shells.KINDS else resolved(shell.shell.default())
 
     @PySide6.QtCore.Property(list, notify=changed)
     def shells(self):
         found = [shutil.which(name) for name in terminal.shells.KINDS]
+        # On Windows, the bash on PATH may be the one that starts Linux, so Git's is offered instead.
+        if sys.platform == "win32":
+            found = [
+                resolved(shell.shell.default()),
+                *(path for path in found if shell.shell.kind(path or "") != "bash"),
+            ]
         choices = [{"id": path, "name": f"{pathlib.Path(path).name} — {path}"} for path in found if path]
         if self.shell not in [choice["id"] for choice in choices]:
             choices.append({"id": self.shell, "name": self.shell})

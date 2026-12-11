@@ -3,11 +3,17 @@ import contextlib
 import os
 import pathlib
 import re
+import shutil
 import signal
+import sys
 import urllib.parse
 
-import ptyprocess
 import PySide6.QtCore
+
+import shell.process
+
+if sys.platform == "win32":
+    import psutil
 
 # The shell integration, which zsh starts from: it marks where each command's output starts and ends, and the folder.
 INTEGRATION = pathlib.Path(__file__).parent / "zsh"
@@ -24,7 +30,22 @@ def environment():
 
 # A shell's name, by its program: zsh, bash or fish, which each have an integration in the folder of that name.
 def kind(program):
-    return pathlib.Path(program).name
+    name = pathlib.Path(program).name
+    return name.lower().removesuffix(".exe") if sys.platform == "win32" else name
+
+
+# The shell run unless another is set: zsh, or on Windows, which has none, the bash that Git comes with. The bash on
+# its PATH may be the one that starts Linux instead.
+def default():
+    if sys.platform != "win32":
+        return "zsh"
+    git = shutil.which("git")
+    folders = [pathlib.Path(git).parent.parent] if git else []
+    for variable, inside in (("ProgramFiles", "Git"), ("ProgramFiles(x86)", "Git"), ("LOCALAPPDATA", "Programs/Git")):
+        if variable in os.environ:
+            folders.append(pathlib.Path(os.environ[variable]) / inside)
+    found = (folder / "bin" / "bash.exe" for folder in folders)
+    return next((str(path) for path in found if path.is_file()), "bash")
 
 
 # The command line and environment that start a shell from its integration.
@@ -50,11 +71,11 @@ class Shell(PySide6.QtCore.QObject):
     remote_changed = PySide6.QtCore.Signal(str)
 
     # Wrap, if it's given, turns zsh's command line into the one that starts it, like a sandbox's.
-    def __init__(self, directory, parent=None, wrap=None, program="zsh"):
+    def __init__(self, directory, parent=None, wrap=None, program=None):
         super().__init__(parent)
-        command, variables = startup(program)
+        command, variables = startup(program or default())
         command = wrap(command) if wrap is not None else command
-        self._process = ptyprocess.PtyProcess.spawn(command, cwd=directory, env=variables)
+        self._process = shell.process.Process.spawn(command, cwd=directory, env=variables)
         # zsh's own process group, which is in the foreground at its prompt; None until its first, since the process
         # started may only wrap zsh, like a sandbox does, and isn't to be interrupted.
         self._group = None
@@ -88,6 +109,16 @@ class Shell(PySide6.QtCore.QObject):
     def write(self, text):
         self._process.write(text.encode())
 
+    # On Windows, the processes the shell started. Git's bash.exe only starts the real one, which isn't among them.
+    def _started(self):
+        try:
+            first = psutil.Process(self._process.pid)
+            children = first.children()
+            real = children[0] if len(children) == 1 and children[0].name() == first.name() else first
+            return real.children(recursive=True)
+        except psutil.Error:
+            return []
+
     def resize(self, rows, columns):
         self._process.setwinsize(rows, columns)
 
@@ -95,6 +126,14 @@ class Shell(PySide6.QtCore.QObject):
         # On another machine, the program in this one's foreground is ssh, and killing it would end the connection.
         if self._remote:
             self.write("\x03")
+            return
+        # Windows has no jobs to signal: Ctrl+C interrupts the shell, and what the command started is ended.
+        if sys.platform == "win32":
+            started = self._started() if self._running else []
+            self.write("\x03")
+            for process in started:
+                with contextlib.suppress(psutil.Error):
+                    process.kill()
             return
         if self._group is None:
             return
@@ -119,6 +158,12 @@ class Shell(PySide6.QtCore.QObject):
                 pass
 
     def foreground(self):
+        if sys.platform == "win32":
+            programs = []
+            for process in self._started() if self._running and not self._remote else []:
+                with contextlib.suppress(psutil.Error):
+                    programs.append((process.name().lower().removesuffix(".exe"), process.cmdline()))
+            return programs
         try:
             group = os.tcgetpgrp(self._process.fd)
             pids = [int(name) for name in os.listdir("/proc") if name.isdigit()]
@@ -182,7 +227,11 @@ class Shell(PySide6.QtCore.QObject):
             position = mark.end()
             if mark[3] is not None:
                 if mark[3]:
-                    self.moved.emit(os.fsdecode(urllib.parse.unquote_to_bytes(mark[3])))
+                    folder = os.fsdecode(urllib.parse.unquote_to_bytes(mark[3]))
+                    # On Windows, a drive comes after the slash, like /C:/Users.
+                    if sys.platform == "win32" and re.match(r"/[A-Za-z]:", folder):
+                        folder = folder[1:]
+                    self.moved.emit(folder)
             elif mark[1] is None:
                 if not self._running:
                     self._running = True
@@ -210,7 +259,7 @@ class Shell(PySide6.QtCore.QObject):
                     self.finished.emit(status)
                 self._at_prompt = True
                 self._prompted = True
-                if not self._remote:
+                if not self._remote and sys.platform != "win32":
                     with contextlib.suppress(OSError):
                         self._group = os.tcgetpgrp(self._process.fd)
                 self._send_command()

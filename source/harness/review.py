@@ -20,7 +20,12 @@ GIT = ["git", "--literal-pathspecs", "-c", "core.fsmonitor=false", "-c", "safe.b
 
 def git(folder, *arguments, given=None):
     return subprocess.run(
-        [*GIT, "-C", str(folder), *arguments], input=given, capture_output=True, check=False, timeout=60
+        [*GIT, "-C", str(folder), *arguments],
+        input=given,
+        capture_output=True,
+        check=False,
+        timeout=60,
+        creationflags=harness.diffs.HIDDEN,
     )
 
 
@@ -49,7 +54,13 @@ def drop(worktree):
     shutil.rmtree(worktree, ignore_errors=True)
     if common.returncode == 0:
         found = f"--git-dir={os.fsdecode(common.stdout).strip()}"
-        subprocess.run([*GIT, found, "worktree", "prune"], capture_output=True, check=False, timeout=60)
+        subprocess.run(
+            [*GIT, found, "worktree", "prune"],
+            capture_output=True,
+            check=False,
+            timeout=60,
+            creationflags=harness.diffs.HIDDEN,
+        )
 
 
 # Deletes the review worktrees in a session's folder, its subagents' too, as the session is deleted.
