@@ -20,18 +20,17 @@ APPS = {
         "Low-Orbit Terminal",
         "lo-terminal",
         {"terminal/toolchains.toml": "terminal/toolchains.toml"},
-        {
-            "terminal/zsh": "terminal/zsh",
-            "terminal/bash": "terminal/bash",
-            "terminal/fish": "terminal/fish",
-            "shell/zsh": "shell/zsh",
-            "shell/bash": "shell/bash",
-            "shell/fish": "shell/fish",
-        },
+        {"terminal/completions": "terminal/completions", "shell/rc": "shell/rc"},
         ["Starship-ISC.txt"],
     ),
     "chat": ("Low-Orbit Chat", "lo-chat", {}, {}, []),
-    "harness": ("Low-Orbit Harness", "lo-harness", {}, {"shell/zsh": "shell/zsh", "shell/bash": "shell/bash"}, []),
+    "harness": (
+        "Low-Orbit Harness",
+        "lo-harness",
+        {},
+        {"shell/rc/zsh": "shell/rc/zsh", "shell/rc/bash": "shell/rc/bash"},
+        [],
+    ),
 }
 # The packages whose data files an app needs besides those every app has: the chat's Kokoro has its settings in its
 # own, and reads text with the eSpeak NG that espeakng_loader has.
@@ -108,7 +107,7 @@ def main():
             "--include-package-data=latex2mathml",
             *(f"--include-package-data={package}" for package in PACKAGE_DATA.get(app, [])),
             *(f"--include-data-files={path}={target}" for target, path in fetched.items()),
-            "--noinclude-data-files=shell/zsh/.zcompdump",
+            "--noinclude-data-files=shell/rc/zsh/.zcompdump",
             f"--output-dir={project / 'build'}",
             f"--output-folder-name={app}",
             f"--output-filename={command}",
