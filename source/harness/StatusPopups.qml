@@ -52,6 +52,10 @@ Item {
                 return bar.status.find(sessionSearch.text);
             }
             onPicked: row => {
+                if (row.action) {
+                    bar.status.act(row.action, row.workspace);
+                    return;
+                }
                 sessionList.close();
                 bar.openTab(row.target);
             }

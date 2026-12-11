@@ -6,9 +6,12 @@ import tomlkit
 # The settings all the apps share, as the app reads them: a setting in its own table, like [terminal] or
 # [terminal.keys], is used in place of the shared one.
 class Settings:
-    def __init__(self, path, app):
+    def __init__(self, path, app, base=None):
         self._path = pathlib.Path(path)
         self._app = app
+        # The settings these go over, if they do, as a workspace's own go over the shared ones: what these don't set is
+        # read from those, and changed there.
+        self._base = base
         self._document = self._read()
 
     def _read(self):
@@ -29,18 +32,28 @@ class Settings:
         value = self._find(f"{self._app}.{key}")
         if value is None:
             value = self._find(key)
+        if value is None and self._base is not None:
+            return self._base.get(key, default)
         return default if value is None else value
 
     # Whether the app's own table has the setting.
     def overridden(self, key):
-        return self._find(f"{self._app}.{key}") is not None
+        own = self._find(f"{self._app}.{key}") is not None
+        return own or (self._base is not None and self._base.overridden(key))
+
+    # These settings with those of another file over them, like a workspace's own.
+    def with_overrides(self, path):
+        return Settings(path, self._app, self)
 
     # It's written where it's read from, the app's own table or the shared settings, or with own, in the app's own
     # table either way, as for the app's own model.
     def set(self, key, value, own=False):
         # Read again first, since another app may have written the file since; they all share it.
         self._document = self._read()
-        if own or self.overridden(key):
+        if self._base is not None and self._find(f"{self._app}.{key}") is None and self._find(key) is None:
+            self._base.set(key, value, own)
+            return
+        if own or self._find(f"{self._app}.{key}") is not None:
             key = f"{self._app}.{key}"
         *tables, name = key.split(".")
         table = self._document

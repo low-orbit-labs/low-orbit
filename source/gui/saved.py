@@ -31,20 +31,20 @@ def export_path(name):
     return path
 
 
-# What an app saves of its tabs: each a JSON file in folder, with its name and whether it's pinned. A subclass adds what
-# it keeps besides by valid, loaded and forgotten.
+# What an app saves of its tabs: each a JSON file in folder, or as pattern finds them there, with its name and whether
+# it's pinned. A subclass adds what it keeps besides by valid, loaded and forgotten.
 class Saved(PySide6.QtCore.QObject):
     changed = PySide6.QtCore.Signal()
     # One was deleted from a list of them, by its target, so a tab showing it closes.
     deleted = PySide6.QtCore.Signal(str)
 
-    def __init__(self, folder, parent=None):
+    def __init__(self, folder, parent=None, pattern="*.json"):
         super().__init__(parent)
         self.folder = folder
         # Each one's name by its file, the last changed first, and the files of those pinned.
         self._names = {}
         self._pinned = set()
-        for path in sorted(folder.glob("*.json"), key=lambda path: path.stat().st_mtime, reverse=True):
+        for path in sorted(folder.glob(pattern), key=lambda path: path.stat().st_mtime, reverse=True):
             if (data := self.load(path)) is not None:
                 self._names[path] = data["name"]
                 if data.get("pinned"):
@@ -60,9 +60,10 @@ class Saved(PySide6.QtCore.QObject):
     def forgotten(self, path):
         pass
 
-    # Where a new one is saved: named for when it started, and a little more in case two start in the same second.
-    def new_path(self):
-        return self.folder / f"{time.strftime('%Y-%m-%d-%H%M%S')}-{secrets.token_hex(2)}.json"
+    # Where a new one is saved, in folder or else the app's: named for when it started, and a little more in case two
+    # start in the same second.
+    def new_path(self, folder=None):
+        return (folder or self.folder) / f"{time.strftime('%Y-%m-%d-%H%M%S')}-{secrets.token_hex(2)}.json"
 
     # The one saved at path, or None if it isn't there or can't be read.
     def load(self, path):

@@ -16,6 +16,9 @@ ApplicationWindow {
     // pages; each empty if it has none.
     required property url statusPopups
     required property url aiSection
+    // The app's own rows below the AI page's default models, like the chat's voice for reading aloud; empty if it has
+    // none.
+    required property url aiModels
     required property url settingsSection
     // The target each of the app's own new-tab keybindings opens, like the chat's incognito tab, by its action.
     required property var tabTargets
@@ -154,10 +157,16 @@ ApplicationWindow {
                             target: tabButton.session
                             ignoreUnknownSignals: true
 
+                            // A failure sounds wherever it is; what's done sounds only while you're not there to see
+                            // it, in another tab or another window.
                             function onFinished(status) {
                                 // A failure stays until you've seen it, even if a later command succeeds.
                                 if (!tabButton.current && tabButton.unseen <= 0)
                                     tabButton.unseen = status;
+                                if (status !== 0)
+                                    Sounds.play("failed");
+                                else if (!tabButton.current || !window.active)
+                                    Sounds.play("done");
                             }
                         }
 
@@ -346,6 +355,7 @@ ApplicationWindow {
                         AIPage {
                             focus: StackLayout.isCurrentItem
                             section: window.aiSection
+                            models: window.aiModels
                         }
                     }
 
@@ -504,6 +514,15 @@ ApplicationWindow {
         sequence: Keybindings.keys.switch_mode
         enabled: !!session && !!session.toggle_mode && !session.running
         onActivated: session.toggle_mode()
+    }
+
+    // Voice input, in a tab with a session, not a page like Settings, which has no history; not while a program you work
+    // in, like vim, runs, so it gets the keys.
+    Shortcut {
+        readonly property var session: tabBar.currentItem ? tabBar.currentItem.session : null
+        sequence: Keybindings.keys.voice_input
+        enabled: !!session && !!session.history && !session.interactive
+        onActivated: pages.itemAt(tabBar.currentIndex).toggleVoice()
     }
 
     // Meta-commands bound to keys, like /rename's, in a tab with a session, not a page like Settings, which has no history;

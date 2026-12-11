@@ -97,6 +97,8 @@ RUNS_CODE = [
     ".gitconfig",
     ".config/git",
     ".config/low-orbit",
+    # Each workspace's own settings, among its sessions and their scratchpads.
+    ".local/share/low-orbit/harness",
 ]
 APP = [pathlib.Path(__file__).resolve().parents[1], pathlib.Path(sys.prefix).resolve()]
 # Files in a workspace kept read-only: git's, since you do git, and among them its hooks and config, which run commands
@@ -183,11 +185,20 @@ class Policy:
     # Whether it's confined to the workspace; one that isn't, as once /sandbox turns it off, reaches everything you
     # can, and only has a layer over the workspace.
     confined: bool = True
+    # The tab's scratchpad, which commands and the file tools reach as they do the workspace, but for what's written
+    # there being the agent's own, or None; and whether commands in it reach the network.
+    scratch: pathlib.Path = None
+    scratch_network: bool = False
+    # The session's artifacts, which commands, in the scratchpad too, and the file tools reach as they do the
+    # scratchpad.
+    artifacts: pathlib.Path = None
+    # Whether the workspace and the folders added can only be read, as by a command in the scratchpad.
+    read_only: bool = False
 
 
-# The policy for commands in a workspace, with the folders added besides it. Settings is gui.settings.Settings, or None
-# for the defaults.
-def policy(workspace, settings=None, added=()):
+# The policy for commands in a workspace, with the folders added besides it, and the tab's scratchpad, unless it's in
+# one of them. Settings is gui.settings.Settings, or None for the defaults.
+def policy(workspace, settings=None, added=(), scratch=None, artifacts=None):
     home = pathlib.Path.home()
     workspace = pathlib.Path(workspace).resolve()
     added = [pathlib.Path(folder).resolve() for folder in added]
@@ -199,6 +210,11 @@ def policy(workspace, settings=None, added=()):
     # The shell integration, which the agent's zsh starts from, is read like the system's.
     extra = [str(shell.shell.INTEGRATION.resolve())]
     variables = [name for name in os.environ if secret(name)]
+    network = settings.get("harness.sandbox.network", True) is not False if settings is not None else True
+    if scratch is not None and any(scratch.is_relative_to(folder) for folder in [workspace, *added]):
+        scratch = None
+    if artifacts is not None and any(artifacts.is_relative_to(folder) for folder in [workspace, *added]):
+        artifacts = None
     return Policy(
         workspace=workspace,
         home=home,
@@ -209,9 +225,12 @@ def policy(workspace, settings=None, added=()):
         hidden=[*(home / entry for entry in HIDDEN), *runtime_secrets()],
         protected=[folder / entry for folder in [workspace, *added] for entry in PROTECTED],
         unset=sorted(set(variables)),
-        network=settings.get("harness.sandbox.network", True) is not False if settings is not None else True,
+        network=network,
         replaced={home / ".cache": CACHE},
         added=added,
+        scratch=scratch,
+        scratch_network=network and settings is not None and settings.get("harness.sandbox.scratch.network") is True,
+        artifacts=artifacts,
     )
 
 
@@ -219,6 +238,26 @@ def policy(workspace, settings=None, added=()):
 # still hiding secrets, so it's only good with a layer, which keeps a record of what they change in the workspace.
 def unconfined(policy):
     return dataclasses.replace(policy, confined=False, protected=[])
+
+
+# The policy for a command in the scratchpad, from a workspace's: confined even with the sandbox off, it writes only the
+# scratchpad and the artifacts, and only reads the workspace, the folders added and the tools' caches. Its home folder,
+# caches and all, and its /tmp are its own, and go with it; it starts in the scratchpad, carries nothing from other
+# commands, and reaches the network only if the settings say.
+def in_scratch(policy):
+    return dataclasses.replace(
+        policy,
+        confined=True,
+        read_only=True,
+        read=[*policy.read, *policy.write],
+        write=[],
+        network=policy.scratch_network,
+        replaced={},
+        layer=None,
+        added_layers={},
+        variables={},
+        directory=policy.scratch,
+    )
 
 
 # The policy for a workspace on another machine. Its commands are sandboxed there only if it has bubblewrap; the file
@@ -272,6 +311,9 @@ def protected(policy, path):
     kept = [*(policy.home / entry for entry in RUNS_CODE), *policy.read, *policy.write, *APP]
     if any(part in PROTECTED for part in path.parts):
         return True
+    # The tab's scratchpad and artifacts are its own, though they're among the app's files.
+    if any(folder is not None and path.is_relative_to(folder) for folder in (policy.scratch, policy.artifacts)):
+        return False
     return any(path == entry or path.is_relative_to(entry) for entry in kept)
 
 

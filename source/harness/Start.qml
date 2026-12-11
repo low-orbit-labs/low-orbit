@@ -6,7 +6,9 @@ import gui
 import harness
 
 // Once every tab is closed: a folder to work in, picked or one worked in before. With the keyboard, opening a folder is
-// picked at first, and the arrows go to the rest. Once the window works in a folder, only a new session there.
+// picked at first, and the arrows go to the rest. Once the window works in a folder, a new session there, or one of
+// those saved there, the pinned first, each with buttons to pin and delete it, as the chatbot's start screen has its
+// chats.
 Item {
     id: start
     signal newTab(url folder)
@@ -16,14 +18,65 @@ Item {
     onFirstChanged: if (visible) first.forceActiveFocus()
     Component.onCompleted: Qt.callLater(() => { if (visible) first.forceActiveFocus() })
 
-    // Codicons' add.
-    StartButton {
-        id: newSession
+    ColumnLayout {
         anchors.centerIn: parent
+        width: Math.min(420, parent.width - 32)
         visible: start.first === newSession
-        glyph: ""
-        text: "New Session"
-        onClicked: start.newTab(start.workspace)
+        spacing: 16
+
+        // Codicons' add.
+        StartButton {
+            id: newSession
+            Layout.alignment: Qt.AlignHCenter
+            KeyNavigation.down: sessionSearch
+            glyph: ""
+            text: "New Session"
+            onClicked: start.newTab(start.workspace)
+        }
+
+        Rectangle {
+            Layout.fillWidth: true
+            Layout.preferredHeight: savedColumn.implicitHeight + 8
+            visible: {
+                // Read so it follows the sessions changing, like the last being deleted.
+                Sessions.folders;
+                return start.first === newSession && Sessions.saved_in(start.workspace, "").some(row => row.target);
+            }
+            color: Theme.surface
+            radius: 12
+
+            // Typing finds sessions by their names, and Enter opens the first found.
+            ColumnLayout {
+                id: savedColumn
+                anchors.fill: parent
+                anchors.margins: 4
+                spacing: 4
+
+                FindField {
+                    id: sessionSearch
+                    Layout.fillWidth: true
+                    KeyNavigation.up: newSession
+                    KeyNavigation.down: savedSessions
+                    onAccepted: {
+                        const first = savedSessions.rows.find(row => row.target);
+                        if (first)
+                            start.newTab(first.target);
+                    }
+                }
+
+                PopupList {
+                    id: savedSessions
+                    above: sessionSearch
+                    rows: {
+                        // Read so the rows follow the sessions changing, like one being deleted.
+                        Sessions.folders;
+                        return start.first === newSession ? Sessions.saved_in(start.workspace, sessionSearch.text) : [];
+                    }
+                    onPicked: row => row.action ? Sessions.act(row.action, row.workspace) : start.newTab(row.target)
+                    onActed: (row, name) => Sessions.act(name, row.target)
+                }
+            }
+        }
     }
 
     ColumnLayout {

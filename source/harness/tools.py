@@ -5,7 +5,9 @@ import os
 import pathlib
 import re
 
+import harness.artifacts
 import harness.files
+import harness.memories
 import harness.sandbox
 
 # The most of a file read gives at once, and of what listing or searching finds.
@@ -124,7 +126,8 @@ TOOLS = [
             "like tests, builds or a server; you're told when it ends, with what it printed last. Meanwhile, read what "
             "it prints with command_output, and stop it with kill_command. What it writes in the "
             "workspace is there only once it ends, unless direct is set, as for a server or a watcher whose files "
-            "other commands need while it runs."
+            "other commands need while it runs. With scratch, it runs in your scratchpad, where it can change nothing "
+            "but the scratchpad and your artifacts."
         ),
         "parameters": {
             "type": "object",
@@ -134,6 +137,10 @@ TOOLS = [
                 "direct": {
                     "type": "boolean",
                     "description": "In the background, write to the workspace at once, not once it ends.",
+                },
+                "scratch": {
+                    "type": "boolean",
+                    "description": "Run it in the scratchpad, where it can write only there and in your artifacts.",
                 },
             },
             "required": ["command"],
@@ -182,8 +189,9 @@ TASK = {
 # The tools that only read, which never ask first, and those that change files, which ask in Ask mode.
 READING = {"read_file", "list_files", "search_files"}
 # Those that never ask: the reading ones, those for commands in the background, which only look at them or stop them,
-# and handing work to a subagent, whose own calls ask in its tab.
-UNASKED = READING | {"command_output", "kill_command", "task"}
+# handing work to a subagent, whose own calls ask in its tab, and those for the agent's own memories and artifacts,
+# even in Chat mode.
+UNASKED = READING | {"command_output", "kill_command", "task", harness.artifacts.TOOL["name"]} | harness.memories.NAMES
 EDITING = {"write_file", "edit_file", "replace"}
 
 
@@ -400,4 +408,6 @@ def summary(name, arguments):
         return f"Output of {arguments.get('id', '')}"
     if name == "kill_command":
         return f"Kill {arguments.get('id', '')}"
+    if name == "make_artifact":
+        return f"Make artifact {arguments.get('name', '')}"
     return name

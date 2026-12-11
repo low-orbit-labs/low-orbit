@@ -12,6 +12,8 @@ unset LOW_ORBIT_ZDOTDIR _low_orbit_dir
 
 # The app shows no prompt, and zsh's mark for output without a final newline would pad the end of every output.
 unsetopt prompt_sp
+# A comment is ignored, as in a script, which zsh doesn't do for what's typed unless it's told to.
+setopt interactive_comments
 
 # Mark where each command's output starts (OSC 133 C) and where it ends, with its exit status (OSC 133 D).
 # The end mark goes first, so $? is still the command's status.

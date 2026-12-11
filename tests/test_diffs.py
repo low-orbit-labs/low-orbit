@@ -10,15 +10,21 @@ class Settings(dict):
         return dict.get(self, key, default)
 
 
-# An app that can't stage compares the session's files as they were with how they are now, in two folders.
-def test_copies_for_an_app_that_compares(tmp_path, monkeypatch):
-    monkeypatch.setattr(harness.diffs, "COPIES", tmp_path / "changes")
+# An app that can't stage compares the session's files as they were with how they are now, in two folders in the
+# session's, which replace those made before.
+def test_copies_for_an_app_that_compares(tmp_path):
     workspace = tmp_path / "project"
     workspace.mkdir()
     (workspace / "kept.txt").write_text("now\n")
     (workspace / "made.txt").write_text("made\n")
     binary = {"data": base64.b64encode(b"\0old").decode()}
-    before, now = harness.diffs.copies(workspace, {"kept.txt": "was\n", "made.txt": None, "pic.bin": binary}, "A: b")
+    folder = tmp_path / "session" / "diff"
+    harness.diffs.copies(folder, workspace, {"gone.txt": "old\n"}, "Earlier")
+    before, now = harness.diffs.copies(
+        folder, workspace, {"kept.txt": "was\n", "made.txt": None, "pic.bin": binary}, "A: b"
+    )
+    assert before == folder / "Before" / "A b" and now == folder / "Now" / "A b"
+    assert sorted(path.name for path in (folder / "Before").iterdir()) == ["A b"]
     assert before.name == now.name == "A b"
     assert sorted(path.name for path in before.iterdir()) == ["kept.txt", "pic.bin"]
     assert sorted(path.name for path in now.iterdir()) == ["kept.txt", "made.txt"]

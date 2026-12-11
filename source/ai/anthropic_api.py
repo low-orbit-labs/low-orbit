@@ -7,6 +7,8 @@ import ai.llm
 MAX_SEARCHES = 5
 # The most tokens an answer may have while its model's own limit isn't known, as before its models are listed.
 MAX_TOKENS = 16000
+# What lets a request say what's done with thinking replayed from a conversation that has since changed.
+THINKING_BINDING = "thinking-binding-controls-2026-08-01"
 
 
 # Asks one of Anthropic's models, through its Messages API, and gives the answer's text.
@@ -71,8 +73,12 @@ def ask(request, reply):
         arguments["cache_control"] = {"type": "ephemeral"}
     if request.effort:
         arguments["output_config"] = {"effort": request.effort}
+    # A thinking block is bound to the instructions, tools and messages it came after, which can change between turns,
+    # as when AGENTS.md is edited, the mode is switched or web search is turned on, or since a saved session was made.
+    # Blocks that no longer fit are dropped, and the model thinks again, in place of the request failing.
     if request.info and request.info["adaptive"]:
-        arguments["thinking"] = {"type": "adaptive"}
+        arguments["thinking"] = {"type": "adaptive", "block_binding": {"prefix_mismatch_behavior": "drop_block"}}
+        arguments["betas"] = [THINKING_BINDING]
     offered = [
         {"name": tool["name"], "description": tool["description"], "input_schema": tool["parameters"]}
         for tool in request.tools
@@ -88,7 +94,7 @@ def ask(request, reply):
     sent = conversation()
     while True:
         turn = [*sent, {"role": "assistant", "content": said}] if said else sent
-        with request.client.messages.stream(
+        with request.client.beta.messages.stream(
             model=request.model,
             max_tokens=(request.info or {}).get("output") or MAX_TOKENS,
             system=request.instructions,

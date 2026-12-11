@@ -23,7 +23,11 @@ TextArea {
     // Edits, like delete line, by the keys set for them on the Keybindings page; kept here, so a key press doesn't
     // read the settings.
     readonly property var edits: Keybindings.edits
+    // While it's set, Enter signals held in place of submitting, like while voice input listens, which sends the input
+    // once what was said is in it.
+    property bool holdEnter: false
     signal submitted(string text)
+    signal held()
     signal escaped()
     signal copyElsewhere()
     padding: 12
@@ -198,6 +202,12 @@ TextArea {
         }
     }
 
+    function submit() {
+        const text = input.text;
+        input.clear();
+        input.submitted(text);
+    }
+
     function fill(text) {
         input.text = text;
         input.cursorPosition = text.length;
@@ -269,13 +279,12 @@ TextArea {
             input.completion.tab();
             event.accepted = true;
         } else if (enter && !(event.modifiers & Qt.ShiftModifier)) {
-            if (historyBox.browsing) {
+            if (input.holdEnter)
+                input.held();
+            else if (historyBox.browsing)
                 input.history.reset();
-            } else {
-                const text = input.text;
-                input.clear();
-                input.submitted(text);
-            }
+            else
+                input.submit();
             event.accepted = true;
         } else if (event.matches(StandardKey.Copy) && input.selectedText === "") {
             input.copyElsewhere();

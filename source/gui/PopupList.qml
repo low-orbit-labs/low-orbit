@@ -53,7 +53,11 @@ ListView {
         for (let index = currentIndex + by; index >= 0 && index < rows.length; index += by) {
             if (rows[index].kind === "item") {
                 currentIndex = index;
-                positionViewAtIndex(index, ListView.Contain);
+                // The first item shows with the headings above it, even before the list has its height, as it opens.
+                if (rows.slice(0, index).some(row => row.kind === "item"))
+                    positionViewAtIndex(index, ListView.Contain);
+                else
+                    positionViewAtBeginning();
                 return true;
             }
         }

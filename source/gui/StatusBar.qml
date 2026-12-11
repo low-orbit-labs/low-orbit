@@ -17,6 +17,9 @@ ToolBar {
     signal runCommand(string command)
     signal insertText(string text)
     signal openTab(url target)
+    // A segment that runs a meta-command was clicked, like the chat's while its replies are read aloud, which runs /voice
+    // to stop.
+    signal pressCommand(string name)
     // One of its popups closed, like after something in it was picked, for the tab to give its input the keys back.
     signal popupClosed()
     position: ToolBar.Footer
@@ -43,7 +46,8 @@ ToolBar {
         required property string text
         required property string style
         // What clicking it opens: "model" for the model picker, "assistant" for the assistant's, another for one of the
-        // app's own popups, like the terminal's "files" for its file explorer, or empty for nothing.
+        // app's own popups, like the terminal's "files" for its file explorer, or empty for nothing. One with a slash runs
+        // that meta-command instead, as its keys would, like the chat's "/voice".
         required property string action
         // By the theme's name for it, so it follows a change of theme, or else as given, like a hex code.
         readonly property color tone: Theme[style] ?? Theme.color(style)
@@ -74,6 +78,10 @@ ToolBar {
     }
 
     function activate(segment, query) {
+        if (segment.action.startsWith("/")) {
+            bar.pressCommand(segment.action.slice(1));
+            return;
+        }
         if (segment.action === "model" || segment.action === "assistant") {
             picker.choice = segment.action === "model" ? bar.choice ?? AI.main : bar.assistantChoice ?? AI.assistant;
             picker.openAbove(segment);

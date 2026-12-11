@@ -1,6 +1,8 @@
 import base64
+import pathlib
 import re
 
+import harness.memories
 import harness.tools
 
 # Each kind of call's icon on its line in a reply: Codicons' file, folder, search and edit; commands have the
@@ -11,6 +13,10 @@ CALL_ICONS = {
     "search_files": "\uea6d",
     "write_file": "\uea73",
     "edit_file": "\uea73",
+    # Codicons' lightbulb, for the agent's memories.
+    **dict.fromkeys(harness.memories.NAMES, "\uea61"),
+    # Codicons' globe, for a page opened in the browser.
+    "make_artifact": "\ueb01",
 }
 SUBAGENT_ICON = "\uea7e"
 # Codicons' terminal, for a command.
@@ -73,6 +79,7 @@ def line(step, files, subagents):
     path = arguments.get("path", "")
     pattern = arguments.get("pattern", "")
     background = bool(arguments.get("background"))
+    where = " in the scratchpad" if arguments.get("scratch") is True else ""
     name = step["name"]
     if name in harness.tools.EDITING:
         verbs = {
@@ -87,12 +94,12 @@ def line(step, files, subagents):
             removed = sum(line.startswith("-") for line in lines)
             done += f"  +{added} −{removed}"
     elif name == "run" and background:
-        doing = done = f"Started {command} in the background"
-        wants = f"Wants to run {command} in the background"
+        doing = done = f"Started {command}{where} in the background"
+        wants = f"Wants to run {command}{where} in the background"
         if step.get("code") is not None:
             done += " · it ended" + (f", exit {step['code']}" if step["code"] else "")
     elif name == "run":
-        doing, done, wants = f"Running {command}", f"Ran {command}", f"Wants to run {command}"
+        doing, done, wants = f"Running {command}{where}", f"Ran {command}{where}", f"Wants to run {command}{where}"
         done += f" · {step['duration']}" if step.get("duration") else ""
         done += f" · exit {step['code']}" if step.get("code") else ""
     elif name == "task":
@@ -107,8 +114,17 @@ def line(step, files, subagents):
             "search_files": ("Searching the files for", "Searched the files for", pattern),
             "command_output": ("Checking", "Checked", arguments.get("id", "")),
             "kill_command": ("Stopping", "Stopped", arguments.get("id", "")),
+            "make_artifact": ("Making artifact", "Made artifact", arguments.get("name", "")),
+            "recall": ("Recalling memories of", "Recalled memories of", arguments.get("query", "")),
+            "remember": ("Remembering", "Remembered", arguments.get("name", "")),
+            "memorize": ("Memorizing", "Memorized", arguments.get("name", "")),
+            "forget": ("Forgetting", "Forgot", arguments.get("name", "")),
         }.get(name, (name, name, ""))
-        doing, done, wants = f"{words[0]} {words[2]}", f"{words[1]} {words[2]}", f"Wants to {name}"
+        # Recalling them for nothing gives them all.
+        if name == "recall" and not words[2]:
+            words = ("Recalling memories", "Recalled memories", "")
+        doing, done = f"{words[0]} {words[2]}".rstrip(), f"{words[1]} {words[2]}".rstrip()
+        wants = f"Wants to {name}"
     icon = SUBAGENT_ICON if name == "task" else CALL_ICONS.get(name, TERMINAL_ICON)
     # One that couldn't be checked says why.
     if state == "asking":
@@ -123,6 +139,8 @@ def line(step, files, subagents):
         href = (
             f"action:transcript:{step['id']}" if step.get("subagent") in subagents else f"action:details:{step['id']}"
         )
+    elif step.get("artifact"):
+        href = pathlib.Path(step["artifact"]).as_uri()
     else:
         href = f"action:details:{step['id']}" if details(step, files) else ""
     return f"{icon} {line}", style, href
@@ -149,7 +167,10 @@ def details(step, files):
         return fenced("\n".join(printed.split("\n")[-DETAIL_LINES:]))
     if name == "task":
         return step.get("reply") or ""
-    if name in ("list_files", "search_files", "command_output") and step["state"] == "done":
+    # A memory saved shows what it holds now.
+    if name == "memorize":
+        return fenced(str(arguments.get("content", "")), "markdown")
+    if name in ("list_files", "search_files", "command_output", "recall", "remember") and step["state"] == "done":
         return fenced("\n".join(step["content"].split("\n")[:DETAIL_LINES]))
     return ""
 

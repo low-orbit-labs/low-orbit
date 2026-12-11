@@ -33,8 +33,9 @@ def available():
 def layers(workspace, folder):
     if available() is not None:
         return False
-    folder.mkdir(parents=True, exist_ok=True)
-    with tempfile.TemporaryDirectory(dir=folder) as trial:
+    # It's tried in the nearest folder there is, so none is made for it.
+    there = next(parent for parent in [folder, *folder.parents] if parent.is_dir())
+    with tempfile.TemporaryDirectory(dir=there) as trial:
         upper = pathlib.Path(trial) / "upper"
         work = pathlib.Path(trial) / "work"
         upper.mkdir()
@@ -112,18 +113,22 @@ def confined(policy):
     for inside, outside in policy.replaced.items():
         outside.mkdir(parents=True, exist_ok=True)
         arguments += ["--bind", str(outside), str(inside)]
+    for folder in (policy.scratch, policy.artifacts):
+        if folder is not None:
+            arguments += ["--bind", str(folder), str(folder)]
+    bind = "--ro-bind" if policy.read_only else "--bind"
     if policy.layer is not None:
         upper, work = policy.layer
         arguments += ["--overlay-src", str(policy.workspace), "--overlay", str(upper), str(work), str(policy.workspace)]
     else:
-        arguments += ["--bind", str(policy.workspace), str(policy.workspace)]
+        arguments += [bind, str(policy.workspace), str(policy.workspace)]
     # The folders added, each over its layer, if it has one, as the workspace is.
     for folder in policy.added:
         if folder in policy.added_layers:
             upper, work = policy.added_layers[folder]
             arguments += ["--overlay-src", str(folder), "--overlay", str(upper), str(work), str(folder)]
         else:
-            arguments += ["--bind", str(folder), str(folder)]
+            arguments += [bind, str(folder), str(folder)]
     seen = [policy.workspace, *policy.added, *policy.read, *policy.write]
     for path in policy.hidden:
         if not any(path.is_relative_to(folder) for folder in seen) or not (path.exists() or path.is_symlink()):

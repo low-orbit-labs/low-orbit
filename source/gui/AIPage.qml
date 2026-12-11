@@ -4,8 +4,10 @@ import QtQuick.Layouts
 
 PageView {
     id: page
-    // The app's own section, if it has one, like the chat's settings for its chats.
+    // The app's own section, if it has one, like the chat's settings for its chats, and its own rows below the default
+    // models, like the chat's voice for reading aloud.
     property url section
+    property url models
     title: "AI"
 
     Section {
@@ -38,6 +40,41 @@ PageView {
 
         ModelPicker {
             id: picker
+        }
+
+        // What hears voice input: one of Whisper's models, downloaded the first time it's used, or a provider set up
+        // below.
+        RowLayout {
+            Layout.fillWidth: true
+
+            Label {
+                Layout.fillWidth: true
+                text: "Voice input"
+            }
+
+            Button {
+                id: speechPick
+                Layout.preferredWidth: 260
+                text: Speech.summary
+                onClicked: speechPicker.openAbove(speechPick)
+            }
+        }
+
+        SpeechPicker {
+            id: speechPicker
+        }
+
+        Label {
+            Layout.fillWidth: true
+            visible: Speech.download !== ""
+            text: Speech.download
+            color: Theme.muted
+        }
+
+        Loader {
+            Layout.fillWidth: true
+            visible: item !== null
+            source: page.models
         }
     }
 

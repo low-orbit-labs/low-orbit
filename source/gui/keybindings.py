@@ -10,6 +10,7 @@ ACTIONS = {
     "move_tab_left": ("Move tab left", ""),
     "move_tab_right": ("Move tab right", ""),
     "switch_mode": ("Switch mode", "Shift+Tab"),
+    "voice_input": ("Voice input", "Ctrl+Shift+Space"),
     "find": ("Find", "Ctrl+F"),
     "previous_block": ("Previous block", "Ctrl+Up"),
     "next_block": ("Next block", "Ctrl+Down"),

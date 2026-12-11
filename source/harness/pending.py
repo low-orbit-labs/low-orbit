@@ -11,8 +11,6 @@ import tempfile
 import harness.files
 import harness.sandbox
 
-# Where each tab keeps the layers its commands write to, with its /tmp and what its shell carries to the next command.
-ROOT = pathlib.Path.home() / ".cache" / "low-orbit" / "layers"
 # Where the shell's state is saved, inside the sandbox; the shell integration saves it there when LOW_ORBIT_STATE says.
 STATE = pathlib.Path("/run/low-orbit")
 # Variables zsh sets itself, or that each command's zsh is given, which aren't carried to the next.
@@ -43,10 +41,10 @@ GIT_SETTINGS = [
 GIT_CONFIGS = ("config", "config.worktree")
 
 
-# Whether the sandboxed commands of a tab in workspace can each write to a layer: not when its layers would be in the
-# workspace itself, as when it's the home folder.
-def possible(workspace):
-    return not ROOT.resolve().is_relative_to(workspace) and harness.sandbox.layers(workspace, ROOT)
+# Whether the sandboxed commands of a tab in workspace can each write to a layer kept in root: not when it would be in
+# the workspace itself, as when it's the home folder.
+def possible(workspace, root):
+    return not root.resolve().is_relative_to(workspace) and harness.sandbox.layers(workspace, root)
 
 
 # Deletes one of a tab's folders, with the folder an overlay leaves in its work folder, which no one can read.
@@ -62,21 +60,21 @@ def remove(folder):
     shutil.rmtree(folder, ignore_errors=True)
 
 
-# A tab's layers. Each command writes to a fresh layer over the workspace, applied once it ends, so what it changed is
-# known exactly. A command starts in the last one's folder, with its exports.
-class Layers:
-    def __init__(self):
-        self._folder = None
+# What's pending of a tab's commands, in root, its session's pending folder, made once its first command runs: each
+# command writes to a fresh layer over the workspace, applied once it ends, so what it changed is known exactly; and
+# the tab's /tmp and what its shell carries to the next command are kept, so the session goes on from there when it's
+# opened again. A command starts in the last one's folder, with its exports.
+class Pending:
+    def __init__(self, root):
+        self.root = root
 
     # The policy for a command, on a layer of its own. One that saves its state leaves it for the next to start from.
     def policy(self, policy, saves=True):
-        if self._folder is None:
-            ROOT.mkdir(parents=True, exist_ok=True)
-            self._folder = pathlib.Path(tempfile.mkdtemp(dir=ROOT))
-        tmp, state = self._folder / "tmp", self._folder / "state"
+        self.root.mkdir(parents=True, exist_ok=True)
+        tmp, state = self.root / "tmp", self.root / "state"
         tmp.mkdir(exist_ok=True)
         state.mkdir(exist_ok=True)
-        layer = pathlib.Path(tempfile.mkdtemp(prefix="layer-", dir=self._folder))
+        layer = pathlib.Path(tempfile.mkdtemp(prefix="layer-", dir=self.root))
         upper, work = layer / "upper", layer / "work"
         upper.mkdir()
         work.mkdir()
@@ -312,8 +310,3 @@ class Layers:
                 os.close(root)
         remove(upper.parent)
         return changed, refused
-
-    def close(self):
-        if self._folder is not None:
-            remove(self._folder)
-            self._folder = None

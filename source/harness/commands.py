@@ -5,7 +5,7 @@ import PySide6.QtCore
 
 import ai.llm
 import gui.response_blocks
-import harness.layers
+import harness.pending
 import harness.sandbox
 import harness.transcript
 import shell.output
@@ -36,7 +36,9 @@ class Commands(PySide6.QtCore.QObject):
     # What the agent is to be told, with files, as of a command in the background that ended.
     told = PySide6.QtCore.Signal(str, list)
 
-    def __init__(self, workspace, host, policy, theme, assistant_choice, parent=None):
+    # Root is the workspace's folder, where what's pending of the tab's commands is kept, in its session's pending
+    # folder, as keep_pending_in says.
+    def __init__(self, workspace, host, policy, theme, assistant_choice, root, parent=None):
         super().__init__(parent)
         self._workspace = workspace
         self._host = host
@@ -48,10 +50,10 @@ class Commands(PySide6.QtCore.QObject):
         self.unsandboxed = False
         # Where sandboxed commands write, each to a layer of its own that's applied once it ends; None where that can't
         # be, as without a sandbox, or on another machine.
-        self._layers = (
+        self._pending = (
             None
-            if self.problem or host is not None or not harness.layers.possible(workspace)
-            else harness.layers.Layers()
+            if self.problem or host is not None or not harness.pending.possible(workspace, root)
+            else harness.pending.Pending(root)
         )
         self._shell = None
         self._command = None
@@ -94,6 +96,12 @@ class Commands(PySide6.QtCore.QObject):
     def runs(self, step):
         return step.get("background") in self._background and step.get("code") is None
 
+    # What's pending of the tab's commands is kept in a session's pending folder from its next command on, which
+    # starts where the last command of that session ended, with what it exported.
+    def keep_pending_in(self, folder):
+        if self._pending is not None:
+            self._pending.root = folder
+
     # The tab's zsh, if it's idle, starts again under the new policy.
     def set_policy(self, policy):
         self.policy = policy
@@ -123,8 +131,6 @@ class Commands(PySide6.QtCore.QObject):
         self.end_backgrounds()
         if self._shell is not None:
             self._shell.close()
-        if self._layers is not None:
-            self._layers.close()
 
     # Asks the assistant to name the commands running that have no name yet, one after another.
     def name(self):
@@ -160,22 +166,40 @@ class Commands(PySide6.QtCore.QObject):
         else:
             self._kill_timer.stop()
 
+    # Why nothing can run in the scratchpad now, if it can't: there's none without the sandbox.
+    def _scratch_problem(self):
+        if self.problem:
+            return f"Nothing can run in the scratchpad: {self.problem}"
+        if self.policy.scratch is None:
+            return "There's no scratchpad here."
+        return ""
+
     def run(self, step, turn):
         command = step["arguments"].get("command")
         if not isinstance(command, str) or not command.strip():
             self.finished.emit(step, "It needs a command.", "It needs a command.", 1)
             return
-        # A command runs in a zsh of its own, over a fresh layer; without layers, commands share the tab's zsh.
+        scratch = step["arguments"].get("scratch") is True
+        if scratch and (problem := self._scratch_problem()):
+            self.finished.emit(step, problem, problem, 1)
+            return
+        # A command runs in a zsh of its own, over a fresh layer; without them, commands share the tab's zsh. One in
+        # the scratchpad runs in a zsh of its own either way, and the tab's, if it has one, waits for the next.
         sandboxed = self.sandboxed
         step["since"] = time.time_ns()
         step["layered"] = None
-        if self._layers is not None:
-            step["layered"] = self._layers.policy(self.policy if sandboxed else harness.sandbox.unconfined(self.policy))
+        if scratch:
+            step["tab_shell"] = self._shell
+            self._shell = None
+        elif self._pending is not None:
+            step["layered"] = self._pending.policy(
+                self.policy if sandboxed else harness.sandbox.unconfined(self.policy)
+            )
             if self._shell is not None:
                 self._shell.close()
                 self._shell = None
         if self._shell is None:
-            self._shell = self._new_shell(step["layered"])
+            self._shell = self._new_shell(harness.sandbox.in_scratch(self.policy) if scratch else step["layered"])
             self._shell.sandboxed = sandboxed
             self._shell.output.connect(self._take_output)
             self._shell.finished.connect(self._end_command)
@@ -191,13 +215,13 @@ class Commands(PySide6.QtCore.QObject):
         self.changed.emit()
         self._shell.run(command)
 
-    # A zsh for a command, under its layer's policy, if it has one, or else the tab's.
-    def _new_shell(self, layered):
+    # A zsh for a command, under the policy given, as its layer's or the scratchpad's, or else the tab's.
+    def _new_shell(self, given):
         if self._host is not None:
             made = shell.shell.Shell(pathlib.Path.home(), self, wrap=self._remote_program)
         else:
-            policy = layered or self.policy
-            confined = self.sandboxed or layered
+            policy = given or self.policy
+            confined = self.sandboxed or given
             wrap = (lambda program: harness.sandbox.command(policy, program)) if confined else None
             made = shell.shell.Shell(self._workspace, self, wrap=wrap)
         made.resize(self._lines, self._columns)
@@ -234,13 +258,18 @@ class Commands(PySide6.QtCore.QObject):
                 self._shell = None
             if kept := self._apply_layer(layered, since, step.pop("turn")):
                 content += f"\n\nThese of its changes weren't kept:\n{kept}"
+        if "tab_shell" in step:
+            if self._shell is not None:
+                self._shell.close()
+                self._shell.deleteLater()
+            self._shell = step.pop("tab_shell")
         self.renew()
         self.finished.emit(step, content, "", code if code else 0)
 
     # Applies a command's layer to the workspace, under the policy it ran with. What it changed counts as the turn's
     # changes, as the file tools' do. Gives what it changed that wasn't kept, with why, as lines, or "".
     def _apply_layer(self, policy, since, turn):
-        changed, refused = self._layers.apply(policy, since)
+        changed, refused = self._pending.apply(policy, since)
         if turn is not None:
             for path, (before, after) in changed.items():
                 harness.transcript.changed(turn, path, before, after)
@@ -275,16 +304,21 @@ class Commands(PySide6.QtCore.QObject):
         if not isinstance(command, str) or not command.strip():
             self.finished.emit(step, "It needs a command.", "It needs a command.", 1)
             return
+        scratch = step["arguments"].get("scratch") is True
+        if scratch and (problem := self._scratch_problem()):
+            self.finished.emit(step, problem, problem, 1)
+            return
         name = f"bg-{len(self._background) + 1}"
         # It writes to a layer of its own, applied once it ends, as the turn's changes, unless it's to write to the
-        # workspace directly, as a server or a watcher that other commands need to see what it writes at once.
+        # workspace directly, as a server or a watcher that other commands need to see what it writes at once, or it's
+        # in the scratchpad, where it writes nothing else.
         sandboxed = self.sandboxed
         since = time.time_ns()
         layered = None
-        if self._layers is not None and step["arguments"].get("direct") is not True:
+        if self._pending is not None and not scratch and step["arguments"].get("direct") is not True:
             open_policy = self.policy if sandboxed else harness.sandbox.unconfined(self.policy)
-            layered = self._layers.policy(open_policy, saves=False)
-        background = self._new_shell(layered)
+            layered = self._pending.policy(open_policy, saves=False)
+        background = self._new_shell(harness.sandbox.in_scratch(self.policy) if scratch else layered)
         step.update(background=name, shell=background, data=b"", started=time.monotonic(), code=None)
         step.update(layered=layered, since=since, turn=turn)
         self._background[name] = step

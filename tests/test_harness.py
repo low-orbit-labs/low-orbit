@@ -1,4 +1,5 @@
 import base64
+import json
 import pathlib
 import subprocess
 
@@ -6,10 +7,12 @@ import PySide6.QtCore
 import PySide6.QtGui
 import pytest
 
+import ai.providers
+import gui.settings
 import harness.bubblewrap
 import harness.calls
 import harness.diffs
-import harness.layers
+import harness.pending
 import harness.queue
 import harness.review
 import harness.sandbox
@@ -83,14 +86,17 @@ class Choice(PySide6.QtCore.QObject):
         return answer
 
 
-class Providers:
+class Providers(PySide6.QtCore.QObject):
+    changed = PySide6.QtCore.Signal()
+
     def __init__(self, answers):
+        super().__init__()
         self.choice = None
         self.answers = answers
         self.auto_compact = True
         self.search = True
 
-    def tab_choice(self, parent, assistant=False):
+    def tab_choice(self, parent, assistant=False, settings=None):
         if assistant:
             self.assistant = Choice([{"content": "A title", "calls": [], "native": None}] * 5, parent)
             return self.assistant
@@ -104,6 +110,9 @@ class Settings:
 
     def get(self, key, default=None):
         return self.values.get(key, default)
+
+    def with_overrides(self, path):
+        return self
 
 
 def reply(content, *calls, tokens=1):
@@ -119,8 +128,7 @@ def places(tmp_path, monkeypatch):
     monkeypatch.setattr(harness.sessions, "FOLDER", tmp_path / "saved")
     monkeypatch.setattr(harness.sessions, "RECENT", tmp_path / "recent.json")
     monkeypatch.setattr(harness.sandbox, "CACHE", tmp_path / "cache")
-    monkeypatch.setattr(harness.layers, "ROOT", tmp_path / "layers")
-    monkeypatch.setattr(harness.diffs, "COPIES", tmp_path / "changes")
+    monkeypatch.setattr(harness.sessions, "TABS", tmp_path / "tabs.json")
     monkeypatch.setattr(harness.session, "PERSONAL", tmp_path / "AGENTS.md")
     workspace = tmp_path / "project"
     workspace.mkdir()
@@ -331,6 +339,19 @@ def test_the_assistant_checks_commands_by_default(qtbot, places):
     session.close()
 
 
+# A command in the scratchpad runs without asking in Ask mode, without being checked in Auto, and in Chat mode too.
+@needs_bubblewrap
+@pytest.mark.parametrize("mode", ["ask", "auto", "chat"])
+def test_scratch_commands_neither_ask_nor_are_checked(qtbot, places, mode):
+    answers = [reply("", call(1, "run", command="rm -rf build; echo ran", scratch=True)), reply("Done.")]
+    session, choice, _ = start(qtbot, places, answers, mode=mode)
+    with qtbot.waitSignal(session.finished, timeout=20000):
+        session.submit("Try it")
+    assert choice.asked[1][-1]["results"][0]["content"].startswith("ran")
+    assert choice.checked == []
+    session.close()
+
+
 # Commands that only read run in Auto mode without being checked; any that could do more are checked.
 @pytest.mark.parametrize(("command", "cleared"), [("ls -la", True), ("rm -rf build", False)])
 def test_commands_that_only_read_arent_checked(qtbot, command, cleared):
@@ -361,7 +382,7 @@ def test_sandbox_can_be_turned_off(qtbot, places):
 
 @needs_bubblewrap
 def test_folders_can_be_added(qtbot, places):
-    if not harness.layers.possible(places):
+    if not harness.pending.possible(places, harness.sessions.FOLDER):
         pytest.skip("bubblewrap can't mount a layer here")
     other = places.parent / "other"
     other.mkdir()
@@ -400,7 +421,7 @@ def test_folders_can_be_added(qtbot, places):
 
 @needs_bubblewrap
 def test_rewind_puts_files_back_exactly(qtbot, places):
-    if not harness.layers.possible(places):
+    if not harness.pending.possible(places, harness.sessions.FOLDER):
         pytest.skip("bubblewrap can't mount a layer here")
     original = b"caf\xe9 au lait\n"
     (places / "latin.txt").write_bytes(original)
@@ -540,6 +561,207 @@ def test_commands_run_outside_the_sandbox_once_its_off(qtbot, places):
         session.submit("Read it outside")
     assert choice.asked[3][-1]["results"][0]["content"].startswith("reached")
     session.close()
+
+
+# The agent tries things out in its scratchpad, which it's told of: a command there changes nothing else, even with the
+# sandbox off, and what's written there isn't the session's change. The scratchpad is kept with the session, and goes
+# with it.
+@needs_bubblewrap
+def test_the_scratchpad_is_the_agents_own(qtbot, places):
+    session, choice, sessions = start(qtbot, places, [])
+    scratch = session._scratch
+    command = f"pwd; echo tried > tried.txt; cat try.py; echo changed > {places}/AGENTS.md"
+    choice.answers = [
+        reply("", call(1, "write_file", path=f"{scratch}/try.py", content="print(1)")),
+        reply("", call(2, "run", command=command, scratch=True)),
+        reply("Done."),
+    ]
+    assert session.command("sandbox", "")
+    with qtbot.waitSignal(session.finished, timeout=20000):
+        session.submit("Try it out")
+    result = choice.asked[2][-1]["results"][0]["content"]
+    assert result.startswith(f"{scratch}\nprint(1)") and "(Exit status 1.)" in result
+    assert (scratch / "tried.txt").read_text() == "tried\n"
+    assert (places / "AGENTS.md").read_text() == "Use tabs."
+    assert session._turns[0]["changes"] == {}
+    assert str(scratch) in choice.instructions[0]
+    path = pathlib.Path(session.target.toLocalFile())
+    assert harness.sessions.scratchpad(path) == scratch
+    session.close()
+    assert scratch.exists()
+    sessions.act("delete", PySide6.QtCore.QUrl.fromLocalFile(str(path)).toString())
+    assert not scratch.exists()
+
+
+# A call making an artifact, whose name argument call's own would take.
+def artifact(number, name, content):
+    return {"id": f"call_{number}", "name": "make_artifact", "arguments": {"name": name, "content": content}}
+
+
+# An artifact is made without asking, even in Chat mode, and opens in the browser, as its line does; it isn't the
+# session's change, and goes with the session.
+@pytest.mark.parametrize("mode", ["ask", "chat"])
+def test_artifacts_open_in_the_browser(qtbot, places, monkeypatch, mode):
+    opened = []
+    monkeypatch.setattr(PySide6.QtGui.QDesktopServices, "openUrl", lambda url: opened.append(url.toLocalFile()))
+    answers = [reply("", artifact(1, "logos", "<p>one</p>")), reply("Done.")]
+    session, choice, sessions = start(qtbot, places, answers, mode=mode)
+    with qtbot.waitSignal(session.finished, timeout=5000):
+        session.submit("Show me logos")
+    page = session._artifacts / "logos.html"
+    assert page.read_text() == "<p>one</p>" and opened == [str(page)]
+    assert choice.asked[1][-1]["results"][0]["content"] == f"Made {page}, and opened it in the user's browser."
+    assert session._turns[0]["changes"] == {} and str(session._artifacts) in choice.instructions[0]
+    step = next(step for step in session._turns[0]["steps"] if step.get("name") == "make_artifact")
+    assert harness.transcript.line(step, session._files, {})[2] == page.as_uri()
+    path = pathlib.Path(session.target.toLocalFile())
+    assert harness.sessions.artifacts(path) == session._artifacts
+    session.close()
+    sessions.act("delete", PySide6.QtCore.QUrl.fromLocalFile(str(path)).toString())
+    assert not page.exists()
+
+
+# Commands, in the scratchpad too, write beside an artifact, and the file tools change it without reading it first,
+# since the agent made it. A fork has a copy, which its line leads to.
+@needs_bubblewrap
+def test_artifacts_are_reached_like_the_scratchpad(qtbot, places, monkeypatch):
+    monkeypatch.setattr(PySide6.QtGui.QDesktopServices, "openUrl", lambda url: None)
+    session, choice, sessions = start(qtbot, places, [])
+    page = session._artifacts / "logos.html"
+    choice.answers = [
+        reply("", artifact(1, "logos", '<img src="one.svg">')),
+        reply("", call(2, "edit_file", path=str(page), old_text="one", new_text="two")),
+        reply("", call(3, "run", command=f"echo '<svg/>' > {session._artifacts}/two.svg", scratch=True)),
+        reply("", call(4, "run", command=f"echo '<svg/>' > {session._artifacts}/three.svg")),
+        reply("Done."),
+    ]
+    with qtbot.waitSignal(session.finished, timeout=20000):
+        session.submit("Show me logos")
+    assert page.read_text() == '<img src="two.svg">'
+    assert (session._artifacts / "two.svg").exists() and (session._artifacts / "three.svg").exists()
+    assert session._turns[0]["changes"] == {}
+    with qtbot.waitSignal(session.open) as opened:
+        session.act("fork", 0)
+    path = pathlib.Path(opened.args[0].toLocalFile())
+    copy = harness.sessions.artifacts(path).resolve() / "logos.html"
+    assert copy.read_text() == '<img src="two.svg">'
+    steps = sessions.load(path)["turns"][0]["steps"]
+    assert next(step for step in steps if step.get("name") == "make_artifact")["artifact"] == str(copy)
+    session.close()
+
+
+# The agent keeps memories of the workspace with its memory tools, without asking, even in Chat mode; they aren't the
+# session's change. A later session is given them, each with its first lines, as they were when it started.
+@pytest.mark.parametrize("mode", ["ask", "chat"])
+def test_the_agent_keeps_memories(qtbot, places, mode):
+    # A memory tool's call, whose name argument call's own would take.
+    def memory(number, tool, **arguments):
+        return {"id": f"call_{number}", "name": tool, "arguments": arguments}
+
+    memories = harness.sessions.memories(str(places.resolve()))
+    note = "Tabs, not spaces.\nThe user asked for tabs.\nIn every file.\nEven Makefiles."
+    session, choice, _ = start(qtbot, places, [], mode=mode)
+    choice.answers = [
+        reply("", memory(1, "memorize", name="tabs", content=note), memory(2, "memorize", name="spare", content="x")),
+        reply("", memory(3, "recall", query="TABS"), memory(4, "forget", name="spare")),
+        reply("Saved."),
+    ]
+    with qtbot.waitSignal(session.finished, timeout=20000):
+        session.submit("Remember that I like tabs")
+    assert (memories / "tabs.md").read_text() == note and not (memories / "spare.md").exists()
+    assert choice.asked[2][-1]["results"][0]["content"] == (
+        "tabs:\nTabs, not spaces.\nThe user asked for tabs.\nIn every file.\n(And 1 more line.)"
+    )
+    assert session._turns[0]["changes"] == {}
+    assert "There are no memories yet." in choice.instructions[0]
+    session.close()
+    later, choice, _ = start(qtbot, places, [], mode=mode)
+    choice.answers = [
+        reply("", memory(1, "remember", name="tabs"), memory(2, "remember", name="../secrets")),
+        reply("Done."),
+    ]
+    with qtbot.waitSignal(later.finished, timeout=20000):
+        later.submit("What do I like?")
+    assert "tabs:\nTabs, not spaces." in choice.instructions[0] and "Even Makefiles" not in choice.instructions[0]
+    results = choice.asked[1][-1]["results"]
+    assert results[0]["content"] == note
+    assert results[1]["failed"] and "isn't a memory's name" in results[1]["content"]
+    later.close()
+
+
+# What's pending of a session's commands is kept in its folder once it runs one, and stays once its tab is closed.
+@needs_bubblewrap
+def test_pending_is_kept_in_the_sessions_folder(qtbot, places):
+    if not harness.pending.possible(places, harness.sessions.FOLDER):
+        pytest.skip("bubblewrap can't mount a layer here")
+    answers = [reply("", call(1, "run", command="touch made")), reply("Done.")]
+    session, _, _ = start(qtbot, places, answers)
+    with qtbot.waitSignal(session.finished, timeout=20000):
+        session.submit("Make it")
+    pending = pathlib.Path(session.target.toLocalFile()).parent / "pending"
+    assert (places / "made").exists() and sorted(path.name for path in pending.iterdir()) == ["state", "tmp"]
+    session.close()
+    assert pending.exists()
+
+
+# A tab makes nothing in its workspace's folder until the agent works in it.
+def test_a_tab_makes_nothing_until_it_works(qtbot, places):
+    session, _, _ = start(qtbot, places, [])
+    session.close()
+    assert not harness.sessions.workspace_folder(str(places)).exists()
+
+
+# Each workspace has a folder of its own, named for it, which sessions saved all together are moved to, with the tabs
+# kept open; and its settings.toml goes over the shared settings in its sessions, and is changed only where it sets them.
+def test_workspaces_have_their_own_folders_and_settings(qtbot, places, tmp_path):
+    assert harness.sessions.workspace_folder("/home/me/Documents/low-orbit").name == "home-me-Documents-low-orbit"
+    folder = harness.sessions.workspace_folder(str(places))
+    old = harness.sessions.FOLDER / "2026-01-01-000000-abcd.json"
+    old.parent.mkdir(parents=True)
+    old.write_text(json.dumps({"name": "Old", "workspace": str(places), "turns": []}))
+    # And as they were saved after, as files in the workspace's folder, with their scratchpads beside them.
+    later = folder / "sessions" / "2026-01-02-000000-abcd.json"
+    later.parent.mkdir(parents=True)
+    later.write_text(json.dumps({"name": "Later", "workspace": str(places), "turns": []}))
+    (folder / "scratch" / later.stem).mkdir(parents=True)
+    (folder / "scratch" / later.stem / "notes.txt").write_text("kept")
+    (folder / "scratch" / "unsaved").mkdir()
+    harness.sessions.TABS.write_text(json.dumps({str(places): [str(old)]}))
+    sessions = harness.sessions.Sessions()
+    moved = folder / "sessions" / old.stem / "session.json"
+    assert not old.exists() and sessions.load(moved)["name"] == "Old"
+    assert sessions.load(folder / "sessions" / later.stem / "session.json")["name"] == "Later"
+    assert (folder / "sessions" / later.stem / "scratch" / "notes.txt").read_text() == "kept"
+    assert not later.exists() and not (folder / "scratch").exists()
+    assert (folder / "sessions" / "unsaved" / "scratch").is_dir()
+    assert harness.sessions.reopened(str(places)) == [PySide6.QtCore.QUrl.fromLocalFile(str(moved))]
+    shared = gui.settings.Settings(tmp_path / "settings.toml", "harness")
+    shared.set("harness.permissions", "ask")
+    (folder / "settings.toml").write_text('[harness]\npermissions = "chat"\n')
+    session = harness.session.Session(sessions, places, None, shared, Theme(), Fonts(), Providers([]))
+    assert session.permissions == "chat"
+    own = shared.with_overrides(folder / "settings.toml")
+    own.set("harness.permissions", "auto")
+    own.set("harness.checker", "main")
+    assert own.get("harness.permissions") == "auto" and shared.get("harness.permissions") == "ask"
+    assert shared.get("harness.checker") == "main"
+    session.close()
+
+
+# A tab's default model is read through the settings it's given, like a workspace's own over the shared ones.
+def test_a_tabs_default_model_follows_its_workspaces_settings(qtbot, tmp_path):
+    class Listed(PySide6.QtCore.QObject):
+        changed = PySide6.QtCore.Signal()
+
+    shared = gui.settings.Settings(tmp_path / "settings.toml", "harness")
+    shared.set("ai.model", "shared-model", own=True)
+    (tmp_path / "own.toml").write_text('[harness.ai]\nmodel = "own-model"\n')
+    providers = Listed()
+    providers._settings, providers._models = shared, {}
+    main = ai.providers.Choice(providers, "ai", ("fallback-model", "low"))
+    assert ai.providers.Choice(providers, base=main).model == "shared-model"
+    own = shared.with_overrides(tmp_path / "own.toml")
+    assert ai.providers.Choice(providers, base=main, settings=own).model == "own-model"
 
 
 def test_diffs_follow_the_theme(qtbot, places):
@@ -770,11 +992,10 @@ def repository(folder):
 
 
 def test_commands_changes_are_the_sessions(qtbot, places, monkeypatch):
-    if not harness.layers.possible(places):
+    if not harness.pending.possible(places, harness.sessions.FOLDER):
         pytest.skip("bubblewrap can't mount a layer here")
     opened = []
     monkeypatch.setattr(harness.diffs.DiffApps, "open", lambda self, *folders: opened.append(folders) or True)
-    monkeypatch.setattr(harness.review, "ROOT", places.parent / "review")
     (places / "a.txt").write_text("one\n")
     (places / "other.txt").write_text("other\n")
     git = repository(places)
@@ -807,17 +1028,19 @@ def test_commands_changes_are_the_sessions(qtbot, places, monkeypatch):
     assert (places / "a.txt").read_text() == "one\n"
     assert session.command("git", "") is False
     session.close()
+    # The review is kept with the session; deleting the session deletes it, and the repository forgets it.
+    assert folder.exists() and git("worktree", "list").count("\n") == 2
+    harness.review.forget(folder.parent.parent)
     assert not folder.exists() and git("worktree", "list").count("\n") == 1
 
 
 @needs_bubblewrap
 # With the sandbox off, and in the background, what commands change in the workspace still counts as the session's.
 def test_unsandboxed_and_background_changes_are_the_sessions(qtbot, places, monkeypatch):
-    if not harness.layers.possible(places):
+    if not harness.pending.possible(places, harness.sessions.FOLDER):
         pytest.skip("bubblewrap can't mount a layer here")
     opened = []
     monkeypatch.setattr(harness.diffs.DiffApps, "open", lambda self, *folders: opened.append(folders) or True)
-    monkeypatch.setattr(harness.review, "ROOT", places.parent / "review")
     repository(places)
     # It waits for the test to say, by a file outside the workspace, which it reaches with the sandbox off.
     go = places.parent / "go"
@@ -923,7 +1146,7 @@ def test_a_subagent_is_done_once_its_background_work_is(qtbot, places):
 # Retrying or rewinding stops what the dropped turns started: it isn't told of later, and its changes can be undone.
 @needs_bubblewrap
 def test_rewinding_stops_what_its_turns_started(qtbot, places):
-    if not harness.layers.possible(places):
+    if not harness.pending.possible(places, harness.sessions.FOLDER):
         pytest.skip("bubblewrap can't mount a layer here")
 
     def starting(messages, instructions):
@@ -1038,7 +1261,6 @@ def test_notes_arent_shown(qtbot, places):
 def test_git_segment_shows_the_sessions_files(qtbot, places, monkeypatch):
     opened = []
     monkeypatch.setattr(harness.diffs.DiffApps, "open", lambda self, *folders: opened.append(folders) or True)
-    monkeypatch.setattr(harness.review, "ROOT", places.parent / "review")
 
     def git(*arguments):
         subprocess.run(["git", "-c", "user.name=t", "-c", "user.email=t@t", *arguments], cwd=places, check=True)
@@ -1084,14 +1306,10 @@ def test_git_segment_shows_the_sessions_files(qtbot, places, monkeypatch):
 
 
 # What's changed in the review window's files, as by discarding a change or deleting a file, is changed the same in the
-# workspace, and the other way; a file put back drops out of the next review; one left by an app that's gone is deleted.
+# workspace, and the other way; a file put back drops out of the next review.
 def test_the_review_follows_the_workspace(qtbot, places, monkeypatch):
     opened = []
     monkeypatch.setattr(harness.diffs.DiffApps, "open", lambda self, *folders: opened.append(folders) or True)
-    monkeypatch.setattr(harness.review, "ROOT", places.parent / "review")
-    left = places.parent / "review" / "left"
-    left.mkdir(parents=True)
-    (left / "owner").write_text("999999999")
     (places / "a.txt").write_text("one\n")
     git = repository(places)
     answers = [
@@ -1108,7 +1326,6 @@ def test_the_review_follows_the_workspace(qtbot, places, monkeypatch):
         session.submit("Change things")
     assert session.command("git", "") is True
     [(folder,)] = opened
-    assert not left.exists()
     # Deleting the new file in the review window deletes it in the workspace, and it drops out of the next review.
     (folder / "new.txt").unlink()
     qtbot.waitUntil(lambda: not (places / "new.txt").exists(), timeout=5000)
@@ -1121,14 +1338,103 @@ def test_the_review_follows_the_workspace(qtbot, places, monkeypatch):
     assert git("status", "--porcelain") == ""
     assert session.command("git", "") is False
     session.close()
-    assert not folder.exists()
+    assert folder.exists()
+
+
+# /git makes the review from the session's patch, rebased onto what's current: a file staged differently since gets the
+# session's change merged in, and where both changed the same lines, conflict markers, whose resolution is carried to
+# the workspace.
+def test_the_review_is_rebased_onto_whats_current(qtbot, places, monkeypatch):
+    opened = []
+    monkeypatch.setattr(harness.diffs.DiffApps, "open", lambda self, *folders: opened.append(folders) or True)
+    (places / "a.txt").write_text("one\ntwo\nthree\n")
+    (places / "b.txt").write_text("x\n")
+    git = repository(places)
+    answers = [
+        reply(
+            "",
+            call(1, "read_file", path="a.txt"),
+            call(2, "edit_file", path="a.txt", old_text="one", new_text="ONE"),
+            call(3, "read_file", path="b.txt"),
+            call(4, "edit_file", path="b.txt", old_text="x", new_text="session"),
+        ),
+        reply("Done."),
+    ]
+    session, _, _ = start(qtbot, places, answers)
+    with qtbot.waitSignal(session.finished, timeout=5000):
+        session.submit("Change things")
+    # Since, other changes to the same files are staged, and the workspace still has the session's.
+    for name, staged in (("a.txt", "one\ntwo\nTHREE\n"), ("b.txt", "staged\n")):
+        kept = (places / name).read_text()
+        (places / name).write_text(staged)
+        git("add", name)
+        (places / name).write_text(kept)
+    assert session.command("git", "") is True
+    [(folder,)] = opened
+    assert (pathlib.Path(session.target.toLocalFile()).parent / "changes.patch").is_file()
+    assert (folder / "a.txt").read_text() == "ONE\ntwo\nTHREE\n"
+    assert (folder / "b.txt").read_text() == "<<<<<<< Current\nstaged\n=======\nsession\n>>>>>>> Session\n"
+    # Resolving the conflict for what's current carries it to the workspace; the rest is left as it was.
+    (folder / "b.txt").write_text("staged\n")
+    qtbot.waitUntil(lambda: (places / "b.txt").read_text() == "staged\n", timeout=5000)
+    assert (places / "a.txt").read_text() == "ONE\ntwo\nthree\n"
+    session.close()
+
+
+# What's staged in the repository from outside while the review is open shows there too, and staging in the review after
+# doesn't undo it.
+def test_the_review_follows_staging_from_outside(qtbot, places, monkeypatch):
+    opened = []
+    monkeypatch.setattr(harness.diffs.DiffApps, "open", lambda self, *folders: opened.append(folders) or True)
+    (places / "a.txt").write_text("one\ntwo\nthree\nfour\nfive\n")
+    (places / "b.txt").write_text("x\n")
+    git = repository(places)
+    answers = [
+        reply(
+            "",
+            call(1, "read_file", path="a.txt"),
+            call(2, "edit_file", path="a.txt", old_text="one", new_text="ONE"),
+            call(3, "edit_file", path="a.txt", old_text="five", new_text="FIVE"),
+            call(4, "read_file", path="b.txt"),
+            call(5, "edit_file", path="b.txt", old_text="x", new_text="y"),
+        ),
+        reply("Done."),
+    ]
+    session, _, _ = start(qtbot, places, answers)
+    with qtbot.waitSignal(session.finished, timeout=5000):
+        session.submit("Change things")
+    assert session.command("git", "") is True
+    [(folder,)] = opened
+
+    def status(where):
+        return subprocess.run(
+            ["git", "-C", str(where), "status", "--porcelain"], check=True, capture_output=True, text=True
+        ).stdout
+
+    # Only the first of a.txt's changes is staged, from outside.
+    blob = (
+        subprocess.run(
+            ["git", "-C", str(places), "hash-object", "-w", "--stdin"],
+            input=b"ONE\ntwo\nthree\nfour\nfive\n",
+            check=True,
+            capture_output=True,
+        )
+        .stdout.decode()
+        .strip()
+    )
+    git("update-index", "--cacheinfo", f"100644,{blob},a.txt")
+    qtbot.waitUntil(lambda: status(folder) == "MM a.txt\n M b.txt\n", timeout=5000)
+    subprocess.run(["git", "-C", str(folder), "add", "b.txt"], check=True)
+    qtbot.waitUntil(lambda: status(places) == "MM a.txt\nM  b.txt\n", timeout=5000)
+    staged = git("diff", "--cached", "a.txt")
+    assert "+ONE" in staged and "FIVE" not in staged
+    session.close()
 
 
 # A repository with nothing committed yet can be reviewed too, from an empty commit, which no branch gets.
 def test_review_without_a_commit(qtbot, places, monkeypatch):
     opened = []
     monkeypatch.setattr(harness.diffs.DiffApps, "open", lambda self, *folders: opened.append(folders) or True)
-    monkeypatch.setattr(harness.review, "ROOT", places.parent / "review")
     subprocess.run(["git", "init", "-q", str(places)], check=True)
     answers = [reply("", call(1, "write_file", path="newfile", content="")), reply("Done.")]
     session, _, _ = start(qtbot, places, answers)

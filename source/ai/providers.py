@@ -316,9 +316,10 @@ class Providers(PySide6.QtCore.QObject):
                 threading.Thread(target=work, args=(provider, self._client(provider)), daemon=True).start()
         self.changed.emit()
 
-    # A tab's own model, or its own assistant's, which follows the app's default until one is picked in the tab.
-    def tab_choice(self, parent, assistant=False):
-        return Choice(self, base=self._assistant if assistant else self._main, parent=parent)
+    # A tab's own model, or its own assistant's, which follows the app's default until one is picked in the tab: the
+    # default as the settings given have it, if they are, like a workspace's own over the shared ones.
+    def tab_choice(self, parent, assistant=False, settings=None):
+        return Choice(self, base=self._assistant if assistant else self._main, settings=settings, parent=parent)
 
     def _configured(self, provider):
         return bool(self.url if provider == "custom" else self._keys[provider])
@@ -382,12 +383,14 @@ class Providers(PySide6.QtCore.QObject):
 class Choice(PySide6.QtCore.QObject):
     changed = PySide6.QtCore.Signal()
 
-    def __init__(self, providers, key="", fallback=None, base=None, parent=None):
+    def __init__(self, providers, key="", fallback=None, base=None, settings=None, parent=None):
         super().__init__(parent)
         self._providers = providers
         self._key = key
         self._fallback = base._fallback if base is not None else fallback
         self._base = base
+        # The settings a tab's default is read from, in place of the app's.
+        self._settings = settings
         # What was picked in the tab, if it has a base.
         self._picked = {}
         providers.changed.connect(self.changed)
@@ -506,10 +509,10 @@ class Choice(PySide6.QtCore.QObject):
             info = info and info | {"adaptive": False}
         return functools.partial(answer, provider, client, self.model, effort, info)
 
-    def _read(self, name):
+    def _read(self, name, settings=None):
         if self._base is not None:
-            return self._picked.get(name) or self._base._read(name)
-        return self._providers._settings.get(f"{self._key}.{name}")
+            return self._picked.get(name) or self._base._read(name, self._settings)
+        return (settings or self._providers._settings).get(f"{self._key}.{name}")
 
     def _info(self):
         return next(

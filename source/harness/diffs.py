@@ -3,8 +3,8 @@ import os
 import pathlib
 import re
 import shutil
+import subprocess
 import tempfile
-import time
 
 import PySide6.QtCore
 
@@ -21,9 +21,60 @@ NEW_WINDOW = {"zed": ["--new"], "zeditor": ["--new"], "code": ["--new-window"]}
 # Those that can't stage, by their programs' names, which are given two folders to compare instead: the session's files
 # as they were before, and as they are now.
 COMPARES = {"kdiff3"}
-# Where the copies of the files are written, for an app that compares them. Those older than KEPT, in seconds, go.
-COPIES = pathlib.Path.home() / ".cache" / "low-orbit" / "changes"
-KEPT = 7 * 24 * 60 * 60
+
+
+# What a turn's changes keep of a file, as bytes: its text, or {"data": base64}; or None for one that isn't there.
+def data(held):
+    if held is None:
+        return None
+    return base64.b64decode(held["data"]) if isinstance(held, dict) else held.encode("utf-8", "surrogateescape")
+
+
+# git run in folder, on files of the harness's own, outside any repository, with none of your settings, so none of them
+# changes what it gives, nor has it run a program of yours, like an external diff.
+def alone(folder, *arguments, given=None):
+    environment = os.environ | {"GIT_CONFIG_GLOBAL": os.devnull, "GIT_CONFIG_NOSYSTEM": "1"}
+    return subprocess.run(
+        ["git", *arguments], cwd=folder, input=given, capture_output=True, check=False, timeout=60, env=environment
+    )
+
+
+# The session's changes, {path: {"before", "after"}} as its turns keep them, as a patch that git apply takes, binary
+# files and all, which git makes from the files as they were and are; those outside the workspace, by absolute paths,
+# are left out. None if git can't make it.
+def patch(changes):
+    with tempfile.TemporaryDirectory() as made:
+        made = pathlib.Path(made)
+        for side in ("a", "b"):
+            (made / side).mkdir()
+        for path, change in changes.items():
+            given = pathlib.PurePath(path)
+            if given.is_absolute() or ".." in given.parts:
+                continue
+            for side, held in (("a", change["before"]), ("b", change.get("after"))):
+                if (found := data(held)) is not None:
+                    file = made / side / given
+                    file.parent.mkdir(parents=True, exist_ok=True)
+                    file.write_bytes(found)
+        options = ["--binary", "--no-renames", "--no-prefix", "--no-color", "--no-ext-diff", "--no-textconv"]
+        done = alone(made, "diff", "--no-index", *options, "a", "b")
+        return done.stdout if done.returncode in (0, 1) else None
+
+
+# What a patch, as patch makes it, makes of the files as they were before, {path: as a turn's changes keep it}, as
+# {path: bytes, or None for one that isn't there}; None if it doesn't apply to them.
+def patched(given, before):
+    kept = {path: held for path, held in before.items() if not pathlib.PurePath(path).is_absolute()}
+    with tempfile.TemporaryDirectory() as made:
+        made = pathlib.Path(made)
+        for path, held in kept.items():
+            if (found := data(held)) is not None and ".." not in pathlib.PurePath(path).parts:
+                file = made / path
+                file.parent.mkdir(parents=True, exist_ok=True)
+                file.write_bytes(found)
+        if alone(made, "apply", "--whitespace=nowarn", "-", given=given).returncode != 0:
+            return None
+        return {path: (made / path).read_bytes() if (made / path).is_file() else None for path in kept}
 
 
 # A setting's program as its path, when it names one on PATH, like code; else as it's set.
@@ -31,15 +82,11 @@ def resolved(program):
     return shutil.which(program) or program if program and "/" not in program else program
 
 
-# Two folders of what the session changed, before and now, for an app that compares folders. Before is {path: text, None
-# for a file that wasn't there, or {"data": base64}}. Each call makes new folders, so an app showing the last keeps
-# them.
-def copies(workspace, before, name):
-    COPIES.mkdir(parents=True, exist_ok=True)
-    for old in COPIES.iterdir():
-        if time.time() - old.stat().st_mtime > KEPT:
-            shutil.rmtree(old, ignore_errors=True)
-    folder = pathlib.Path(tempfile.mkdtemp(dir=COPIES))
+# Two folders of what the session changed, before and now, for an app that compares folders, in folder, the session's,
+# in place of those made before; they're kept until the session is deleted. Before is {path: text, None for a file that
+# wasn't there, or {"data": base64}}.
+def copies(folder, workspace, before, name):
+    shutil.rmtree(folder, ignore_errors=True)
     named = re.sub(r"[^\w .-]+", "", name).strip() or "Session"
     sides = (folder / "Before" / named, folder / "Now" / named)
     for side in sides:

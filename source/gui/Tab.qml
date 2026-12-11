@@ -36,6 +36,12 @@ FocusScope {
         statusBar.openAction(action, "");
     }
 
+    // Voice input listens for the tab, or stops listening, and puts what was said in its input.
+    function toggleVoice() {
+        Voice.toggle(tab.session);
+        inputBox.forceActiveFocus();
+    }
+
     // Runs a meta-command by its keys, or one that needs more, like /rename's name, is put in the input box to finish.
     function command(name) {
         const text = Commands.press(tab.session, name);
@@ -250,8 +256,8 @@ FocusScope {
             Layout.margins: 8
             // Not in a transcript, like a harness subagent's, which only shows its work.
             visible: !tab.session.interactive && !(tab.session.read_only ?? false)
-            rightPadding: (attachButton.visible ? attachButton.width + 6 : 0) + (stopButton.visible ? stopButton.width + 6 : 0)
-                + (attachButton.visible || stopButton.visible ? 6 : padding)
+            rightPadding: micButton.width + 12 + (attachButton.visible ? attachButton.width + 6 : 0)
+                + (stopButton.visible ? stopButton.width + 6 : 0)
             takePaste: tab.session.paste ?? null
             // Not while finding, so a command ending doesn't take the keys from the find bar.
             focus: !tab.session.running && !findBar.focused
@@ -269,7 +275,11 @@ FocusScope {
                 else if (result === "failed")
                     inputBox.reject(text);
             }
-            onEscaped: tab.session.escape()
+            // While voice input listens for the tab, or hears what was said, Enter sends the input once that's in it, and
+            // Escape drops it.
+            holdEnter: micButton.voiceState !== ""
+            onHeld: Voice.send()
+            onEscaped: micButton.voiceState !== "" ? Voice.cancel() : tab.session.escape()
             onCopyElsewhere: if (tab.selection) tab.selection.copySelection()
             // Only sessions that color their input, like the terminal's, have highlight.
             Component.onCompleted: if (tab.session.highlight) tab.session.highlight(textDocument)
@@ -278,8 +288,8 @@ FocusScope {
             // Codicons' debug-stop, before the paperclip.
             ToolButton {
                 id: stopButton
-                anchors.right: attachButton.visible ? attachButton.left : parent.right
-                anchors.rightMargin: attachButton.visible ? 2 : 6
+                anchors.right: attachButton.visible ? attachButton.left : micButton.left
+                anchors.rightMargin: 2
                 anchors.bottom: parent.bottom
                 anchors.bottomMargin: (inputBox.topPadding + inputBox.bottomPadding + inputBox.cursorRectangle.height - height) / 2
                 visible: tab.session.stoppable ?? false
@@ -300,11 +310,11 @@ FocusScope {
                 }
             }
 
-            // Font Awesome's paperclip, at the end of the last line.
+            // Font Awesome's paperclip, before the microphone.
             ToolButton {
                 id: attachButton
-                anchors.right: parent.right
-                anchors.rightMargin: 6
+                anchors.right: micButton.left
+                anchors.rightMargin: 2
                 anchors.bottom: parent.bottom
                 anchors.bottomMargin: (inputBox.topPadding + inputBox.bottomPadding + inputBox.cursorRectangle.height - height) / 2
                 visible: tab.session.attach !== undefined
@@ -324,6 +334,43 @@ FocusScope {
                     radius: 8
                 }
             }
+
+            // Voice input, Codicons' mic, at the end of the last line: filled and red while it listens for the tab, and
+            // breathing until what was said is in the input. It's red too while it couldn't hear, with why as its tip.
+            ToolButton {
+                id: micButton
+                readonly property bool mine: Voice.owner === tab.session
+                readonly property string voiceState: mine ? Voice.state : ""
+                readonly property string problem: mine && Voice.state === "" ? Voice.problem : ""
+                anchors.right: parent.right
+                anchors.rightMargin: 6
+                anchors.bottom: parent.bottom
+                anchors.bottomMargin: (inputBox.topPadding + inputBox.bottomPadding + inputBox.cursorRectangle.height - height) / 2
+                padding: 4
+                implicitWidth: implicitHeight
+                focusPolicy: Qt.NoFocus
+                text: voiceState === "listening" ? "\uec1c" : "\uec12"
+                palette.buttonText: voiceState === "listening" || problem !== "" ? Theme.red : hovered ? Theme.text : Theme.muted
+                ToolTip.text: problem || Speech.download || (voiceState === "listening" ? "Stop listening"
+                    : voiceState === "hearing" ? "Hearing what was said…" : "Voice input")
+                ToolTip.visible: hovered
+                ToolTip.delay: 500
+                onClicked: tab.toggleVoice()
+
+                SequentialAnimation on opacity {
+                    running: micButton.voiceState !== ""
+                    loops: Animation.Infinite
+                    onRunningChanged: if (!running) micButton.opacity = 1
+                    NumberAnimation { to: 0.4; duration: 700; easing.type: Easing.InOutSine }
+                    NumberAnimation { to: 1; duration: 700; easing.type: Easing.InOutSine }
+                }
+
+                background: Rectangle {
+                    visible: micButton.hovered
+                    color: Theme.surface
+                    radius: 8
+                }
+            }
         }
 
         StatusBar {
@@ -338,6 +385,7 @@ FocusScope {
             onRunCommand: command => tab.session.run(command)
             onInsertText: text => inputBox.insertText(text)
             onOpenTab: target => tab.openTab(target)
+            onPressCommand: name => tab.command(name)
             onPopupClosed: tab.focusInput()
         }
     }
@@ -553,6 +601,20 @@ FocusScope {
             const session = tab.session;
             questionDialog.ask(question, () => session.answer(question.name, "button"),
                 question.other ? () => session.answer(question.name, "other") : null);
+        }
+    }
+
+    // What voice input heard for the tab goes in at the cursor, and with Enter, is sent.
+    Connections {
+        target: Voice
+
+        function onHeard(owner, text, send) {
+            if (owner !== tab.session)
+                return;
+            if (text !== "")
+                inputBox.insertText(text);
+            if (send)
+                inputBox.submit();
         }
     }
 }

@@ -8,6 +8,7 @@ import PySide6.QtQuick
 import ai.attachments
 import ai.compaction
 import ai.llm
+import ai.speech
 import gui.history
 import gui.markdown
 import gui.response_blocks
@@ -30,6 +31,8 @@ COMMANDS = {
     "pin": ("/pin", "Pin the chat, or unpin it"),
     "resume": ("/resume [words]", "Pick a saved chat to open, or open the one with these words"),
     "attach": ("/attach [file]", "Attach a file to your next message, or pick files to attach"),
+    "read": ("/read", "Read the last reply aloud, or stop reading"),
+    "voice": ("/voice", "Read replies aloud in the tab as they come, or stop"),
 }
 # What the assistant is told, to name a chat from how it starts, and to compact one that has grown long.
 NAMING = (
@@ -43,12 +46,17 @@ SUMMARIZING = (
 # Shown above the first message after the chat was compacted, and while it's compacted before that message is sent.
 DIVIDER = "Compacted conversation"
 COMPACTING = "Compacting conversation…"
-# A reply's buttons besides copy: Codicons' refresh, discard and repo-forked.
+# A reply's buttons besides copy: Codicons' refresh, discard, repo-forked and unmute; and debug-stop in place of unmute
+# while it's read aloud, which shows without hovering.
 BUTTONS = {
     "retry": {"name": "retry", "icon": "", "tip": "Retry"},
     "rewind": {"name": "rewind", "icon": "", "tip": "Rewind to here"},
     "fork": {"name": "fork", "icon": "", "tip": "Fork from here"},
+    "read": {"name": "read", "icon": "\ueb75", "tip": "Read aloud"},
 }
+READING_BUTTON = {"name": "read", "icon": "\uead7", "tip": "Stop reading", "shown": True}
+# Codicons' unmute, in the status bar while replies are read aloud as they come.
+VOICE_ICON = "\ueb75"
 # A message's button besides copy, which rewinds to before it, taking it back to change.
 MESSAGE_BUTTONS = [{"name": "rewind_message", "icon": BUTTONS["rewind"]["icon"], "tip": "Rewind this message"}]
 # Codicons' eye-closed, for a chat that's never saved.
@@ -79,6 +87,8 @@ class Session(PySide6.QtCore.QObject):
     target_changed = PySide6.QtCore.Signal()
     incognito_changed = PySide6.QtCore.Signal()
     search_changed = PySide6.QtCore.Signal()
+    voice_changed = PySide6.QtCore.Signal()
+    stoppable_changed = PySide6.QtCore.Signal()
     badges_changed = PySide6.QtCore.Signal()
     attachments_changed = PySide6.QtCore.Signal()
     # Asks the tab to let you pick files to attach, as /attach does with no file.
@@ -86,10 +96,17 @@ class Session(PySide6.QtCore.QObject):
     # When a reply ends, as a command's exit status would: 0 if it came, 1 if it failed.
     finished = PySide6.QtCore.Signal(int)
 
-    # An incognito tab opens the chat kept for it, like a fork's, if it's given one.
-    def __init__(self, chats, path, theme, fonts, providers, parent=None, incognito=False, kept=None):
+    # An incognito tab opens the chat kept for it, like a fork's, if it's given one. The speaker reads replies aloud for
+    # every tab.
+    def __init__(self, chats, speaker, path, theme, fonts, providers, parent=None, incognito=False, kept=None):
         super().__init__(parent)
         self._chats = chats
+        self._speaker = speaker
+        # Whether its replies are read aloud as they come, which /voice turns on or off.
+        self._voice = False
+        speaker.changed.connect(self._show_buttons)
+        speaker.changed.connect(self.stoppable_changed)
+        speaker.failed.connect(lambda owner, error: owner is self and self.notice(error, True))
         self._incognito = incognito
         self._theme = theme
         self._fonts = fonts
@@ -236,6 +253,16 @@ class Session(PySide6.QtCore.QObject):
     def search(self):
         return self._search
 
+    # Whether its replies are read aloud as they come, which its status bar shows.
+    @PySide6.QtCore.Property(bool, notify=voice_changed)
+    def voice(self):
+        return self._voice
+
+    # While a reply is read aloud, the input has a button that stops it.
+    @PySide6.QtCore.Property(bool, notify=stoppable_changed)
+    def stoppable(self):
+        return self._speaker.reading(self)
+
     @property
     def pinned(self):
         saved = self._path is not None and self._chats.pinned(self._path)
@@ -313,11 +340,11 @@ class Session(PySide6.QtCore.QObject):
         else:
             self._refill(self._stop())
 
-    # The stop button stops a reply, keeping what came of it, and puts the messages waiting for it back in the input. It
-    # gives whether a reply or compacting was going.
+    # The stop button stops a reply, keeping what came of it, and puts the messages waiting for it back in the input, and
+    # stops reading aloud. It gives whether a reply, compacting or reading was going.
     @PySide6.QtCore.Slot(result=bool)
     def kill(self):
-        busy = self.busy
+        busy = self.busy or self._speaker.reading(self)
         self._refill(self._stop())
         return busy
 
@@ -331,7 +358,7 @@ class Session(PySide6.QtCore.QObject):
             self._rewind(index)
         elif name == "rewind_message":
             self._rewind(index - 1)
-        elif name == "fork" and (error := self._fork(index)) is not None:
+        elif name in ("fork", "read") and (error := self._fork(index) if name == "fork" else self._read(index)):
             self.notice(error, True)
 
     # The chat's own meta-commands, which act at its end, like the buttons on its last reply. Gives whether it could.
@@ -415,6 +442,22 @@ class Session(PySide6.QtCore.QObject):
             return self._pending.add_file(pathlib.Path.home() / pathlib.Path(argument).expanduser()) is None
         elif name == "attach":
             self.pick_files.emit()
+        elif name == "read" and self._speaker.reading(self):
+            self._speaker.stop()
+        elif name == "read":
+            replies = [index for index, turn in enumerate(self._turns) if turn["reply"] and not turn["error"]]
+            return bool(replies) and not self._read(replies[-1])
+        # Turning it on while a reply comes reads that one from its start. It can't be turned on while the voice picked
+        # can't be used, like without its provider's key.
+        elif name == "voice" and not self._voice and self._speaker.problem():
+            return False
+        elif name == "voice":
+            self._voice = not self._voice
+            self.voice_changed.emit()
+            if not self._voice and self._speaker.reading(self):
+                self._speaker.stop()
+            elif self._voice and self._replying is not None and not self._speaker.start(self, self._replying):
+                self._feed()
         return True
 
     # Shows what went wrong outside of a meta-command, which says nothing, like a dropped file that can't be attached.
@@ -545,6 +588,8 @@ class Session(PySide6.QtCore.QObject):
         self._searching = False
         self._unshown = False
         self._asked = time.monotonic()
+        if self._voice and (error := self._speaker.start(self, index)):
+            self.notice(error, True)
         row = self._rows[index]
         for field, value in (
             ("output", ""),
@@ -578,6 +623,7 @@ class Session(PySide6.QtCore.QObject):
 
     def _take_piece(self, piece):
         self._reply += piece
+        self._feed()
         self._show_soon()
 
     # Shows the coming reply as it is now, or soon, if it was shown only just now.
@@ -635,6 +681,7 @@ class Session(PySide6.QtCore.QObject):
     def _end(self, reply, error):
         if self._replying is None:
             return
+        self._feed(ended=True)
         index = self._replying
         self._replying = None
         self._show_timer.stop()
@@ -673,7 +720,27 @@ class Session(PySide6.QtCore.QObject):
             self._llm.cancel()
             reply = self._reply.strip()
             self._end(reply, None if reply else "It was stopped before it replied.")
+        if self._speaker.reading(self):
+            self._speaker.stop()
         return waiting
+
+    # The speaker follows the coming reply while it reads it.
+    def _feed(self, ended=False):
+        if self._replying is not None and self._speaker.reading(self, self._replying):
+            self._speaker.follow(self._reply, complete=ended)
+            if ended:
+                self._speaker.end()
+
+    # Reads the reply of the turn at index aloud, or stops if it's being read. Gives why it couldn't, or "".
+    def _read(self, index):
+        if self._speaker.reading(self, index):
+            self._speaker.stop()
+            return ""
+        error = self._speaker.start(self, index)
+        if not error:
+            self._speaker.add(ai.speech.pieces(self._turns[index]["reply"]))
+            self._speaker.end()
+        return error
 
     # Takes the messages waiting to be sent out of the queue, with their blocks, and gives them, as Up does in the input
     # before it steps into the history.
@@ -868,7 +935,10 @@ class Session(PySide6.QtCore.QObject):
         else:
             # Rewinding to the last reply would change nothing.
             names = ["retry", "fork"]
-        return [BUTTONS[name] for name in names]
+        buttons = [BUTTONS[name] for name in names]
+        if not self._turns[index]["error"]:
+            buttons.append(READING_BUTTON if self._speaker.reading(self, index) else BUTTONS["read"])
+        return buttons
 
     # Each turn's buttons, which change as turns come and go, like rewind, which only replies before the last have.
     def _show_buttons(self):
@@ -906,17 +976,19 @@ class Status(PySide6.QtCore.QObject):
         self._left = gui.status.Segments(self)
         self._right = gui.status.Segments(self)
 
-        # Codicons' comment-discussion; eye-closed while the tab is incognito; and globe while its replies can search
-        # the web, muted while the model picked can't.
+        # Codicons' comment-discussion; eye-closed while the tab is incognito; globe while its replies can search the
+        # web, muted while the model picked can't; and unmute while they're read aloud as they come, which clicking stops.
         def show_left():
             can_search = session.choice.can_search()
             search = [gui.status.segment("\ueb01", "", "blue" if can_search else "muted")] if session.search else []
             incognito = [gui.status.segment(INCOGNITO_ICON, "", "purple")] if session.incognito else []
-            self._left.show([gui.status.segment("", "Chats", "muted", "chats"), *incognito, *search])
+            voice = [gui.status.segment(VOICE_ICON, "", "green", "/voice")] if session.voice else []
+            self._left.show([gui.status.segment("", "Chats", "muted", "chats"), *incognito, *search, *voice])
 
         show_left()
         session.incognito_changed.connect(show_left)
         session.search_changed.connect(show_left)
+        session.voice_changed.connect(show_left)
         session.choice.changed.connect(show_left)
         chats.changed.connect(self.chats_changed)
         session.target_changed.connect(self.chats_changed)
