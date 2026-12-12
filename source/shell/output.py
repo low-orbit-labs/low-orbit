@@ -10,12 +10,12 @@ import pyte
 # The private modes by which programs like vim switch to a screen of their own, and back when they quit.
 ALTERNATE_SCREEN = {47, 1047, 1049}
 
-# A link a program prints, by OSC 8, which lasts until it prints one to nothing.
+# A link a program prints with OSC 8. It lasts until the program prints a link to nothing.
 LINK = re.compile(rb"\x1b\]8;[^;\x07\x1b]*;([^\x07\x1b]*)(?:\x07|\x1b\\)")
-# A web address printed as text, without the punctuation of the sentence it ends or a bracket it's in.
+# A web address printed as text. The punctuation that ends its sentence, or a bracket around it, isn't part of it.
 URL = re.compile(r"https?://(?:[^\s<>\"'`()]|\([^\s<>\"'`()]*\))+(?<![.,;:!?])")
 
-# A cell as pyte has it, and the link it's part of.
+# pyte's cell with one more field, the link it's part of.
 Cell = collections.namedtuple(
     "Cell", (*pyte.screens.Char._fields, "link"), defaults=(*pyte.screens.Char._field_defaults.values(), "")
 )
@@ -40,7 +40,7 @@ class Output(pyte.Screen):
         self._colors = colors
         self._reply = reply
         self._scrolled = []
-        # The output's own lines while a program shows its own screen.
+        # The output's own lines, set aside while a program shows its own screen, and None otherwise.
         self._main = None
         self._unread = b""
 
@@ -58,12 +58,12 @@ class Output(pyte.Screen):
 
     def reset(self):
         super().reset()
-        # pyte's cursor starts with its own kind of cell.
+        # pyte's cursor starts with pyte's kind of cell, which has no link.
         self.cursor.attrs = self.default_char
 
     def feed(self, data):
         def follow(link):
-            # ls --hyperlink names this machine in a file's link, which opens here only without it.
+            # ls --hyperlink names this machine in a file's link, and the link opens here only without the name.
             url = urllib.parse.urlsplit(link.decode(errors="replace"))
             if url.scheme == "file" and url.hostname in (socket.gethostname().lower(), "localhost"):
                 url = url._replace(netloc="")
@@ -119,8 +119,8 @@ class Output(pyte.Screen):
     def write_process_input(self, data):
         self._reply(data)
 
-    # pyte passes private=True to every handler of a CSI ? sequence, but only some take it. Programs like vim send
-    # others, such as to ask how keys are reported, which pyte doesn't support, so they're ignored.
+    # pyte passes private=True to every handler of a CSI ? sequence, but only some of its handlers take it. Programs
+    # like vim send private sequences pyte doesn't support, such as to ask how keys are reported, so these ignore them.
     def select_graphic_rendition(self, *attrs, private=False):
         if not private:
             # A link lasts until the program ends it, whatever colors it changes.
@@ -151,7 +151,7 @@ class Output(pyte.Screen):
 
         def span(style, text):
             def color(name):
-                # Colors past the sixteen come as hex codes.
+                # Colors past the sixteen named ones come as hex codes without the #.
                 return self._colors.get(name, "#" + name)
 
             foreground, background, bold, italics, underscore, strikethrough, reverse, link = style
@@ -188,14 +188,14 @@ class Output(pyte.Screen):
 
         cells = [line[x] for x in range(self.columns)]
         if cursor is not None:
-            # The cursor shows as a reversed cell. After the last column, it waits on it.
+            # The cursor shows as a reversed cell. Past the last column, it shows on the last one.
             x = min(cursor, self.columns - 1)
             cells[x] = cells[x]._replace(reverse=not cells[x].reverse)
         # Blank cells at the end of a line are the screen's, not the output's.
         while cells and cells[-1].data in (" ", "") and cells[-1].bg == "default" and not cells[-1].reverse:
             cells.pop()
         text = "".join(cell.data for cell in cells)
-        # The cell each character of the text is in; a wide one's second cell has none.
+        # The cell each character of the text is in. A wide character's second cell holds no character.
         owners = [x for x, cell in enumerate(cells) for _ in cell.data]
         for url in URL.finditer(text):
             for x in range(owners[url.start()], owners[url.end() - 1] + 1):

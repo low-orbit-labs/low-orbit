@@ -12,7 +12,7 @@ class Session(PySide6.QtCore.QObject):
         self.target = target
 
 
-# Like the harness's, it makes a session only for a target.
+# Like the harness, this makes a session only when the tab has a target.
 def new_session(target, parent):
     return Session(target, parent) if not target.isEmpty() else None
 
@@ -22,7 +22,7 @@ def test_a_tab_without_a_target_is_the_start_page(qtbot):
     assert tabs.sessions == []
     row = tabs.add(0, PySide6.QtCore.QUrl())
     assert tabs.sessions[row].kind == "start" and tabs.sessions[row].name == "New tab"
-    # Another goes to it, as another Settings would.
+    # A second start page goes to the first, as a second Settings would.
     assert tabs.add(1, PySide6.QtCore.QUrl()) == row
     folder = PySide6.QtCore.QUrl.fromLocalFile("/tmp")
     assert tabs.sessions[tabs.add(1, folder)].target == folder
@@ -52,7 +52,7 @@ def test_what_ends_in_another_tab_sounds_and_stays_on_it(qtbot):
     tabs.show(1)
     first.finished.emit(0)
     assert sounds.played == ["done"] and unseen() == [0, -1]
-    # A failure stays, even if a later command succeeds, and sounds in the tab that shows too.
+    # A failure stays marked even if a later command succeeds. A failure in the shown tab sounds too.
     first.finished.emit(2)
     first.finished.emit(0)
     second.finished.emit(1)
@@ -65,7 +65,7 @@ def test_what_ends_in_another_tab_sounds_and_stays_on_it(qtbot):
     assert len(sounds.played) == 4
 
 
-# A kept session, like a harness subagent's, sounds once however often its tab was opened again.
+# A kept session, like a harness subagent's, isn't closed with its tab.
 def test_a_kept_session_sounds_once_however_often_its_opened(qtbot):
     sounds = Sounds()
     session = Working(PySide6.QtCore.QUrl("file:///kept"))

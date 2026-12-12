@@ -14,8 +14,8 @@ Item {
         ({ files: explorer, git: changes })[action]?.openAbove(segment);
     }
 
-    // Folders and files, as a tree from the shell's folder: a folder's triangle opens or closes it, clicking another folder
-    // goes into it with cd, clicking a file puts its path in the input, and .. starts the tree a folder higher.
+    // The file explorer: a tree from the shell's folder. A folder's triangle opens or closes it, clicking a folder runs
+    // cd into it, clicking a file puts its path in the input, and .. moves the tree's top up a folder.
     StatusPopup {
         id: explorer
         // Listed only while open, so it's fresh each time, and a big folder isn't listed for nothing.
@@ -36,7 +36,7 @@ Item {
         onToggled: row => bar.status.toggle(row.path)
     }
 
-    // Where a toolchain's program is, like the python that gave its version; a path is put in the input.
+    // Where a toolchain's program is, like the python that gave its version. Picking a path puts it in the input.
     StatusPopup {
         id: program
         width: 440
@@ -46,7 +46,7 @@ Item {
         }
     }
 
-    // The repository's changed files, grouped as git status groups them; a file's path is put in the input.
+    // The repository's changed files, grouped as git status groups them. Picking a file puts its path in the input.
     StatusPopup {
         id: changes
         rows: changes.visible ? bar.status.changes : []

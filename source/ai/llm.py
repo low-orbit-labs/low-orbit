@@ -22,7 +22,7 @@ def title(answer):
     return " ".join(answer.split()).strip("\"'.").strip()[:60]
 
 
-# The tokens a conversation used in all: those before it was opened, and those its models, like its LLMs, used since.
+# All the tokens a conversation has used: those from before it was opened, and those its models have used since.
 class Usage(PySide6.QtCore.QObject):
     changed = PySide6.QtCore.Signal()
 
@@ -43,17 +43,17 @@ class Usage(PySide6.QtCore.QObject):
 
 class LLM(PySide6.QtCore.QObject):
     answered = PySide6.QtCore.Signal(str)
-    # The whole answer, as answer in ai.backends.router returns it, with the tools it calls, just after it's answered.
+    # The whole answer, as ai.backends.router.answer returns it, tool calls included. Emitted right after answered.
     replied = PySide6.QtCore.Signal(object)
     failed = PySide6.QtCore.Signal(str)
-    # A piece of the answer, as it streams in before it's answered.
+    # A piece of the answer, as it streams in.
     streamed = PySide6.QtCore.Signal(str)
     tokens_changed = PySide6.QtCore.Signal()
     # The tokens an answer used, when it's answered.
     spent = PySide6.QtCore.Signal(int)
-    # A web search started or finished, while it answers: its query, or "" if that isn't known yet, and whether it has.
+    # A web search started or finished: its query, or "" if that isn't known yet, and whether it has finished.
     searched = PySide6.QtCore.Signal(str, bool)
-    # The answer stopped at its length limit, just before it's answered.
+    # The answer was cut at its length limit. Emitted just before answered.
     truncated = PySide6.QtCore.Signal()
     _finished = PySide6.QtCore.Signal(int, object, bool)
     _streamed = PySide6.QtCore.Signal(int, str)
@@ -61,8 +61,8 @@ class LLM(PySide6.QtCore.QObject):
     _searched = PySide6.QtCore.Signal(int, str, bool)
     _truncated = PySide6.QtCore.Signal(int)
 
-    # Asks the model of choice, an ai.backendchoice.Choice. With cache, Anthropic keeps the conversation for the next
-    # question; without thinking, it thinks the least the model allows.
+    # choice is an ai.backendchoice.Choice. With cache, Anthropic caches the conversation for the next question. Without
+    # thinking, the model thinks as little as it allows.
     def __init__(self, choice, instructions, parent=None, cache=False, thinking=True):
         super().__init__(parent)
         self.choice = choice

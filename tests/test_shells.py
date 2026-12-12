@@ -23,7 +23,7 @@ def home(tmp_path, monkeypatch):
     (home / "project" / "My Documents" / "a b.txt").write_text("")
     (home / ".bashrc").write_text("")
     monkeypatch.setenv("HOME", str(home))
-    # The system's bashrc adds a terminal's own marks when it's started from one.
+    # The system's bashrc adds VTE's own marks when the tests run from a VTE terminal.
     monkeypatch.delenv("VTE_VERSION", raising=False)
     monkeypatch.setenv("XDG_CONFIG_HOME", str(home / ".config"))
     monkeypatch.setenv("XDG_DATA_HOME", str(home / ".local" / "share"))
@@ -92,7 +92,7 @@ def test_tab_completes_files(qtbot, home, name, typed, completed):
         completer.close()
 
 
-# On Windows, bash is asked over a connection, which works anywhere.
+# On Windows the completer asks bash over a connection. That works anywhere, so the test fakes the platform.
 @pytest.mark.skipif(not shutil.which("bash"), reason="bash isn't installed")
 def test_bash_completes_over_a_connection(qtbot, home, monkeypatch):
     monkeypatch.setattr(terminal.completer, "sys", types.SimpleNamespace(platform="win32"))

@@ -32,17 +32,17 @@ class Fonts(PySide6.QtCore.QObject):
         return PySide6.QtGui.QFont("monospace", 10)
 
 
-# A model that gives the answers it's given, in order, and keeps what it was asked.
+# A scripted model. It gives the answers it's handed, in order, and keeps what it was asked.
 class Choice(PySide6.QtCore.QObject):
     changed = PySide6.QtCore.Signal()
 
     def __init__(self, answers, parent=None):
         super().__init__(parent)
-        # A list, given in order, or a function of what it's asked and told, for agents that work at once.
+        # A list of answers, used in order, or a function of (messages, instructions) for agents that work at once.
         self.answers = answers if callable(answers) else list(answers)
         self.asked = []
         self.instructions = []
-        # What the checker is answered, in order, allow once there are none, and what it was asked, apart from the rest.
+        # The checker's answers in order, then allow once they run out, and what the checker was asked.
         self.checks = []
         self.checked = []
         self.model = "scripted"
@@ -61,7 +61,7 @@ class Choice(PySide6.QtCore.QObject):
     def context(self):
         return None
 
-    # It's asked as a provider of its own, with itself for the client.
+    # Requests go to the scripted backend, registered below, with this object as the client.
     def prepare(self, thinking=True):
         return ai.backends.exchange.Request("scripted", "the script", self, self.model, "", None)
 

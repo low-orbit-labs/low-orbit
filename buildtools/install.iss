@@ -1,10 +1,10 @@
-; The installer of one app, which build.py makes with Inno Setup, defining App, Command, Title and Version.
+; One app's installer. build.py compiles it with Inno Setup and defines App, Command, Title and Version.
 
 [Setup]
 AppId=low-orbit-{#App}
 AppName={#Title}
 AppVersion={#Version}
-; Each user installs it for themselves, in their own Programs folder, so it needs no administrator.
+; Installs per user, in the user's own Programs folder, so it needs no administrator rights.
 PrivilegesRequired=lowest
 DefaultDirName={autopf}\{#Title}
 DisableDirPage=yes
@@ -19,7 +19,7 @@ WizardStyle=modern
 SolidCompression=yes
 
 [InstallDelete]
-; What an earlier version had and this one doesn't goes.
+; Deletes the earlier version first, so files this one no longer has don't stay behind.
 Type: filesandordirs; Name: "{app}"
 
 [Tasks]
@@ -37,7 +37,7 @@ Filename: "{app}\{#Command}.exe"; Description: "{cm:LaunchProgram,{#Title}}"; Fl
 
 #if App != "chat"
 [Code]
-// Its shell is Git for Windows' bash, which it looks for where shell.default() does.
+// The app's shell is Git for Windows' bash. This looks for it where shell.default() does.
 function InitializeSetup(): Boolean;
 var
   Git: String;

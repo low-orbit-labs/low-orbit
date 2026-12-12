@@ -17,14 +17,14 @@ def main():
     PySide6.QtQml.qmlRegisterSingletonInstance(chat.chats.Chats, "chat", 1, 0, "Chats", chats)
     made = {}
 
-    # The speaker reads replies aloud, for every tab.
+    # One speaker reads replies aloud for every tab.
     def setup(settings, accounts):
         speaker = ai.outputspeech.Speaker(settings, accounts, gui.sounds.Player())
         PySide6.QtQml.qmlRegisterSingletonInstance(ai.outputspeech.Speaker, "chat", 1, 0, "Speaker", speaker)
         made.update(speaker=speaker)
 
-    # A tab opens the saved chat it's given, or else a new one. An incognito: target opens an incognito chat, which is
-    # never saved: the one kept for it, like a fork's, or else a new one.
+    # A tab opens the saved chat at its target, or else a new one. An "incognito:" target opens an incognito chat: the
+    # one kept for it, like a fork, or else a new one.
     def new_session(target, theme, fonts, accounts, parent):
         speaker = made["speaker"]
         if target.scheme() == "incognito":

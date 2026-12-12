@@ -2,8 +2,8 @@ import QtQuick
 import QtQuick.Controls
 import QtQuick.Layouts
 
-// Picks the AI model, from those of every provider that's set up, and how much effort it puts in, for a choice: a tab's
-// own, or an app's default.
+// Picks a choice's AI model, from every provider that's set up, and how much effort the model puts in. The choice is
+// a tab's own or an app's default.
 StatusPopup {
     id: picker
     property var choice: AI.main

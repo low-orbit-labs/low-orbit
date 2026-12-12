@@ -3,14 +3,14 @@ import pathlib
 import PySide6.QtCore
 import PySide6.QtGui
 
-# The most of each kind that can be attached, in bytes, and of any file before it's read. An image bigger than LONGEST
-# pixels on its longer side is scaled down to it.
+# Size limits in bytes. FILE_LIMIT applies to any file before it's read. An image whose longer side passes LONGEST
+# pixels is scaled down to it.
 TEXT_LIMIT = 1_000_000
 IMAGE_LIMIT = 5_000_000
 PDF_LIMIT = 30_000_000
 FILE_LIMIT = 50_000_000
 LONGEST = 2048
-# The image formats models take, by Qt's name for them; others are made PNGs.
+# The image formats models take, by Qt's name for each. Other formats are converted to PNG.
 IMAGE_TYPES = {"png": "image/png", "jpeg": "image/jpeg", "gif": "image/gif", "webp": "image/webp"}
 SUFFIXES = {
     "text/plain": ".txt",
@@ -31,8 +31,8 @@ def icon(kind):
     return "" if kind.startswith("image/") else "" if kind == "application/pdf" else ""
 
 
-# A file as it's sent: its MIME type and its data, which for an image may be scaled down or made a PNG. Raises
-# AttachmentError for one that can't be attached.
+# Returns the MIME type and data to send. An image may be scaled down or re-encoded. Raises AttachmentError for a file
+# that can't be attached.
 def prepare(name, data):
     if data.startswith(b"%PDF-"):
         if len(data) > PDF_LIMIT:
@@ -43,7 +43,7 @@ def prepare(name, data):
     buffer.open(PySide6.QtCore.QIODevice.OpenModeFlag.ReadOnly)
     reader = PySide6.QtGui.QImageReader(buffer)
     form = bytes(reader.format().data()).decode()
-    # An SVG is read as the text it is.
+    # An SVG is attached as text, not as an image.
     if reader.canRead() and form != "svg":
         size = reader.size()
         if form in IMAGE_TYPES and max(size.width(), size.height()) <= LONGEST and len(data) <= IMAGE_LIMIT:
@@ -58,7 +58,7 @@ def prepare(name, data):
                 PySide6.QtCore.Qt.AspectRatioMode.KeepAspectRatio,
                 PySide6.QtCore.Qt.TransformationMode.SmoothTransformation,
             )
-        # A photo stays a JPEG; anything else is a PNG, unless that's too big.
+        # A JPEG stays a JPEG. Anything else becomes a PNG, or a JPEG if the PNG is too big.
         encodings = [("image/png", "PNG", -1)] if form != "jpeg" else []
         for kind, encoding, quality in [*encodings, ("image/jpeg", "JPEG", 90)]:
             encoded = PySide6.QtCore.QByteArray()
@@ -79,12 +79,12 @@ def prepare(name, data):
     return "text/plain", text.encode()
 
 
-# Attachments, each with at least its name and type, as chips for a block or the input, each as {name, icon}.
+# Attachments as chips for a block or the input, each {name, icon}.
 def chips(items):
     return [{"name": item["name"], "icon": icon(item["type"])} for item in items]
 
 
-# The attachments for the next message. Keep gives each as its conversation keeps it, from its name, MIME type and data.
+# The attachments for the next message. keep(name, type, data) returns each one as its conversation stores it.
 class Pending(PySide6.QtCore.QObject):
     changed = PySide6.QtCore.Signal()
     # Why something couldn't be attached.
@@ -100,7 +100,7 @@ class Pending(PySide6.QtCore.QObject):
         self.items.append(self._keep(name, kind, data))
         self.changed.emit()
 
-    # Gives why it couldn't be attached, or None.
+    # Returns why it couldn't be attached, or None.
     def add_file(self, path):
         try:
             if path.stat().st_size > FILE_LIMIT:
@@ -120,7 +120,7 @@ class Pending(PySide6.QtCore.QObject):
             elif (error := self.add_file(pathlib.Path(url.toLocalFile()))) is not None:
                 self.failed.emit(error)
 
-    # Attaches the files or the image copied, and gives whether there were any.
+    # Attaches the copied files or image, and returns whether there were any.
     def paste(self):
         copied = PySide6.QtGui.QGuiApplication.clipboard().mimeData()
         files = [url for url in copied.urls() if url.isLocalFile()] if copied.hasUrls() else []

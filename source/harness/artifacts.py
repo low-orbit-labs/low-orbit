@@ -21,7 +21,8 @@ TOOL = {
 }
 
 
-# Gives what harness.tools.run gives, and the artifact's path; it changes none of the work.
+# Returns a result like harness.tools.run's, and the artifact's path. Its changed is None, since an artifact isn't
+# part of the work.
 def run(folder, arguments):
     name, content = arguments.get("name"), arguments.get("content")
     if not isinstance(name, str) or not isinstance(content, str):

@@ -11,15 +11,14 @@ import ai.llm
 SERVICE = "low-orbit"
 
 
-# Your accounts with the providers set up in the app: their keys, a custom server's address, and the models each has.
-# It has what new tabs start with too: the app's default models, and whether they search the web and compact by
-# themselves.
+# The user's accounts with the providers: their keys, a custom server's address, and each provider's models. It also
+# holds what new tabs start with: the app's default models, and whether tabs search the web and compact automatically.
 class Accounts(PySide6.QtCore.QObject):
     changed = PySide6.QtCore.Signal()
     _listed = PySide6.QtCore.Signal(str, object, object, str)
 
-    # Each app's default model is in its own table, like [terminal.ai], with [ai] for what no app picked. One with an
-    # assistant has a default for that too, and a stronger main model to start with.
+    # Each app keeps its default model in its own table, like [terminal.ai], and falls back to [ai]. An app with an
+    # assistant has a default model for it too, and starts with a stronger main model.
     def __init__(self, settings, app, assistant=False, parent=None):
         super().__init__(parent)
         self.settings = settings
@@ -65,8 +64,8 @@ class Accounts(PySide6.QtCore.QObject):
     def problems(self):
         return self._problems
 
-    # Each provider that's set up, as {id, name, problem, loading, models}: its problem, or "" if it has none, and
-    # whether its models are still being listed, then its models, each {id, name}.
+    # Each provider that's set up, as {id, name, problem, loading, models}. problem is "" for none, loading is true
+    # while its models are being listed, and models are each {id, name}.
     @PySide6.QtCore.Property(list, notify=changed)
     def listing(self):
         return [
@@ -95,7 +94,7 @@ class Accounts(PySide6.QtCore.QObject):
     def assistant(self):
         return self._assistant
 
-    # Whether new tabs search the web, as they do until it's turned off; /search turns it on or off in each.
+    # Whether new tabs search the web, on by default. /search turns it on or off in a tab.
     @PySide6.QtCore.Property(bool, notify=changed)
     def search(self):
         return self.settings.get("ai.search", True) is True
@@ -105,7 +104,7 @@ class Accounts(PySide6.QtCore.QObject):
         self.settings.set("ai.search", search, own=True)
         self.changed.emit()
 
-    # Whether the assistant compacts a chat by itself as it grows long; on unless it's turned off.
+    # Whether the assistant compacts a long chat automatically, on by default.
     @PySide6.QtCore.Property(bool, notify=changed)
     def auto_compact(self):
         return self.settings.get("ai.auto_compact") is not False
@@ -143,8 +142,8 @@ class Accounts(PySide6.QtCore.QObject):
                 threading.Thread(target=work, args=(provider, self.client(provider)), daemon=True).start()
         self.changed.emit()
 
-    # A tab's own model, or its own assistant's, which follows the app's default until one is picked in the tab: the
-    # default as the settings given have it, if they are, like a workspace's own over the shared ones.
+    # A tab's model, or its assistant's, which follows the app's default until one is picked in the tab. With settings,
+    # like a workspace's own, the default is read from them instead.
     def tab_choice(self, parent, assistant=False, settings=None):
         return ai.backendchoice.Choice(
             self, base=self._assistant if assistant else self._main, settings=settings, parent=parent
@@ -158,7 +157,7 @@ class Accounts(PySide6.QtCore.QObject):
             self._clients[provider] = ai.backends.router.client(provider, self._keys[provider], self.url)
         return self._clients[provider]
 
-    # The client of a provider that's set up, or else why it can't be used.
+    # A provider's client. Raises AIError if the provider isn't set up.
     def connect(self, provider):
         if not self.configured(provider):
             missing = "server address" if provider == "custom" else f"{ai.backends.router.PROVIDERS[provider]} API key"
@@ -185,7 +184,7 @@ class Accounts(PySide6.QtCore.QObject):
         self._problems.pop(provider, None)
         self._listing.discard(provider)
 
-    # A provider just set up is used by the defaults, in place of one that isn't.
+    # A default whose provider isn't set up switches to the provider that just was.
     def _adopt(self, provider):
         for choice in (self._main, self._assistant):
             if choice is not None and self.configured(provider) and not self.configured(choice.provider):

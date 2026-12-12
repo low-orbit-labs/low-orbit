@@ -24,11 +24,11 @@ INSTRUCTIONS = (
     ".git is read-only, to commands and to the file tools: commits, branches and every other change to the "
     "repository are the user's to make, so don't try them."
 )
-# Instruction files, read from the workspace and each folder above it up to its repository's root, the outermost first;
-# a folder's CLAUDE.md only when it has no AGENTS.md. Personal ones, for every project, come before them.
+# Instruction files, read from the workspace and each folder above it up to the repository's root, outermost first. A
+# folder's CLAUDE.md is read only if it has no AGENTS.md. The personal file, for every project, comes before them all.
 INSTRUCTION_FILES = ("AGENTS.md", "CLAUDE.md")
 PERSONAL = places.CONFIG / "AGENTS.md"
-# What a subagent is told, besides what any agent is.
+# Added to a subagent's instructions.
 SUBAGENT = (
     "You're a subagent: another agent handed you this work. Do it alone, without asking the user anything, and end with "
     "a reply that gives the other agent everything it needs, since your reply is all it gets. You have no subagents of "
@@ -38,7 +38,7 @@ NAMING = (
     "You name an agent's work sessions. Given how one starts, reply with only a short title for it, of two to five "
     "words, with no quotes and no ending punctuation."
 )
-# What a /btw question comes after, since it's asked in the agent's conversation, as the agent would be asked.
+# Put before a /btw question, which is asked within the agent's conversation.
 BTW = (
     "The user asks a side question with /btw, which doesn't change the work. Answer it briefly from what you already "
     "know, without calling any tools. Your answer isn't kept in the session."
@@ -47,24 +47,24 @@ CHAT = (
     "This is Chat mode: talk it over with the user and plan. Read and search all you need, but change no files, and run "
     "commands only in your scratchpad, if you have one; the rest are turned down."
 )
-# What the assistant is told, to compact a session that has grown long.
+# The assistant's instructions for compacting a session that has grown long.
 SUMMARIZING = (
     "You compact an agent's work sessions. Summarize the session you're given so the work can go on without it: keep "
     "what was asked, what was found, every file changed and how, and every decision, name, number and command that "
     "later work may need, and what's still to do. Write it as notes."
 )
-# What the agent is told while outside mode is on, besides what it always is.
+# Added to the agent's instructions while outside mode is on.
 OUTSIDE = (
     "The file tools aren't confined to the folder now: they can reach files outside it too, by absolute paths or "
     "from ~, but commands still can't. What runs commands later, like shell startup files, stays read-only, and "
     "secrets stay hidden."
 )
-# What the agent is told while its commands aren't sandboxed, besides what it always is.
+# Added to the agent's instructions while its commands aren't sandboxed.
 UNSANDBOXED = (
     "The sandbox is off: commands run outside it, as the user, and reach everything the user can but secrets. Take "
     "care with them."
 )
-# What the agent is told of its scratchpad, where it has one.
+# Added to the agent's instructions when it has a scratchpad.
 SCRATCH = (
     "Besides the folder, you have a scratchpad, {scratch}, for trying things out apart from the work, like code to see "
     "how something behaves. The file tools and commands reach it by its path. A command run with scratch set runs in "
@@ -78,7 +78,7 @@ ARTIFACTS = (
     "artifact, with make_artifact, which opens it in their browser. Your artifacts are kept in {artifacts}, with the "
     "session, and the user doesn't review them. Your subagents share them. {reach}"
 )
-# What the agent is told of its memories of the workspace, before they're listed as the session started.
+# Added to the agent's instructions, followed by the list of its memories as the session started.
 MEMORIES = (
     "You keep memories of this folder for later sessions: recall searches them, remember reads one in full, memorize "
     "saves one, and forget deletes one. Each is a short Markdown note, named in a few words in lowercase joined by "
@@ -90,12 +90,12 @@ MEMORIES = (
     "work. Your subagents share them. Here they are as this session started, with their first lines; remember one in "
     "full when it bears on the work."
 )
-# What a message sent while the agent works starts with, as it's given to it.
+# Put before a message the user sent while the agent worked, when the agent is given it.
 SENT_WHILE_WORKING = "(The user sent this while you worked. Take it into account from here on.)"
 
 
 def instructions(workspace, host=None):
-    # The system, and each folder's instructions from the top down, as (where they're from, their text).
+    # Returns the system's name, and each folder's instructions, outermost first, as (where they're from, their text).
     def local():
         folders = [workspace]
         while not (folders[-1] / ".git").exists() and folders[-1].parent != folders[-1]:
@@ -113,8 +113,8 @@ def instructions(workspace, host=None):
                 pass
         return f"{platform.system()} {platform.release()}".strip(), found
 
-    # The same from another machine, in one trip: its system, then for each folder from the workspace up, whether it's
-    # a repository's top, and its instructions' path and text.
+    # The same from another machine, in one round trip. The script prints the system's name, then for each folder from
+    # the workspace up: whether it's a repository's root, and its instructions' path and text.
     def remote():
         names = " ".join(INSTRUCTION_FILES)
         script = (

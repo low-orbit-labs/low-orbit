@@ -1,18 +1,18 @@
 import QtQuick
 import QtQuick.Layouts
 
-// A list of rows that opens above a part of the status bar, like the model, lined up with its left end, or its right
-// end on the right half. One that's searchable has a field over the rows, which is empty and has the keys as it opens:
-// what's typed there is its query, to find the rows by, and Enter picks the first with a target. What else is put in
-// it goes below the rows, like the model picker's efforts.
+// A list of rows that opens above a part of the status bar, like the model, lined up with that part's left end, or
+// its right end on the bar's right half. A searchable popup has a field over the rows, which opens empty and with the
+// keys. What's typed there is the query, and Enter picks the first row with a target. Anything else put in the popup
+// goes below the rows, like the model picker's efforts.
 PopupBox {
     id: popup
     property alias rows: list.rows
     property alias tree: list.tree
     property bool searchable: false
     property alias query: search.text
-    // The bar it opens above, if its rows may fill the room there, like a folder's files; otherwise they stop at the
-    // list's own height.
+    // The bar it opens above, set to let the rows fill the room above the bar, like a folder's files. Otherwise they
+    // stop at the list's own height.
     property Item fillAbove: null
     signal picked(var row)
     signal toggled(var row)

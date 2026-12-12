@@ -5,8 +5,8 @@ import PySide6.QtMultimedia
 import ai.inputspeech
 
 
-# Voice input: it listens for a tab's session from when it's toggled on until it's toggled off or Enter is pressed,
-# then puts what was heard in that tab's input, and with Enter, sends it. One tab listens at a time.
+# Voice input. It listens for a tab's session from when it's toggled on until it's toggled off or Enter is pressed,
+# then puts what it heard in that tab's input. Enter also sends the input. One tab listens at a time.
 class Voice(PySide6.QtCore.QObject):
     changed = PySide6.QtCore.Signal()
     # What was heard for the session, and whether to send the input then.
@@ -22,7 +22,7 @@ class Voice(PySide6.QtCore.QObject):
         self._source = None
         self._device = None
         self._data = bytearray()
-        # Counts the times it listened, so what's heard after it was cancelled is dropped.
+        # Goes up with each listen and each cancel, so text that comes back for a cancelled one is dropped.
         self._count = 0
 
     # The session it listens for, or last listened for.
@@ -35,7 +35,7 @@ class Voice(PySide6.QtCore.QObject):
     def state(self):
         return self._state
 
-    # Why it couldn't hear the owner the last time, until it's toggled again; or "".
+    # Why the last attempt to hear the owner failed, or "". Cleared when it's toggled again.
     @PySide6.QtCore.Property(str, notify=changed)
     def problem(self):
         return self._problem
@@ -101,7 +101,7 @@ class Voice(PySide6.QtCore.QObject):
         if self._device is not None:
             self._data += self._device.readAll().data()
 
-    # What was said is heard as mono samples at the rate speech is heard at, as floats from -1 to 1.
+    # Converts what was recorded to mono floats from -1 to 1 at ai.inputspeech.RATE, then has it transcribed.
     def _stop(self):
         self._read()
         heard = self._source.format()
@@ -139,7 +139,7 @@ class Voice(PySide6.QtCore.QObject):
         self.changed.emit()
         self.heard.emit(self._owner, text, self._send)
 
-    # A session that shows notices, like the chat's, shows why too; the microphone does in any.
+    # The microphone button shows why in any app. A session that shows notices, like the chat's, shows it there too.
     def _fail(self, error):
         self._state = ""
         self._problem = error

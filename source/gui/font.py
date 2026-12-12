@@ -5,13 +5,13 @@ import PySide6.QtCore
 import PySide6.QtGui
 
 CODE = ("FiraCode Nerd Font", PySide6.QtGui.QFontDatabase.SystemFont.FixedFont)
-# What chats and agents write in, and you write to them, but not code.
+# The font for what chats and agents write and what the user writes to them, except code.
 PROSE = ("Inter", PySide6.QtGui.QFontDatabase.SystemFont.GeneralFont)
-# Code's size among prose, as a fraction of the font size, since the code font looks bigger beside prose of the same.
+# Code among prose is this fraction of the font size, because the code font looks bigger than prose at the same size.
 CODE_SIZE = 0.9
 
 
-# Text in the font, as rich text's characters take it.
+# The font as a rich text character format.
 def char_format(font):
     form = PySide6.QtGui.QTextCharFormat()
     form.setFontFamilies([font.family()])

@@ -5,11 +5,11 @@ import numpy
 
 import ai.backends.local
 
-# Its model at half precision, which runs about as fast as the full one at half the size, and its voices.
+# Kokoro's model at half precision, which is about as fast as the full one at half the size, and its voices file.
 MODEL = "kokoro-v1.0.fp16.onnx"
 VOICES_FILE = "voices-v1.0.bin"
-# Its English voices, by how they're listed: the 20 its makers grade best, with men graded lower to have as many as
-# women. An id starts with its accent, a for American or b for British, then f or m.
+# Kokoro's English voices as {id: listed name}: the 20 its makers grade best, with lower-graded men included to balance
+# the women. An id starts with a for American or b for British, then f or m.
 VOICES = {
     "af_heart": "Heart, American woman",
     "af_bella": "Bella, American woman",
@@ -35,14 +35,14 @@ VOICES = {
 DEFAULT = "af_heart"
 
 
-# Kokoro, which speaks on this computer, with the model the chat comes with.
+# Kokoro, which speaks on this computer with the model bundled with the chat.
 class Kokoro:
     def __init__(self):
         self._lock = threading.Lock()
         self._model = None
 
-    # What says text in the voice picked, or the default for one it doesn't have, as mono 16-bit samples and their
-    # rate; it's used on another thread.
+    # A function that says text in the voice, or in the default one if Kokoro doesn't have it, as mono 16-bit samples
+    # and their rate. It's called on another thread.
     def saying(self, voice):
         return functools.partial(self._say, voice if voice in VOICES else DEFAULT)
 
@@ -52,7 +52,7 @@ class Kokoro:
                 paths = [
                     ai.backends.local.model_path("kokoro", name, "Kokoro's model") for name in (MODEL, VOICES_FILE)
                 ]
-                # Only once it's used, since loading it takes a moment that the chat would wait for as it starts.
+                # Imported on first use, since loading it would slow the chat's start.
                 import kokoro_onnx
 
                 self._model = kokoro_onnx.Kokoro(str(paths[0]), str(paths[1]))

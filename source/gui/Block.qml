@@ -7,34 +7,33 @@ Frame {
     required property string text
     property int wrapMode: Text.WrapAtWordBoundaryOrAnywhere
     property int textFormat: Text.PlainText
-    // Its buttons and notes keep the block's font.
+    // The text's font. The buttons and the note keep the block's own font.
     property font textFont: font
     // Output isn't boxed: it has only a line down its left side, colored by edge.
     property bool boxed: true
     property color edge: Theme.border
-    // A note on the block, as the session words it: on a command, how long it has taken, shown on its bottom border; on
-    // output, something like the tokens a chat's reply used, shown at the right of its buttons' row. While empty,
-    // nothing is.
+    // A note worded by the session. On a command it's how long the command has taken, shown on the bottom border. On
+    // output it's something like the tokens a chat's reply used, shown at the right of the buttons' row.
     property string note: ""
-    // Whether the block's command is running and can be killed, which shows a button on its bottom border that signals kill.
+    // Whether the block's command is running. A button on the bottom border then signals kill.
     property bool killable: false
-    // What the tab's search marks in the text, and where its current match starts, or -1 if it's in another block.
+    // The tab's search query, and where the current match starts in the text, or -1 if it's in another block.
     property string query: ""
     property int currentMatch: -1
-    // The block's buttons besides copy, each {name, icon, tip, shown, style}; clicking one signals act with its name.
-    // One that's shown shows all the time.
+    // The buttons besides copy, each {name, icon, tip, shown, style}. Clicking one signals act with its name. A button
+    // with shown set shows without hovering.
     property var actions: []
     readonly property bool actionRow: !boxed && actions.length > 0
-    // Whether each code block in its rich text, like in a chat's reply, shows a button that copies it while hovered.
+    // Whether each code block in rich text, like a chat's reply, shows a copy button while hovered.
     property bool codeButtons: false
-    // Whether its plain text is colored as Markdown, like a chat message, as it was in the input.
+    // Whether the plain text is colored as Markdown, the way a chat message was in the input.
     property bool markdown: false
-    // Files sent with it, like a chat message's attachments, each as {name, icon}, shown as chips above its text.
+    // Attached files, each {name, icon}, shown as chips above the text.
     property var attachments: []
     signal kill()
     signal selected()
     signal act(string name)
-    // A box keeps room below it for the half of the duration and copy button that hangs out, so nothing covers them.
+    // The duration and the copy button hang halfway below a box, which keeps room there so nothing covers them.
     bottomInset: boxed ? Math.ceil(timing.height / 2) : 0
     bottomPadding: padding + bottomInset
     onTextChanged: label.show()
@@ -48,7 +47,7 @@ Frame {
         label.deselect();
     }
 
-    // Where the text at a position shows, as a rectangle in item.
+    // The rectangle of the text at a position, in item's coordinates.
     function rectAt(position, item) {
         return label.mapToItem(item, label.positionToRectangle(position));
     }
@@ -80,7 +79,7 @@ Frame {
 
         Text {
             id: glyph
-            // What it draws, from where its baseline starts.
+            // The rectangle the glyph's ink fills, measured from the start of its baseline.
             readonly property rect ink: Glyphs.ink(text, font)
             x: (icon.width - ink.width) / 2 - ink.x
             y: (icon.height - ink.height) / 2 - ink.y - baselineOffset
@@ -132,8 +131,7 @@ Frame {
             // Below the attachments; a message that's only attachments has no line of text.
             y: chipFlow.visible ? chipFlow.height + (visible ? 8 : 0) : 0
             visible: block.text !== "" || !chipFlow.visible
-            // The copy button shows over output's last line, so output gets the whole width that the session sized it
-            // for.
+            // The copy button shows over output's last line, so output gets the whole width the session sized it for.
             width: parent.width
             textFormat: block.textFormat
             wrapMode: block.wrapMode
@@ -145,11 +143,11 @@ Frame {
             selectionColor: block.palette.highlight
             selectedTextColor: block.palette.highlightedText
             onSelectedTextChanged: if (selectedText !== "") block.selected()
-            // A link to action:name acts as its button of that name would, like a harness's call that shows its details.
+            // A link to action:name does what the button of that name would, like a harness call's link to its details.
             onLinkActivated: link => link.startsWith("action:") ? block.act(link.slice(7)) : Qt.openUrlExternally(link)
             Component.onCompleted: show()
 
-            // TextEdit keeps its I-beam over a link on its own.
+            // On its own, TextEdit keeps the I-beam over a link.
             HoverHandler {
                 cursorShape: label.hoveredLink ? Qt.PointingHandCursor : Qt.IBeamCursor
             }
@@ -188,7 +186,7 @@ Frame {
                 id: code
                 required property int index
                 readonly property var span: codeBlocks.spans[index] ?? [0, 0]
-                // Found again as the text wraps differently.
+                // Reading the label's width and height makes these update when the text rewraps.
                 readonly property rect first: {
                     label.width;
                     label.contentHeight;
@@ -232,7 +230,7 @@ Frame {
                         font: codeCopyButton.font
                     }
 
-                    // Cuts the code's first line, on the code's own color, and is raised while hovered.
+                    // Covers the end of the code's first line, in the code's own color, and is raised while hovered.
                     background: Rectangle {
                         color: codeCopyButton.hovered ? Theme.border : Theme.surface
                         radius: 6
@@ -246,21 +244,21 @@ Frame {
             }
         }
 
-        // Sits at the right end of the bottom border, in room kept for it, cutting the border like the input's mode.
+        // The note. On a box it sits at the right end of the bottom border, cutting it like the input's mode.
         Label {
             id: timing
             // The border left showing between the duration and the buttons before it.
             readonly property int gap: 8
             // As wide as the duration gets in its first minute.
             readonly property real least: widest.advanceWidth + leftPadding + rightPadding
-            // The room kept for the duration while its command runs or once it shows, at least the least, so the
-            // buttons before it stay put as it grows. A longer time widens it, moving them over.
+            // The room kept for the duration while the command runs or the note shows. It's never narrower than least,
+            // so the buttons before it stay put as the time grows. A longer time widens it, moving them over.
             readonly property real room: block.killable || block.note !== ""
                 ? Math.max(least, widestShown, implicitWidth) : 0
             // The widest the duration has been, so its room never narrows back, like when 59m 59s turns to 1h 0m.
             property real widestShown: 0
             onImplicitWidthChanged: widestShown = Math.max(widestShown, implicitWidth)
-            // Starts where its room does, so its gap to the buttons never changes; a longer time reaches past the room.
+            // Starts where its room does, so its gap to the buttons never changes.
             x: parent.width - room
             anchors.verticalCenter: copyButton.verticalCenter
             leftPadding: 4
@@ -284,7 +282,7 @@ Frame {
         ToolButton {
             id: killButton
             anchors.right: parent.right
-            // Clear of the duration's room; its background reaches past it.
+            // Clear of the duration's room, counting the background, which reaches past the button.
             anchors.rightMargin: timing.room + timing.gap - rightInset
             anchors.verticalCenter: copyButton.verticalCenter
             padding: 0
@@ -323,12 +321,13 @@ Frame {
 
         ToolButton {
             id: copyButton
-            // The duration's room it keeps clear of. Output keeps at least the least room for one, so its button lines up
-            // with its command's.
+            // The duration's room, which the button keeps clear of. On output it's never narrower than least, so the
+            // copy button lines up with the command's.
             readonly property real room: block.boxed ? timing.room : Math.max(timing.least, timing.room)
             // It sits before the kill button, or else the duration's room.
             anchors.right: killButton.visible ? killButton.left : parent.right
-            // Its background meets the kill button's, both reaching past them, or keeps clear of the duration's room.
+            // Its background meets the kill button's, since both reach past their buttons. Without a kill button, it
+            // keeps clear of the duration's room.
             anchors.rightMargin: killButton.visible ? -killButton.leftInset - rightInset
                 : room > 0 ? room + timing.gap - rightInset : 0
             // On a box, it sits on the bottom border, level with the duration; on output, over its last line.
@@ -340,7 +339,6 @@ Frame {
             rightInset: -4
             topInset: -2
             bottomInset: -2
-            // Shown while hovering over the block, and while it shows that it copied.
             visible: block.hovered || copied.running
             focusPolicy: Qt.NoFocus
             // Codicons' copy, and check once copied.
@@ -379,7 +377,7 @@ Frame {
             }
         }
 
-        // Before the copy button, with their backgrounds meeting its.
+        // The action buttons, before the copy button, with their backgrounds meeting its.
         Row {
             anchors.right: copyButton.left
             anchors.rightMargin: -copyButton.leftInset + 4
@@ -400,7 +398,7 @@ Frame {
                     topInset: -2
                     bottomInset: -2
                     focusPolicy: Qt.NoFocus
-                    // One that's shown shows without hovering, like the harness's buttons that allow a call.
+                    // A button with shown set shows without hovering, like the harness's buttons that allow a call.
                     visible: copyButton.visible || !!modelData.shown
                     text: modelData.icon
                     palette.buttonText: modelData.style ? Theme[modelData.style] : hovered ? Theme.text : Theme.muted
@@ -415,7 +413,7 @@ Frame {
                         font: actionButton.font
                     }
 
-                    // Raised only while hovered, and on a box, otherwise cuts its border like the copy button.
+                    // Raised only while hovered. On a box it otherwise cuts the border, like the copy button.
                     background: Item {
                         BorderCut {
                             anchors.fill: parent

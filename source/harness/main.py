@@ -100,14 +100,14 @@ def main():
         workspace = None if directory is None else str(directory.resolve())
         folder = None if directory is None else PySide6.QtCore.QUrl.fromLocalFile(workspace)
     sessions = harness.sessions.Sessions()
-    # The folder opens the saved sessions it had open in tabs when the harness last quit, those that can still be read,
-    # or else a new one.
+    # A folder reopens the saved sessions its tabs had when the harness last quit, if they can still be read, or else
+    # opens a new one.
     targets = []
     if workspace is not None:
         kept = harness.sessions.reopened(workspace)
         targets = [target for target in kept if sessions.load(target.toLocalFile()) is not None] or [folder]
-    # The session continued or resumed opens alone, as does a new one for a prompt. Resuming with no words, or words
-    # that several sessions have, picks one from the list of them, shown in a new one.
+    # A continued or resumed session opens alone, and so does a new one for a prompt. --resume with no words, or with
+    # words that match several sessions, opens a new session and shows the list to pick from.
     resumed = None
     picking = None
     if given.last or given.resume:
@@ -149,10 +149,10 @@ def main():
         PySide6.QtQml.qmlRegisterSingletonInstance(harness.diffs.DiffApps, "harness", 1, 0, "DiffApps", diff_apps)
         made.update(settings=settings, sessions=sessions, defaults=defaults, diff_apps=diff_apps, hosts=hosts)
 
-    # A tab opens a folder or a saved session, which may be on another machine. With neither, or a folder that can't be
-    # used, there's no session.
+    # A tab's target is a folder or a saved session, either of which may be on another machine. Returns None for
+    # anything else, or for a folder that can't be used.
     def new_session(target, theme, fonts, accounts, parent):
-        # A subagent's transcript, while its tab's session has it.
+        # A subagent's transcript, as long as its parent session still holds it.
         if target.scheme() == "subagent":
             return harness.subagents.SUBAGENTS.get(target.path())
         sessions = made["sessions"]
@@ -185,7 +185,7 @@ def main():
 
     starting = {target.toString() for target in targets}
 
-    # The tabs the harness opens with take the options it was given.
+    # Only the tabs the harness starts with take the command line's options.
     def opened(target, theme, fonts, accounts, parent):
         session = new_session(target, theme, fonts, accounts, parent)
         if session is None or target.toString() not in starting:
@@ -203,8 +203,8 @@ def main():
                 print(f"lo-harness: {added} is the directory, in it or holds it, or added already", file=sys.stderr)
         waiting = False
 
-        # Once the tab is up, and has the model given, which can be picked only once the providers have listed theirs,
-        # the prompt is sent, or the sessions to resume are shown.
+        # Runs once the tab is up. The model given can be picked only after the providers have listed theirs, so this
+        # waits for that before sending the prompt or showing the sessions to resume.
         def begin():
             nonlocal waiting
             picked = given.model is None or session.choice.pick(given.model)
@@ -217,7 +217,7 @@ def main():
                 accounts.changed.disconnect(begin)
             if not picked:
                 print(f"lo-harness: no model matches {given.model!r}", file=sys.stderr)
-            # A prompt isn't sent to a model that wasn't asked for, but left in the input to send.
+            # If the model wasn't found, the prompt isn't sent to another one. It's left in the input.
             if given.prompt is not None and picked:
                 session.submit(given.prompt)
             elif given.prompt is not None:
@@ -228,7 +228,7 @@ def main():
         PySide6.QtCore.QTimer.singleShot(0, begin)
         return session
 
-    # The saved sessions open in its tabs are kept by their folders, a subagent's transcript not among them.
+    # Remembers the saved sessions open in tabs, by folder, to reopen next time. Subagents' transcripts aren't kept.
     def quitting(open_sessions):
         tabs = {}
         for session in open_sessions:

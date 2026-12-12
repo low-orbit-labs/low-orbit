@@ -62,7 +62,7 @@ Rectangle {
         preferredRendererType: VectorImage.CurveRenderer
     }
 
-    // Kept clear of the buttons on both sides, so it stays in the middle; a long one loses its middle.
+    // Kept clear of the buttons' width on both sides, so it stays centered. A long location is elided in the middle.
     Label {
         anchors.centerIn: parent
         width: Math.min(implicitWidth, parent.width - 2 * (buttons.width + 16))

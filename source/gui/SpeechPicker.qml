@@ -5,7 +5,7 @@ StatusPopup {
     id: picker
     onAboutToShow: AI.refresh()
 
-    // A heading for each, then the model it hears with.
+    // A heading for each provider, then the model it hears with.
     rows: {
         const row = (kind, text, extra) => Object.assign(
             { kind: kind, text: text, icon: "", style: "", chosen: false, current: false }, extra);

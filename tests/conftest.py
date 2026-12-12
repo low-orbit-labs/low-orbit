@@ -9,7 +9,7 @@ import harness.sessions
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
 
-# The harness's saved sessions, kept out of the user's own.
+# Keeps the harness's saved sessions in a temporary folder, away from the user's own.
 @pytest.fixture
 def saved_sessions(tmp_path, monkeypatch):
     monkeypatch.setattr(harness.sessions, "FOLDER", tmp_path / "saved")
@@ -17,7 +17,7 @@ def saved_sessions(tmp_path, monkeypatch):
     monkeypatch.setattr(harness.sessions, "TABS", tmp_path / "tabs.json")
 
 
-# A workspace for the harness, with its folders kept out of the user's own.
+# A workspace for the harness. What the harness keeps outside it goes to a temporary folder, away from the user's own.
 @pytest.fixture
 def places(saved_sessions, tmp_path, monkeypatch):
     monkeypatch.setattr(harness.sandbox, "CACHE", tmp_path / "cache")

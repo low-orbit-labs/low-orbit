@@ -15,7 +15,7 @@ def duration(seconds):
     return f"{hours}h {minutes}m"
 
 
-# A notice as rich text, kept as it's laid out, line by line.
+# A notice as rich text that keeps its line breaks and spacing.
 def notice(text):
     lines = "<br>".join(html.escape(line) for line in text.split("\n"))
     return f'<div style="white-space: pre-wrap">{lines}</div>'
@@ -47,13 +47,13 @@ class ResponseBlocks(PySide6.QtCore.QAbstractListModel):
         self._content.append(block)
         self.endInsertRows()
 
-    # Adds a block before the one at row, like a reply's above messages still waiting to be sent.
+    # Adds a block before the one at row, like a reply above the messages still waiting to be sent.
     def insert(self, row, block):
         self.beginInsertRows(PySide6.QtCore.QModelIndex(), row, row)
         self._content.insert(row, block)
         self.endInsertRows()
 
-    # Moves the block at row to before the one at destination, like a message waiting that's sent into a reply.
+    # Moves the block at row to before the one at destination, like a waiting message that's sent into a reply.
     def move(self, row, destination):
         if destination in (row, row + 1):
             return

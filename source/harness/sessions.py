@@ -13,13 +13,13 @@ import harness.sandbox
 import places
 import shell.ssh
 
-# Where each workspace has a folder of its own, as workspace_folder names it.
+# Holds a folder for each workspace, named by workspace_folder.
 FOLDER = places.DATA / "harness"
-# The folders worked in, the last first, which the start screen lists.
+# The folders worked in, most recent first, for the start screen.
 RECENT = places.STATE / "harness-folders.json"
 RECENT_COUNT = 12
-# The saved sessions open in tabs in each folder when the harness last quit with a tab there, as their paths, by the
-# folder as they're saved with it. Opening the harness on the folder opens them again.
+# The saved sessions each folder had open in tabs when the harness last quit, as {folder: [path]}. Opening the harness
+# on the folder opens them again.
 TABS = places.STATE / "harness-tabs.json"
 
 
@@ -31,7 +31,7 @@ def kept_tabs():
     return kept if isinstance(kept, dict) else {}
 
 
-# The saved sessions folder had open, as targets, those still there.
+# The saved sessions a folder had open, as targets, if their files still exist.
 def reopened(folder):
     paths = kept_tabs().get(folder)
     paths = [path for path in paths if isinstance(path, str)] if isinstance(paths, list) else []
@@ -39,7 +39,7 @@ def reopened(folder):
 
 
 def shown(folder):
-    # A folder on another machine, by its target, as host:folder.
+    # A folder on another machine shows as host:folder.
     if (remote := shell.ssh.parse(str(folder))) is not None:
         arguments, folder = remote
         return f"{shell.ssh.Host(arguments).name}:{folder}"
@@ -50,16 +50,16 @@ def shown(folder):
     return "~/" + str(folder.relative_to(home)) if folder.is_relative_to(home) else str(folder)
 
 
-# A workspace's own folder: its sessions, each in a folder of its own in sessions, with its scratchpad and its tab's
-# layers; its agents' memories; and its settings.toml, which goes over the shared settings in its sessions. It's named
-# for the workspace's path, by its key, and one on another machine for its host too.
+# A workspace's own folder. It holds sessions, with a folder per session for its scratchpad and layers, the agents'
+# memories, and a settings.toml that overrides the shared settings in its sessions. It's named for the workspace's
+# path, and for the host too if the workspace is on another machine.
 def workspace_folder(key):
     name = shown(key) if shell.ssh.parse(key) is not None else key
     return FOLDER / (re.sub(r"[^\w.@]+", "-", name).strip("-") or "root")
 
 
-# A workspace's key, as its sessions are saved with it, from the target a tab opens it by; one on another machine's as
-# shell.ssh.target writes it, which the target's text may not be.
+# The key a workspace's sessions are saved under, from the target a tab opens it by. For a workspace on another
+# machine, the key is what shell.ssh.target writes, which can differ from the target's text.
 def key_of(target):
     if target.isLocalFile():
         return target.toLocalFile()
@@ -67,7 +67,7 @@ def key_of(target):
     return shell.ssh.target(*found) if found is not None else target.toString()
 
 
-# A session's scratchpad, in its folder, by the file it's saved in, or will be.
+# A session's scratchpad, given the file the session is or will be saved in.
 def scratchpad(path):
     return path.parent / "scratch"
 
@@ -76,16 +76,14 @@ def artifacts(path):
     return path.parent / "artifacts"
 
 
-# The memories a workspace's agents keep for later sessions, by its key, made with the first of them.
+# Where a workspace's agents keep memories for later sessions. The folder is made with the first memory.
 def memories(key):
     return workspace_folder(key) / "memories"
 
 
-# The saved sessions, as gui.saved keeps them, each in its workspace's folder, with the folder it worked in and its
-# turns; and the folders worked in last.
+# The saved sessions, each kept in its workspace's folder with its workspace and turns, and the folders worked in last.
 class Sessions(gui.saved.Saved):
-    # The sessions or the folders changed, for folders, since a property can't be told of by a signal of the class it
-    # comes from.
+    # The notify signal for folders, emitted with changed. A property can't use a signal of the base class for that.
     folders_changed = PySide6.QtCore.Signal()
 
     def __init__(self, parent=None):
@@ -113,17 +111,17 @@ class Sessions(gui.saved.Saved):
     def forgotten(self, path):
         self._workspaces.pop(path, None)
 
-    # Where a new session in a workspace is saved, by its key: in a folder of its own, named for when it started.
+    # Where a new session in a workspace is saved: in a folder of its own, named for when it started.
     def new_path(self, key):
         return super().new_path(workspace_folder(key) / "sessions").with_suffix("") / "session.json"
 
-    # The folders worked in last that are still there, and can still be worked in, and those on other machines, as rows
-    # for the start screen.
+    # The recent folders as rows for the start screen: those on this machine that can still be worked in, and all those
+    # on other machines.
     @PySide6.QtCore.Property(list, notify=folders_changed)
     def folders(self):
         rows = []
         for folder in self._recent:
-            # One on another machine, as its target, which the start page logs in to first.
+            # A folder on another machine, which the start screen logs in to first.
             if shell.ssh.parse(folder) is not None:
                 # Font Awesome's globe.
                 rows.append(gui.status.row("item", shown(folder), "\uf0ac", "yellow", target=folder, remote=True))
@@ -133,7 +131,7 @@ class Sessions(gui.saved.Saved):
                 rows.append(gui.status.row("item", shown(folder), "", "accent", target=target))
         return rows
 
-    # Why a folder picked can't be worked in, or else "".
+    # Why a picked folder can't be worked in, or "".
     @PySide6.QtCore.Slot(PySide6.QtCore.QUrl, result=str)
     def problem(self, folder):
         return harness.sandbox.unusable(folder.toLocalFile()) or ""
@@ -147,17 +145,17 @@ class Sessions(gui.saved.Saved):
             RECENT.write_text(json.dumps(self._recent))
         self.changed.emit()
 
-    # Tabs are the saved sessions open at quit, as paths by folder. A folder whose tabs were all closed opens none
-    # again; another window's are left.
+    # tabs is the saved sessions open at quit, as {folder: [path]}. It replaces what was kept for every folder this
+    # window had tabs in, so a folder whose tabs were all closed reopens none. Other windows' folders are left alone.
     def keep_tabs(self, tabs):
         kept = {folder: paths for folder, paths in kept_tabs().items() if folder not in self._visited}
         with contextlib.suppress(OSError):
             TABS.parent.mkdir(parents=True, exist_ok=True)
             TABS.write_text(json.dumps(kept | tabs))
 
-    # The sessions saved in folder with every word of the query in their names, as rows with their targets, the pinned
-    # first, and the tab's own, current, marked. With no words, the last row deletes all but those pinned, as the
-    # chatbot's list of chats does.
+    # The sessions saved in folder whose names have every word of the query, as rows with their targets, the pinned
+    # first. current is the target of the tab's own session, whose row is marked. With no query, a last row deletes
+    # all but the pinned.
     def find(self, folder, query="", current=""):
         words = query.casefold().split()
         rows = []
@@ -180,14 +178,14 @@ class Sessions(gui.saved.Saved):
             rows.append(row | {"workspace": str(folder)})
         return rows
 
-    # The sessions saved in the workspace a tab opens by target, as find gives them, for the start screen.
+    # find for the start screen, which has a workspace's target instead of its key.
     @PySide6.QtCore.Slot(PySide6.QtCore.QUrl, str, result=list)
     def saved_in(self, target, query):
         return self.find(key_of(target), query)
 
-    # A button in a list of the sessions, or deleting all of a workspace's, by its key, but those pinned. Deleting one
-    # deletes its folder, with its scratchpad and what's pending of its commands, and its workspace's once nothing's
-    # left in it; nothing else deletes them.
+    # A button in a list of sessions was clicked. For delete_all, target is the workspace's key, and pinned sessions
+    # are kept. Deleting a session deletes its folder, with its scratchpad and its commands' pending changes, and then
+    # the workspace's folder if nothing's left in it. Nothing else deletes them.
     @PySide6.QtCore.Slot(str, str)
     def act(self, name, target):
         if name == "delete_all":

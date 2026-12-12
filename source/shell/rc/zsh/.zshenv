@@ -3,6 +3,6 @@
 _low_orbit_dir=$ZDOTDIR
 if [[ -n $LOW_ORBIT_ZDOTDIR ]]; then ZDOTDIR=$LOW_ORBIT_ZDOTDIR; else unset ZDOTDIR; fi
 [[ -r ${ZDOTDIR:-$HOME}/.zshenv ]] && source ${ZDOTDIR:-$HOME}/.zshenv
-# Their .zshenv may move ZDOTDIR, so remember where it points.
+# The user's .zshenv may move ZDOTDIR, so remember where it points.
 LOW_ORBIT_ZDOTDIR=$ZDOTDIR
 ZDOTDIR=$_low_orbit_dir

@@ -16,8 +16,8 @@ Item {
             sessionList.query = query;
     }
 
-    // The sessions saved in the tab's folder, with its own in bold; one picked opens in a new tab, or its tab if it's
-    // open. Typing finds them by their names, and Enter opens the first found.
+    // The sessions saved in the tab's folder, with the tab's own in bold. Picking one opens it in a new tab, or goes
+    // to its tab if it's open. Typing finds sessions by their names, and Enter opens the first found.
     StatusPopup {
         id: sessionList
         searchable: true
@@ -25,7 +25,7 @@ Item {
         rows: {
             if (!sessionList.visible)
                 return [];
-            // Read so the rows follow the sessions changing, like one being deleted.
+            // Read so the rows update when the sessions change, like when one is deleted.
             bar.status.sessions;
             return bar.status.find(sessionList.query);
         }
@@ -40,7 +40,7 @@ Item {
         onActed: (row, name) => bar.status.act(name, row.target)
     }
 
-    // The folders added besides the tab's, each with a button that removes it.
+    // The added folders, each with a button that removes it.
     StatusPopup {
         id: folders
         width: Math.min(480, bar.width - 16)
@@ -55,8 +55,8 @@ Item {
         rows: sandbox.visible ? bar.status.sandbox : []
     }
 
-    // The subagents working, each with how long it has worked and the tokens it used, and a button that stops it; one
-    // picked opens its transcript.
+    // The working subagents, each with how long it has worked, the tokens it used and a button that stops it. Picking
+    // one opens its transcript.
     StatusPopup {
         id: subagents
         width: Math.min(480, bar.width - 16)
@@ -68,8 +68,8 @@ Item {
         onActed: (row, name) => bar.status.act(name, row.target)
     }
 
-    // The commands running, by the names the assistant gives them, each with how long it has run, and a button that kills
-    // it.
+    // The running commands, under the names the assistant gives them, each with how long it has run and a button that
+    // kills it.
     StatusPopup {
         id: commands
         width: Math.min(480, bar.width - 16)
@@ -77,8 +77,8 @@ Item {
         onActed: (row, name) => bar.status.act(name, row.target)
     }
 
-    // The files the session changed, grouped as git status groups them, like the terminal's; one picked is put in the
-    // input, as an @ include. Above them, Review and stage does what /git does.
+    // The files the session changed, grouped as git status groups them, like the terminal's. Picking one puts it in
+    // the input as an @ include. Above them, Review and stage does what /git does.
     StatusPopup {
         id: changes
         rows: changes.visible ? bar.status.changes : []

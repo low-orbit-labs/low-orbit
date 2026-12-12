@@ -2,8 +2,8 @@ import QtQuick
 import QtQuick.Controls
 import QtQuick.Layouts
 
-// The box every popup is, with what's in it in a column: one above a part of the status bar, one in the middle of the
-// window, or an app's own, like the harness's /btw answer above the input.
+// The box every popup is, with its content in a column. A popup opens above a part of the status bar, in the middle
+// of the window, or where the app puts it, like the harness's /btw answer above the input.
 Popup {
     default property alias content: column.data
     padding: 4

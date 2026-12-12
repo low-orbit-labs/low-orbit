@@ -22,8 +22,8 @@ def _style(color=None, bold=False, underline=False):
     return style
 
 
-# zsh-syntax-highlighting's default styles, with its terminal colors given one fixed set of shades for a dark background.
-# Its comments are bold black, which terminals show as grey.
+# zsh-syntax-highlighting's default styles, with its terminal colors as fixed shades for a dark background. Its comments
+# are bold black, which terminals show as grey.
 RED = "#f87171"
 GREEN = "#4ade80"
 YELLOW = "#facc15"
@@ -117,7 +117,7 @@ class _Scanner:
                 i = min(self.commands(i + 1, ")") + 1, len(text))
                 command = False
             elif c == ")":
-                # Unmatched, as after a pattern in `case`: a command follows.
+                # An unmatched `)`, like the one after a pattern in `case`. A command follows.
                 i += 1
                 command, first, options, skip = True, None, None, False
             elif match := redirection.match(text, i):
@@ -152,7 +152,7 @@ class _Scanner:
                     self.add(start, i, "precommand")
                     options = word
                 else:
-                    # Not plain is quoted or expanded, as in "$EDITOR", which the style may leave alone.
+                    # A word that isn't plain is quoted or expanded, like "$EDITOR". command_style may give it no style.
                     style = self.command_style(word, plain)
                     if style:
                         self.add(start, i, style)
@@ -269,7 +269,7 @@ class _Scanner:
             else:
                 i += 1
         i = min(i + 1, len(text))
-        # Before what's inside, so that it overrides the quote's color.
+        # The quote's span goes before the spans inside it, so that they override its color.
         self.spans.insert(index, (start, i, "quoted"))
         return i
 
@@ -307,8 +307,9 @@ class Highlighter(gui.commands.Highlighter):
             return None
         return "arg0" if word in self._names else "unknown-token"
 
-    # Whether text, like the AI's answer, is a shell command rather than prose: none of its commands is unknown, once
-    # their quotes are taken out, as from the I'm of "I'm sorry". One that starts with an expansion, like "$EDITOR", passes.
+    # Whether text, like the AI's answer, is a shell command rather than prose: none of its commands is unknown. Quotes
+    # are stripped first, so the I'm of "I'm sorry" is checked too. A command that starts with an expansion, like
+    # "$EDITOR", passes.
     def is_command(self, text):
         def command_style(word, plain):
             if not plain:
@@ -345,7 +346,7 @@ class Highlighter(gui.commands.Highlighter):
     def _load_names(self):
         output = bytes(self._process.readAllStandardOutput().data()).decode(errors="replace")
         self._names = set(output.splitlines()) or None
-        # Windows' programs are run by their names without .exe, too.
+        # On Windows a program also runs by its name without .exe.
         if sys.platform == "win32" and self._names:
             self._names |= {name[:-4] for name in self._names if name.lower().endswith(".exe")}
         self._text = None

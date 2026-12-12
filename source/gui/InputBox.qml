@@ -8,21 +8,20 @@ TextArea {
     property var history
     // Completes on Tab and offers a lone completion as ghost text; see commands.py's Completion.
     property var completion
-    // Takes a paste that isn't text, like the chat's of an image, and gives whether it did; text is pasted as usual.
+    // Takes a paste that isn't text, like an image in the chat, and returns whether it did. Text is pasted as usual.
     property var takePaste: null
-    // The mode's color by the theme's name for it, as the session gives it, like each of the harness's modes its own;
-    // accent2 if it gives none.
+    // The theme's name for the mode's color. The harness gives each of its modes one. Empty means accent2.
     property string modeStyle: ""
     readonly property color modeColor: modeStyle !== "" ? Theme[modeStyle] ?? Theme.color(modeStyle) : Theme.accent2
     // Outlined red while it holds a meta-command that couldn't be done, until it's changed.
     property bool rejected: false
-    // Edits, like delete line, by the keys set for them on the Keybindings page; kept here, so a key press doesn't
-    // read the settings.
+    // Edits, like delete line, as {keys: action}, from the Keybindings page. Kept here so a key press doesn't read the
+    // settings.
     readonly property var edits: Keybindings.edits
-    // While it's set, Enter signals held in place of submitting, like while voice input listens, which sends the input
+    // While set, Enter signals held instead of submitting. Voice input sets it while it listens, to send the input
     // once what was said is in it.
     property bool holdEnter: false
-    // What meta-commands and code are in, like the ghost text that completes them: the code font among prose.
+    // The font for meta-commands, code and the ghost text that completes them: the code font when the input is prose.
     property font codeFont: font
     signal submitted(string text)
     signal held()
@@ -41,7 +40,7 @@ TextArea {
 
     background: Rectangle {
         color: Theme.base
-        // The default mode keeps to the plain border; others are dimmed, so they show the mode without drawing the eye.
+        // The default mode keeps the plain border. Others get their color, dimmed so it doesn't draw the eye.
         border.color: input.rejected ? Theme.red : input.mode === "" ? Theme.border : Qt.rgba(input.modeColor.r, input.modeColor.g, input.modeColor.b, 0.5)
         radius: 12
     }
@@ -98,7 +97,7 @@ TextArea {
         }
     }
 
-    // While stepping through history, lists the entries above the input, newest at the bottom, with the current one raised.
+    // While stepping through history, lists the entries above the input, newest last, with the current one raised.
     Popup {
         id: historyBox
         readonly property bool browsing: !!input.history && input.history.position < input.history.entries.length

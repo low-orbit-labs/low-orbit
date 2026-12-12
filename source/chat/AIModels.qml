@@ -4,9 +4,9 @@ import QtQuick.Layouts
 import gui
 import chat
 
-// The chat's row below the AI page's default models: what reads replies aloud, as /read and /voice do, picked as the
-// models are, with the voices of the one picked, as the model picker has the efforts of its model. Kokoro and the
-// system's voice speak on this computer; the rest are providers set up below.
+// The chat's row below the AI page's default models, which picks what reads replies aloud for /read and /voice. Its
+// popup also lists the voices of the one picked. Kokoro and the system's voice speak on this computer. The rest are
+// providers set up below.
 ColumnLayout {
     RowLayout {
         Layout.fillWidth: true

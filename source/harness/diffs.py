@@ -7,34 +7,34 @@ import subprocess
 
 import PySide6.QtCore
 
-# The apps looked for to show a session's changes in, as their names and the commands they may have, in this order.
+# The apps that can show a session's changes, as (name, possible commands), looked for in this order.
 DIFF_APPS = (
     ("Zed", ("zed", "zeditor")),
     ("VS Code", ("code",)),
     ("Meld", ("meld",)),
     ("KDiff3", ("kdiff3",)),
 )
-# What each is given before the folder it's opened on, by its program's name, so it opens a window of its own. Any other
-# is given only the folder.
+# The arguments that make a program open a window of its own, given before the folder. Other programs get only the
+# folder.
 NEW_WINDOW = {"zed": ["--new"], "zeditor": ["--new"], "code": ["--new-window"]}
-# Those that can't stage, by their programs' names, which are given two folders to compare instead: the session's files
-# as they were before, and as they are now.
+# Programs that can't stage. They're given two folders to compare instead: the session's files as they were before, and
+# as they are now.
 COMPARES = {"kdiff3"}
 
 
-# What a turn's changes keep of a file, as bytes: its text, or {"data": base64}; or None for one that isn't there.
+# The bytes of a file as a turn's changes keep it, which is its text or {"data": base64}. None means it isn't there.
 def data(held):
     if held is None:
         return None
     return base64.b64decode(held["data"]) if isinstance(held, dict) else held.encode("utf-8", "surrogateescape")
 
 
-# On Windows, a program started from an app with no console gets a console window of its own, unless it's started so.
+# On Windows, a program started from an app with no console opens a console window unless it's started with this flag.
 HIDDEN = getattr(subprocess, "CREATE_NO_WINDOW", 0)
 
 
-# git run in folder, on files of the harness's own, outside any repository, with none of your settings, so none of them
-# changes what it gives, nor has it run a program of yours, like an external diff.
+# Runs git in folder on the harness's own files, outside any repository. None of the user's settings apply, so they
+# can't change its output or make it run a program, like an external diff.
 def alone(folder, *arguments, given=None):
     environment = os.environ | {"GIT_CONFIG_GLOBAL": os.devnull, "GIT_CONFIG_NOSYSTEM": "1"}
     return subprocess.run(
@@ -49,14 +49,14 @@ def alone(folder, *arguments, given=None):
     )
 
 
-# A setting's program as its path, when it names one on PATH, like code; else as it's set.
+# A setting's program as a full path, if it's a bare name found on PATH, like code. Otherwise as it's set.
 def resolved(program):
     return shutil.which(program) or program if program and pathlib.Path(program).name == program else program
 
 
-# Two folders of what the session changed, before and now, for an app that compares folders, in folder, the session's,
-# in place of those made before; they're kept until the session is deleted. Before is {path: text, None for a file that
-# wasn't there, or {"data": base64}}.
+# Makes two folders of the files the session changed, as they were before and as they are now, for an app that compares
+# folders. They go in folder, the session's, replacing those made before, and stay until the session is deleted. before
+# is {path: text, None for a file that wasn't there, or {"data": base64}}.
 def copies(folder, workspace, before, name):
     shutil.rmtree(folder, ignore_errors=True)
     named = re.sub(r"[^\w .-]+", "", name).strip() or "Session"
@@ -83,8 +83,8 @@ def copies(folder, workspace, before, name):
     return sides
 
 
-# The app that /git opens a session's changes in: the program the settings name, as a path, or with none, the editor
-# set if it's one of the apps, or else the first found installed.
+# The app that /git opens a session's changes in: the program named in the settings, or else the editor that's set if
+# it's one of the apps, or else the first app found installed.
 class DiffApps(PySide6.QtCore.QObject):
     changed = PySide6.QtCore.Signal()
 
@@ -96,7 +96,7 @@ class DiffApps(PySide6.QtCore.QObject):
     def diff_app(self):
         return resolved(str(self._settings.get("diff_app", "")))
 
-    # The choices on the Settings page: those found installed, and the one set, if it's another.
+    # The choices on the Settings page: the apps found installed, plus the program that's set if it isn't one of them.
     @PySide6.QtCore.Property(list, notify=changed)
     def diff_apps(self):
         found = [(name, shutil.which(command)) for name, commands in DIFF_APPS for command in commands]
@@ -129,7 +129,7 @@ class DiffApps(PySide6.QtCore.QObject):
     def compares(self):
         return os.path.basename(self.program) in COMPARES
 
-    # Opens the app on the folders, in a window of its own; whether it could be started.
+    # Opens the app on the folders, in a window of its own. Returns whether it could be started.
     def open(self, *folders):
         program = self.program
         if not program:

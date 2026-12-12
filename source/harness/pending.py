@@ -11,14 +11,14 @@ import tempfile
 import harness.files
 import harness.sandbox
 
-# Where the shell's state is saved, inside the sandbox; the shell integration saves it there when LOW_ORBIT_STATE says.
+# Where the shell's state is saved inside the sandbox. The shell integration saves it to the path in LOW_ORBIT_STATE.
 STATE = pathlib.Path("/run/low-orbit")
-# Variables zsh sets itself, or that each command's zsh is given, which aren't carried to the next.
+# Variables that zsh sets itself or that each command's zsh is given, so they aren't carried to the next command.
 OWN = {"PWD", "OLDPWD", "SHLVL", "_", "TERM", "ZDOTDIR", "LOW_ORBIT_ZDOTDIR"}
-# How overlayfs marks a folder whose files below it are all gone, as when it was deleted and made again.
+# How overlayfs marks a folder that hides everything in the folder below it, like one that was deleted and made again.
 OPAQUE = "user.overlay.opaque"
-# A repository a command made is kept, but for what could make git run programs outside the sandbox: its hooks, a
-# commondir, and all of its config but these settings.
+# A repository that a command made is kept, except for what could make git run programs outside the sandbox: its hooks,
+# a commondir, and every config setting but these.
 GIT_SETTINGS = [
     "core.repositoryformatversion",
     "core.filemode",
@@ -41,13 +41,13 @@ GIT_SETTINGS = [
 GIT_CONFIGS = ("config", "config.worktree")
 
 
-# Whether the sandboxed commands of a tab in workspace can each write to a layer kept in root: not when it would be in
-# the workspace itself, as when it's the home folder.
+# Whether a tab's commands in workspace can each write to a layer kept in root. They can't when root is inside the
+# workspace.
 def possible(workspace, root):
     return not root.resolve().is_relative_to(workspace) and harness.sandbox.layers(workspace, root)
 
 
-# Deletes one of a tab's folders, with the folder an overlay leaves in its work folder, which no one can read.
+# Deletes one of a tab's folders, including the unreadable folder that an overlay leaves in its work folder.
 def remove(folder):
     if not folder.exists():
         return
@@ -60,15 +60,15 @@ def remove(folder):
     shutil.rmtree(folder, ignore_errors=True)
 
 
-# What's pending of a tab's commands, in root, its session's pending folder, made once its first command runs: each
-# command writes to a fresh layer over the workspace, applied once it ends, so what it changed is known exactly; and
-# the tab's /tmp and what its shell carries to the next command are kept, so the session goes on from there when it's
-# opened again. A command starts in the last one's folder, with its exports.
+# What's pending of a tab's commands, kept in root, its session's pending folder, which is made when the first command
+# runs. Each command writes to a fresh layer over the workspace, applied once it ends, so what it changed is known
+# exactly. The tab's /tmp and its shell's state are kept too, so a reopened session carries on from them: a command
+# starts in the last one's folder, with its exports.
 class Pending:
     def __init__(self, root):
         self.root = root
 
-    # The policy for a command, on a layer of its own. One that saves its state leaves it for the next to start from.
+    # The policy for a command, with a layer of its own. With saves, its shell's state is left for the next command.
     def policy(self, policy, saves=True):
         self.root.mkdir(parents=True, exist_ok=True)
         tmp, state = self.root / "tmp", self.root / "state"
@@ -78,7 +78,7 @@ class Pending:
         upper, work = layer / "upper", layer / "work"
         upper.mkdir()
         work.mkdir()
-        # Each folder added has a layer of its own, beside the workspace's, so it goes with it.
+        # Each added folder gets its own layer, kept beside the workspace's so that both are deleted together.
         added = {}
         for number, folder in enumerate(policy.added):
             inner = layer / "added" / str(number)
@@ -99,14 +99,14 @@ class Pending:
             for name, value in environment.items():
                 if name not in OWN and not name.startswith("LOW_ORBIT_") and os.environ.get(name) != value:
                     variables[name] = value
-            # Those the sandbox unsets itself are left to it.
+            # Secret variables are left out, since the sandbox unsets them itself.
             unset = {
                 name
                 for name in os.environ
                 if name not in environment and name not in OWN and not harness.sandbox.secret(name)
             }
-            # A folder that's gone isn't started in, nor in the sandbox, one that isn't in the workspace, a folder added
-            # or /tmp.
+            # The command starts in the last one's folder only if it still exists and, in the sandbox, only if it's in
+            # the workspace, an added folder or /tmp.
             last = pathlib.Path(environment.get("PWD") or "/")
             if not policy.confined:
                 directory = last if last.is_dir() else None
@@ -125,9 +125,9 @@ class Pending:
             directory=directory,
         )
 
-    # Applies a command's layer under its policy. A file changed since started (time.time_ns()) keeps that change, by
-    # its status change time, which can't be set. Gives the text files it changed, as {path: (before, after)}, and those
-    # it didn't, as {path: why}.
+    # Applies a command's layer under its policy. A workspace file changed since started, a time.time_ns(), keeps that
+    # change, going by its status change time, which programs can't set. Returns the text files it changed, as
+    # {path: (before, after)}, and the paths it left alone, as {path: why}.
     def apply(self, policy, started):
         changed = {}
         refused = {}
@@ -144,7 +144,7 @@ class Pending:
             if before != after:
                 changed[path] = (harness.files.kept(before), harness.files.kept(after))
 
-        # Whether path may be changed. One in a repository the command made isn't protected as git's files are.
+        # Whether path may be changed. A path in a repository the command made isn't protected like git's other files.
         def allowed(path, found, made_repository=False):
             real = policy.workspace / path
             if harness.sandbox.hidden(policy, real):
@@ -167,7 +167,7 @@ class Pending:
             with os.fdopen(os.open(name, os.O_RDONLY | os.O_NOFOLLOW, dir_fd=folder), "rb") as file:
                 return file.read()
 
-        # Deletes what the workspace has at path, the name in folder, a descriptor; whether it's gone.
+        # Deletes what the workspace has at path, which is name in folder, a descriptor. Returns whether it's gone.
         def delete(folder, name, path):
             found = look(folder, name)
             if found is None:
@@ -177,7 +177,7 @@ class Pending:
             if stat.S_ISDIR(found.st_mode):
                 inner = os.open(name, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW, dir_fd=folder)
                 try:
-                    # Every entry is tried, even after one is kept.
+                    # Every entry is tried, even after one can't be deleted.
                     deleted = [delete(inner, entry, f"{path}/{entry}") for entry in sorted(os.listdir(inner))]
                 finally:
                     os.close(inner)
@@ -191,8 +191,8 @@ class Pending:
                 record(path, before, None)
             return True
 
-        # A config for a repository the command made, with only the settings kept from the one it made, as git reads it,
-        # without what it includes, or any settings of yours.
+        # A config for a repository the command made, holding only the GIT_SETTINGS from the config the command wrote.
+        # Git reads that config without its includes or the user's settings.
         def git_config(source):
             environment = {
                 "PATH": os.environ.get("PATH", ""),
@@ -224,8 +224,8 @@ class Pending:
                     lines.append(f'\t{name} = "{escaped}"')
             return os.fsencode("".join(f"{line}\n" for line in lines))
 
-        # Applies the layer's folder at path to the workspace's, folder, a descriptor. Inside a repository the command
-        # made, a git folder, one with a HEAD, gives git's own files with what could run programs left out.
+        # Applies the layer's folder at path to the workspace's, folder, a descriptor. In a repository the command
+        # made, a folder with a HEAD is a git folder, and is applied without what could run programs.
         def merge(layer, folder, path, made_repository=False):
             names = sorted(os.listdir(layer))
             git_folder = made_repository and "HEAD" in names
@@ -239,7 +239,7 @@ class Pending:
                 try:
                     given = os.lstat(source)
                     found = look(folder, name)
-                    # A repository's .git that wasn't there before, which the command made.
+                    # A .git folder that wasn't there before is a repository the command made.
                     repository = made_repository or (name == ".git" and found is None and stat.S_ISDIR(given.st_mode))
                     config = git_folder and name in GIT_CONFIGS and not stat.S_ISDIR(given.st_mode)
                     if git_folder and name == "hooks":
@@ -247,7 +247,7 @@ class Pending:
                     if git_folder and name == "commondir":
                         refused[inner] = "it would lead git to another folder's settings"
                         continue
-                    # A file deleted, as overlayfs marks one.
+                    # How overlayfs marks a deleted file.
                     if stat.S_ISCHR(given.st_mode) and given.st_rdev == 0:
                         delete(folder, name, inner)
                     elif stat.S_ISDIR(given.st_mode):
@@ -257,7 +257,7 @@ class Pending:
                             found = None
                         if not allowed(inner, None, repository):
                             continue
-                        # A folder of what tools made, new, is moved in whole, as it may be big, like node_modules.
+                        # A new folder of generated files, like node_modules, is moved in whole, since it may be big.
                         if made(inner) and found is None and not repository:
                             with contextlib.suppress(OSError):
                                 os.removexattr(source, OPAQUE, follow_symlinks=False)
@@ -299,7 +299,7 @@ class Pending:
                 except OSError as error:
                     refused[inner] = (error.strerror or str(error)).lower()
 
-        # The workspace's layer, with paths relative to it, and those of the folders added, with absolute paths.
+        # Paths are relative to the workspace in its layer, and absolute in the added folders' layers.
         for folder, (top, _) in [(policy.workspace, policy.layer), *policy.added_layers.items()]:
             if not top.is_dir():
                 continue

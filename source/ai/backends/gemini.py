@@ -12,8 +12,8 @@ import ai.backends.wav
 import ai.llm
 
 
-# Asks one of Google's models and gives the answer's text. Calls are sent without their ids, which it doesn't always
-# give.
+# Asks one of Google's models and returns the answer's text. Calls are sent back without ids, since Google doesn't
+# always give them.
 def ask(request, reply):
     def content(message):
         text, files = ai.backends.exchange.split(message)
@@ -27,8 +27,8 @@ def ask(request, reply):
             given = message.get("native")
             asked = message.get("calls") or []
             text = message.get("content", "")
-            # A user's message that follows the tools' results, as one sent while they ran, goes in the same turn as
-            # them, since those are sent as the user's.
+            # Tool results are sent as a user's turn, so a user's message right after them, like one sent while the
+            # tools ran, joins that turn.
             if role == "user" and number and request.messages[number - 1]["role"] == "tool":
                 sent[-1]["parts"] += content(message)
             elif role == "tool":
@@ -47,7 +47,7 @@ def ask(request, reply):
                 and given
                 and (given["provider"], given["model"]) == (request.provider, request.model)
             ):
-                # Its thoughts' signatures are bytes, kept as base64 text, which only its JSON is read back from.
+                # Thought signatures are bytes kept as base64 text, which only parsing from JSON turns back into bytes.
                 answered = json.dumps({"role": "model", "parts": given["items"]})
                 sent.append(google.genai.types.Content.model_validate_json(answered))
             elif role == "assistant" and asked:
@@ -61,7 +61,7 @@ def ask(request, reply):
     config = {"system_instruction": request.instructions}
     if request.effort:
         config["thinking_config"] = {"thinking_level": request.effort}
-    # Its models can't search the web while they have tools of their own to call.
+    # Google's models can't search the web while they have function tools to call.
     if request.tools:
         declarations = [
             {"name": tool["name"], "description": tool["description"], "parameters_json_schema": tool["parameters"]}
@@ -71,7 +71,7 @@ def ask(request, reply):
     elif request.search:
         config["tools"] = [{"google_search": {}}]
     queries = []
-    # The titles of the pages it cites, by their addresses, which it gives apart from its text.
+    # The cited pages as {address: title}. The model gives them apart from its text.
     sources = {}
     usage = None
     parts = []
@@ -88,8 +88,8 @@ def ask(request, reply):
             candidate = chunk.candidates[0] if chunk.candidates else None
             if candidate is None:
                 continue
-            # Its searches are made before it writes, but they're only told of as it goes on, or once it's done, so
-            # they show where it has got to by then, and start no paragraph.
+            # Google searches before it writes, but reports the searches only while it writes or once it's done. So
+            # they show wherever the text has got to, and start no paragraph.
             grounding = candidate.grounding_metadata
             for query in (grounding.web_search_queries or []) if grounding else []:
                 if query not in queries:
@@ -125,7 +125,7 @@ def ask(request, reply):
     return reply.cited(sources)
 
 
-# Its API doesn't say which of its levels a model takes, so "default" sends none.
+# Google's API doesn't say which levels a model takes, so "default" sends none.
 EFFORTS = ["default", "minimal", "low", "medium", "high", "xhigh"]
 
 
@@ -135,11 +135,10 @@ def client(key, url):
 
 
 def models(client):
-    # Google lists models for images, speech, music, video and embeddings too, and pinned copies of others. Gemma's
-    # take no instructions, which every question is sent.
+    # Google also lists models for images, speech, music, video and embeddings, and pinned copies of others. Gemma
+    # models take no instructions, which every question is sent with.
     unusable = re.compile(r"image|veo|lyria|tts|audio|live|embed|aqa|robotics|computer-use|gemma|-\d{3}$")
-    # Google doesn't say when a model was made, so the newest are found by their version, like the 3.1 in
-    # gemini-3.1-pro.
+    # Google doesn't say when a model was made, so models are sorted by version, like the 3.1 in gemini-3.1-pro.
     version = re.compile(r"-(\d+(?:\.\d+)?)-")
     listed = sorted(
         client.models.list(),
@@ -151,7 +150,7 @@ def models(client):
         model = (info.name or "").removeprefix("models/")
         if "generateContent" not in (info.supported_actions or []) or unusable.search(model):
             continue
-        # Gemini 2.5 and older are given a budget of tokens to think with, not a level, so they're sent none.
+        # Gemini 2.5 and older take a thinking budget in tokens, not a level, so they get no efforts.
         levels = info.thinking and not re.match(r"gemini-[12]\.", model)
         models.append(
             {
@@ -198,7 +197,7 @@ VOICES = [
     "Zephyr",
     "Zubenelgenubi",
 ]
-# What it's asked with speech, to hear it.
+# The prompt sent with audio to transcribe it.
 TRANSCRIBING = (
     "Transcribe the speech in this audio exactly as it's said. Reply with only the transcript, or with nothing if no "
     "one speaks."

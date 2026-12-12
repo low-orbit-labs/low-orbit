@@ -5,8 +5,8 @@ class History(PySide6.QtCore.QObject):
     entries_changed = PySide6.QtCore.Signal()
     position_changed = PySide6.QtCore.Signal()
 
-    # Take back, if given, is asked for text that Up brings back before stepping into the entries, like a chat's messages
-    # still waiting to be sent; it gives "" for none.
+    # take_back, if given, returns text for Up to bring back before it steps into the entries, like a chat's messages
+    # still waiting to be sent, or "" if there's none.
     def __init__(self, parent=None, take_back=None):
         super().__init__(parent)
         self._take_back = take_back

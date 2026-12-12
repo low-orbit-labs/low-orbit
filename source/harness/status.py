@@ -11,24 +11,23 @@ import harness.transcript
 
 # Codicons' unlock, on the status bar while outside mode is on.
 OUTSIDE_ICON = "\ueb74"
-# Codicons' folder, on the status bar while folders are added, and close, which removes one.
+# Codicons' folder, on the status bar while folders are added, and Codicons' close, on the button that removes one.
 FOLDER_ICON = "\uea83"
 REMOVE_FOLDER = {"name": "remove_folder", "icon": "\uea76", "tip": "Remove"}
-# Octicons' git branch, as the terminal's git segment has, for the files the session changed as git has them.
+# Octicons' git branch, as on the terminal's git segment, for git's status of the files the session changed.
 GIT_ICON = "\uf418"
-# Codicons' source control, for the git segment's list's row that does what /git does.
+# Codicons' source control, for the row in the git segment's list that does what /git does.
 REVIEW_ICON = "\uea68"
 # Codicons' warning, for a sandbox that can't run, or is off.
 WARNING_ICON = ""
 
 
-# The harness's status bar: its saved sessions, whether commands are sandboxed, and the command running, on the left;
-# the model on the right.
+# The harness's status bar: the session's state on the left, and the model on the right.
 class Status(PySide6.QtCore.QObject):
     sessions_changed = PySide6.QtCore.Signal()
     left_changed = PySide6.QtCore.Signal()
     changes_changed = PySide6.QtCore.Signal()
-    # What's running changed, or a second passed while something is, for the lists of commands and subagents.
+    # What's running changed, or a second passed while something runs. The lists of commands and subagents follow it.
     running_changed = PySide6.QtCore.Signal()
     btw_changed = PySide6.QtCore.Signal()
 
@@ -50,8 +49,8 @@ class Status(PySide6.QtCore.QObject):
         sessions.changed.connect(self.sessions_changed)
         session.target_changed.connect(self.sessions_changed)
         session.btw_changed.connect(self.btw_changed)
-        # The files the session changed as git has them, like the terminal's git segment, but for those files only, and
-        # without the branch: the segment's text, and the files by how git has them, for its list.
+        # Git's status of the files the session changed, like the terminal's git segment but for those files only, and
+        # without the branch. _git is the segment's text, and _git_files is {group: [(code, path)]} for its list.
         self._git = ""
         self._git_files = {}
         self._git_running = False
@@ -69,19 +68,19 @@ class Status(PySide6.QtCore.QObject):
             segments.append(gui.status.segment(WARNING_ICON, "Not sandboxed", "red", "sandbox"))
         elif self._commands.unsandboxed:
             segments.append(gui.status.segment(WARNING_ICON, "", "red", "sandbox"))
-        # The folders added, with how many when there's more than one, since clicking it lists them.
+        # Added folders show as an icon, with a count when there's more than one, since clicking it lists them.
         if added := self._session.added:
             segments.append(
                 gui.status.segment(FOLDER_ICON, str(len(added)) if len(added) > 1 else "", "accent", "folders")
             )
-        # Only its icon, and how many there are when there's more than one, since clicking it lists them.
+        # The same for running commands.
         if running := self._commands.running:
             segments.append(
                 gui.status.segment(
                     harness.transcript.TERMINAL_ICON, str(len(running)) if len(running) > 1 else "", "green", "commands"
                 )
             )
-        # The same for subagents working, in yellow while one waits for you to allow a call.
+        # The same for working subagents, in yellow while one waits for the user to allow a call.
         if working := self._subagents.working:
             count = str(len(working)) if len(working) > 1 else ""
             style = "yellow" if any(subagent.waiting for subagent in working) else "cyan"
@@ -100,15 +99,15 @@ class Status(PySide6.QtCore.QObject):
     def right(self):
         return self._right
 
-    # The status bar asks every second, which the times in the lists of what's running follow.
+    # The status bar calls this every second, which keeps the times in the lists of what's running current.
     @PySide6.QtCore.Slot()
     def refresh(self):
         if self._commands.running or self._subagents.working:
             self.running_changed.emit()
         self._ask_git()
 
-    # Asks git how the session's files stand. It reads no repository the agent could have made, and runs no program a
-    # repository's settings name.
+    # Asks git for the status of the session's files. The options keep git from reading a repository the agent could
+    # have made, and from running a program that a repository's settings name.
     def _ask_git(self):
         def take(output):
             counts = dict.fromkeys(("=", "!", "+", "?"), 0)
@@ -150,7 +149,7 @@ class Status(PySide6.QtCore.QObject):
         process = PySide6.QtCore.QProcess(self)
         process.setWorkingDirectory(str(self._session.workspace))
 
-        # Neither is done once the tab has closed, which deletes the process with the status bar.
+        # Neither finish nor fail does anything once the tab has closed, which deletes the process with the status bar.
         def finish(code, status):
             if not shiboken6.isValid(process) or not shiboken6.isValid(self):
                 return
@@ -173,8 +172,8 @@ class Status(PySide6.QtCore.QObject):
         safe.append("--literal-pathspecs")
         process.start("git", [*safe, "status", "--porcelain=v2", "-z", "--untracked-files=all", "--", *paths])
 
-    # The files the session changed, grouped as git status groups them, for the git segment's list; one picked is put in
-    # the input, as an @ include. git gives paths from the repository's top, which may be above the workspace.
+    # The files the session changed, grouped as git status groups them, for the git segment's list. Picking one puts it
+    # in the input as an @ include. git gives paths from the repository's root, which may be above the workspace.
     @PySide6.QtCore.Property(list, notify=changes_changed)
     def changes(self):
         row = gui.status.row
@@ -189,7 +188,7 @@ class Status(PySide6.QtCore.QObject):
                 rows.append(row("item", path, code, styles[group], insert=f"@[{path}]" if " " in path else f"@{path}"))
         if not rows:
             return [row("note", "No changes", style="muted")]
-        # First, what /git does.
+        # The first row does what /git does.
         return [row("item", "Review and stage", REVIEW_ICON, "purple", review=True), *rows]
 
     # Opens the session's changes to review and stage, as /git does.
@@ -210,7 +209,7 @@ class Status(PySide6.QtCore.QObject):
             text = "Commands run in a sandbox."
         return [gui.status.row("note", text)]
 
-    # The folders added, each with a button that removes it.
+    # The added folders, each with a button that removes it.
     @PySide6.QtCore.Property(list, notify=left_changed)
     def folders(self):
         return [
@@ -225,8 +224,8 @@ class Status(PySide6.QtCore.QObject):
             for folder in self._session.added
         ]
 
-    # The commands running, each by the name the assistant gave it, or else as typed until it has, with a button that
-    # kills it.
+    # The running commands, each under the name the assistant gave it, or as typed until it has one, with a button
+    # that kills it.
     @PySide6.QtCore.Property(list, notify=running_changed)
     def commands(self):
         running = self._commands.running
@@ -245,8 +244,8 @@ class Status(PySide6.QtCore.QObject):
             rows.append(row)
         return rows
 
-    # The subagents working, each by its name, and marked while it waits for you, with a button that stops it; picked,
-    # one's transcript opens.
+    # The working subagents, each by its name, marked while it waits for the user, with a button that stops it.
+    # Picking one opens its transcript.
     @PySide6.QtCore.Property(list, notify=running_changed)
     def subagents(self):
         working = self._subagents.working

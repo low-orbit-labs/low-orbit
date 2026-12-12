@@ -2,14 +2,14 @@ import PySide6.QtCore
 
 import ai.llm
 
-# It's due once the last request reached this much of the model's context window, or of CONTEXT when its provider
-# doesn't say how big that is.
+# Compaction is due once the last request used this share of the model's context window, or of CONTEXT when the
+# provider doesn't say how big the window is.
 COMPACT_AT = 0.8
 CONTEXT = 128_000
 
 
-# Compacts a conversation: the assistant summarizes its turns, and those before the summary's are then sent only as its
-# text. The summary is kept as {text, turns}, with how many turns it covers.
+# Compacts a conversation: the assistant summarizes its turns, and the summary's text is then sent in place of the
+# turns it covers. The summary is kept as {text, turns}, where turns is how many it covers.
 class Compactor(PySide6.QtCore.QObject):
     finished = PySide6.QtCore.Signal()
     # How many turns it was compacting, and why it couldn't.
@@ -26,7 +26,7 @@ class Compactor(PySide6.QtCore.QObject):
         self._llm.tokens_changed.connect(self.tokens_changed)
         self.summary = None
         self._count = None
-        # How many turns there were when it last failed, so it isn't tried again before another.
+        # How many turns there were when it last failed, so it isn't tried again until there's another turn.
         self._failed = None
 
     @property
@@ -51,11 +51,12 @@ class Compactor(PySide6.QtCore.QObject):
     def saved(self, count):
         return self.summary if self.summary and self.covered <= count else None
 
-    # What the instructions end with once it's compacted, for a conversation called what, like chat.
+    # What the instructions end with once the conversation is compacted. what names the conversation, like "chat".
     def told(self, what):
         return f"\n\nThe {what} so far was compacted to this summary:\n\n{self.summary['text']}" if self.summary else ""
 
-    # Whether count turns, the last of which took tokens, are compacted by themselves before the next.
+    # Whether to compact automatically before the next turn. count is how many turns there are, and tokens is what the
+    # last one took.
     def due(self, count, tokens):
         limit = COMPACT_AT * (self._choice.context() or CONTEXT)
         return self._accounts.auto_compact and count > self.covered and tokens >= limit and count != self._failed
@@ -66,7 +67,7 @@ class Compactor(PySide6.QtCore.QObject):
         self._count = count
         self._llm.ask([{"role": "user", "content": "\n\n---\n\n".join([*before, *parts])}])
 
-    # Gives how many turns it was compacting.
+    # Returns how many turns it was compacting.
     def cancel(self):
         self._llm.cancel()
         count, self._count = self._count, None

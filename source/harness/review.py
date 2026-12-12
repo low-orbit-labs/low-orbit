@@ -10,11 +10,11 @@ import PySide6.QtCore
 import harness.diffs
 import harness.files
 
-# The names a review's conflicts are marked with, for what's current, what was before, and the session's.
+# The labels on a review's conflict markers: the current file, the file before, and the session's.
 LABELS = ["Current", "Before", "Session"]
 CONFLICT = re.compile(rb"^<<<<<<< ", re.MULTILINE)
-# git, as run on your repository: the session's paths are only paths, and nothing in the repository can make it run a
-# program to watch files.
+# git as run on the user's repository. The session's paths are taken literally, not as patterns, and the repository
+# can't make git run a program to watch files.
 GIT = ["git", "--literal-pathspecs", "-c", "core.fsmonitor=false", "-c", "safe.bareRepository=explicit"]
 
 
@@ -29,8 +29,8 @@ def git(folder, *arguments, given=None):
     )
 
 
-# Stages in folder's index each of paths as entries has it, a path's records as staged gives them, or unstages one it has
-# none for. Gives whether it could, as it can't while the index is busy.
+# Stages each of paths in folder's index as entries has it, in the form staged returns, and unstages a path that
+# entries lacks. Returns whether it could, which it can't while the index is busy.
 def restage(folder, paths, entries):
     removed = b"".join(os.fsencode(path) + b"\0" for path in paths if path not in entries)
     given = b"".join(entries[path] for path in paths if path in entries)
@@ -38,7 +38,7 @@ def restage(folder, paths, entries):
     return done and (not given or git(folder, "update-index", "-z", "--index-info", given=given).returncode == 0)
 
 
-# What a worktree has staged for each of paths, as git ls-files -s gives it, one record ending in NUL for each stage.
+# What a worktree has staged for each of paths, as {path: git ls-files -s records}, one record ending in NUL per stage.
 def staged(folder, paths):
     entries = {}
     for record in git(folder, "ls-files", "-s", "-z", "--", *paths).stdout.split(b"\0"):
@@ -48,7 +48,7 @@ def staged(folder, paths):
     return entries
 
 
-# Deletes a review worktree, and has the repository it's of forget it.
+# Deletes a review worktree and has its repository forget it.
 def drop(worktree):
     common = git(worktree, "rev-parse", "--path-format=absolute", "--git-common-dir")
     shutil.rmtree(worktree, ignore_errors=True)
@@ -63,15 +63,15 @@ def drop(worktree):
         )
 
 
-# Deletes the review worktrees in a session's folder, its subagents' too, as the session is deleted.
+# Deletes the review worktrees in a session's folder, its subagents' too, when the session is deleted.
 def forget(folder):
     for worktree in [*folder.glob("review/*/"), *folder.glob("subagents/*/review/*/")]:
         drop(worktree)
 
 
-# What's current, with what the session changed of it since base merged in, as (what it makes, whether it's clean): with
-# conflict markers where both changed the same lines; a file one side has and the other doesn't is merged as empty. A
-# file that isn't text can't be merged, so it's the session's, and not clean.
+# Merges the change from base to theirs into current. Returns (the result, whether it's clean), with conflict markers
+# where both changed the same lines. A file that one side lacks is merged as an empty one. A file that isn't text can't
+# be merged, so the result is theirs, and not clean.
 def merged(current, base, theirs):
     if current == theirs or base == theirs:
         return current, True
@@ -91,7 +91,7 @@ def merged(current, base, theirs):
     return done.stdout, done.returncode == 0
 
 
-# Whether a file still has the conflict markers merged gave it.
+# Whether a file still has the conflict markers that merged put in.
 def marked(held):
     return held is not None and CONFLICT.search(held) is not None
 
@@ -103,8 +103,8 @@ def read(path):
         return None
 
 
-# A session's changes to stage, in a worktree holding only the files it changed. Staging there stages in the repository,
-# and changes to its files and the workspace's follow each other. It's made again each time it's opened.
+# A worktree holding only the files a session changed, for the user to stage. Staging there stages in the repository,
+# and edits to its files and the workspace's follow each other. It's made again each time it's opened.
 class Review(PySide6.QtCore.QObject):
     def __init__(self, parent=None):
         super().__init__(parent)
@@ -129,11 +129,11 @@ class Review(PySide6.QtCore.QObject):
         if (app := PySide6.QtCore.QCoreApplication.instance()) is not None:
             app.aboutToQuit.connect(self.close)
 
-    # Makes the worktree in folder, the session's, for paths, relative to the workspace, that the session changed, from its
-    # changes, as its turns keep them, rebased onto what's current: each file starts as the repository has it staged, or
-    # as the workspace has it if it isn't, and what the session changed of it is merged in, with conflict markers where
-    # both changed the same lines. Gives its folder, or None if it can't be made. The one made before is made again. The
-    # workspace's files are reached only through files.
+    # Makes the worktree in folder, the session's, replacing any made before, for the paths the session changed, which
+    # are relative to the workspace. Each file starts as the repository has it staged, or as the workspace has it if it
+    # isn't staged. The session's changes, as its turns keep them, are then merged in, with conflict markers where both
+    # changed the same lines. Returns the worktree's folder, or None if it can't be made. The workspace's files are
+    # reached only through files.
     def make(self, folder, changes, workspace, paths, name, files):
         self.close()
         found = git(workspace, "rev-parse", "--show-toplevel", "--show-prefix")
@@ -147,7 +147,7 @@ class Review(PySide6.QtCore.QObject):
         for old in folder.glob("*/"):
             drop(old)
         git(root, "worktree", "prune")
-        # It starts from HEAD; in a repository with no commit yet, from an empty one, which no branch has.
+        # The worktree starts from HEAD or, in a repository with no commit yet, from an empty commit on no branch.
         base = os.fsdecode(git(root, "rev-parse", "--verify", "--quiet", "HEAD^{commit}").stdout).strip()
         if not base:
             empty = os.fsdecode(git(root, "hash-object", "-t", "tree", "-w", "--stdin", given=b"").stdout).strip()
@@ -158,8 +158,8 @@ class Review(PySide6.QtCore.QObject):
         folder.mkdir(parents=True, exist_ok=True)
         if not base or git(root, "worktree", "add", "--no-checkout", "--detach", str(worktree), base).returncode != 0:
             return None
-        # It has what its commit has, with every other file left out of its working tree, and git told not to look for
-        # them.
+        # Its index holds everything in its commit, but only the session's files are in its working tree. The others
+        # are marked skip-worktree, so git doesn't look for them.
         git(worktree, "read-tree", base)
         kept = {os.fsencode(path) for path in given}
         listed = git(worktree, "ls-files", "-z").stdout.split(b"\0")
@@ -181,8 +181,8 @@ class Review(PySide6.QtCore.QObject):
                 target.write_bytes(mine)
                 if os.access(workspace / path, os.X_OK):
                     target.chmod(0o755)
-            # What each side last held, and what a change in the worktree is carried to the workspace from: what it
-            # holds, or with conflicts, the session's, which the workspace has, until they're resolved.
+            # What each side last held, and the base that a worktree change is carried to the workspace from: the
+            # worktree's file or, until its conflicts are resolved, the session's version, which the workspace has.
             self._held[inner] = (mine, there, mine if clean else after.get(path))
         self._folder, self._root, self._workspace = worktree, root, workspace
         self._files, self._paths = list(paths), given
@@ -191,9 +191,9 @@ class Review(PySide6.QtCore.QObject):
         self._follower.start()
         return worktree
 
-    # Stages in the repository what changed in the worktree since last time, file by file, so what was staged elsewhere
-    # stays; but a file staged in the repository from outside since is left for _follow to take in, as the repository's
-    # staging wins. With the index busy, it's tried again soon.
+    # Stages in the repository what was staged in the worktree since last time, file by file, so what was staged
+    # elsewhere stays. A file staged in the repository from outside since then is left for _follow, because the
+    # repository's staging wins. If the index is busy, it tries again soon.
     def _stage(self):
         if self._folder is None:
             return
@@ -219,15 +219,15 @@ class Review(PySide6.QtCore.QObject):
         except harness.files.ToolError:
             return None
 
-    # Keeps the worktree following what's staged in the repository, and it and the workspace following each other: a
-    # change made on one side since they were last seen is merged into the other, but for one that would conflict there;
-    # changed on both, the workspace's is kept. One in a file that still has conflict markers isn't carried to the
+    # Keeps the worktree's staging in step with the repository's, and its files in step with the workspace's. A change
+    # made on one side since the last look is merged into the other, unless it would conflict there. If both sides
+    # changed, the workspace's change wins. A worktree file that still has conflict markers isn't carried to the
     # workspace until they're resolved.
     def _follow(self):
         if self._folder is None:
             return
-        # What's staged of a file in the repository from outside is staged the same in the worktree, as staged there
-        # already, so neither undoes the other's.
+        # A file staged in the repository from outside is staged the same way in the worktree, and recorded as already
+        # staged there, so neither side undoes the other's staging.
         theirs = staged(self._root, self._paths)
         outside = [path for path in self._paths if theirs.get(path) != self._repository.get(path)]
         if outside and restage(self._folder, outside, theirs):
@@ -261,7 +261,7 @@ class Review(PySide6.QtCore.QObject):
                 continue
             self._held[inner] = (here, there, carried)
 
-    # Stops following and staging; the worktree is kept, in the session's folder, until the session is deleted.
+    # Stops following and staging. The worktree stays in the session's folder until the session is deleted.
     def close(self):
         self._timer.stop()
         self._follower.stop()

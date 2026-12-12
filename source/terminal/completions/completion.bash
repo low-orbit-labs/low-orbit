@@ -1,11 +1,11 @@
 # Turns a hidden bash into one that reports how it would complete a command line, for the app's tab completion.
 # It's sourced after the user's own startup files, so their completion settings apply.
 #
-# A request comes on the file descriptor LOW_ORBIT_REQUESTS names, ending with a NUL: its number, the directory, a match
-# to pick or nothing, then the command line up to the cursor. The answer is as zsh's completion.zsh gives it.
+# A request comes on the file descriptor that LOW_ORBIT_REQUESTS names, ending with a NUL: its number, the directory, a
+# match to pick or nothing, then the command line up to the cursor. The answer has the format completion.zsh describes.
 #
-# Readline can't be asked for its matches, so this does what it does: it splits the line into COMP_WORDS, runs the
-# command's completion, and inserts the matches, quoted when they're file names.
+# Readline can't be asked for its matches, so this script does what readline does: it splits the line into COMP_WORDS,
+# runs the command's completion, and inserts the matches, quoting file names.
 
 unset HISTFILE
 declare -F _comp_initialize > /dev/null || declare -F _init_completion > /dev/null ||
@@ -13,7 +13,7 @@ declare -F _comp_initialize > /dev/null || declare -F _init_completion > /dev/nu
         [[ -r $_low_orbit_script ]] && source "$_low_orbit_script" && break
     done
 
-# Completion functions set options like nospace with compopt, which works only while readline completes: note them.
+# compopt works only while readline completes, so this notes the options that completion functions set, like nospace.
 compopt() {
     local -a arguments=("$@")
     local i
@@ -30,7 +30,7 @@ compopt() {
     return 0
 }
 
-# While readline completes, compgen takes the quotes out of a file name it's given, as bash-completion counts on.
+# bash-completion counts on compgen unquoting a file name it's given, which it does only while readline completes.
 compgen() {
     local -a arguments=("$@")
     local i file=0
@@ -65,7 +65,7 @@ _low_orbit_dequote() {
     done
 }
 
-# Quotes a file name, for inside the quote that's open, if one is.
+# Quotes a file name, to go inside the open quote if there is one.
 _low_orbit_quote() {
     local text=$1 quote=$2
     if [[ $quote == "'" ]]; then
@@ -87,8 +87,8 @@ _low_orbit_quote() {
 _low_orbit_complete() {
     local line=$1 pick=$2 breaks=${COMP_WORDBREAKS//[\"\' $'\t\n']/}
     local quote= c i start=0 command=0 word= group=0
-    # The command starts after the last separator, and the word to complete after the last break. Readline's word starts
-    # after a quote that's open, as $2 shows, but a file name replaces the whole word.
+    # The command starts after the last separator, and the word to complete after the last break. Readline's word, which
+    # completion functions get as $2, starts after an open quote, but a file name replaces the whole word.
     local readline=0
     for ((i = 0; i < ${#line}; i++)); do
         c=${line:i:1}
@@ -109,7 +109,7 @@ _low_orbit_complete() {
     local raw=${line:start} open=$quote current=${line:command} text=${line:start}
     [[ -n $open ]] && text=${line:readline}
     current=${current#"${current%%[![:space:]]*}"}
-    # COMP_WORDS as bash makes them: split at blanks, which go, and at the other breaks, which are words of their own.
+    # COMP_WORDS as bash makes them: split at blanks, which are dropped, and at the other breaks, which become words.
     local -a words=()
     quote=
     for ((i = 0; i < ${#current}; i++)); do
@@ -156,7 +156,7 @@ _low_orbit_complete() {
         _low_orbit_dequote "${words[0]}"
         name=$REPLY
         prev=${words[COMP_CWORD - 1]}
-        # The default completion, which loads the command's own, returns 124 for it to be looked up again.
+        # The default completion loads the command's own, then returns 124 to have it looked up again.
         for tries in 1 2 3; do
             spec=() actions=() function= program=
             _low_orbit_options=" "
@@ -242,7 +242,7 @@ _low_orbit_complete() {
         [[ -n $open ]] && from=$readline
         REPLY=$insert
     fi
-    # One match is done: its quote closes, then a folder gets a slash, and anything else a space.
+    # A single match is complete: its quote closes, then a folder gets a slash and anything else a space.
     if ((${#replies[@]} == 1)); then
         REPLY+=$open
         if ((files)) && [[ -d ${insert/#\~\//$HOME/} ]]; then
@@ -254,8 +254,8 @@ _low_orbit_complete() {
     REPLY=${line:0:from}$REPLY
 }
 
-# On Windows, bash can't be passed a file descriptor, and what it prints is drawn again by a console: it connects to the
-# port LOW_ORBIT_PORT names instead, which requests come from and answers go to, the first of them the token it was given.
+# On Windows bash can't be passed a file descriptor, and a console redraws what it prints. So it connects to the port
+# that LOW_ORBIT_PORT names, for both requests and answers. Its first answer is the token it was given.
 _low_orbit_answers=1
 if [[ -n $LOW_ORBIT_PORT ]]; then
     exec {LOW_ORBIT_REQUESTS}<> "/dev/tcp/127.0.0.1/$LOW_ORBIT_PORT" || exit
@@ -271,7 +271,7 @@ while IFS= read -r -d '' -u "$LOW_ORBIT_REQUESTS" _low_orbit_request; do
     _low_orbit_complete "${_low_orbit_request#*$'\n'}" "${_low_orbit_request%%$'\n'*}"
     _low_orbit_shown=
     ((${#LOW_ORBIT_SHOWN[@]})) && printf -v _low_orbit_shown '\x1e%s\x1f' "${LOW_ORBIT_SHOWN[@]}"
-    # All at once, as a connection holds back the rest of an answer that comes in parts.
+    # The answer is written all at once, since a connection holds back the rest of one that comes in parts.
     printf '\x02%s\x1f%s\x1f%s\x03' "$_low_orbit_number" "$REPLY" "$_low_orbit_shown" >&"$_low_orbit_answers"
 done
 exit

@@ -4,15 +4,15 @@ import json
 import re
 
 
-# What a model is asked, for one answer. Messages are {role, content}, a user's with attachments too, each {name, type,
-# data}; with tools, each {name, description, parameters}, an assistant's has calls, each {id, name, arguments},
-# followed by {role: "tool", results}, each {id, name, content, failed}. The answer ends early once stopped() is true. A
-# search calls searched(query, False) as it starts and searched(query, True) when it ends; an answer cut at its length
-# limit calls truncated(). A model's choice fills in who is asked, and the asker the rest.
+# One request to a model. Messages are {role, content}. A user's may have attachments, each {name, type, data}. Tools
+# are each {name, description, parameters}. An assistant's message that calls them has calls, each {id, name,
+# arguments}, and is followed by {role: "tool", results}, each result {id, name, content, failed}. The answer ends
+# early once stopped() is true. A search calls searched(query, False) when it starts and searched(query, True) when it
+# ends. An answer cut at its length limit calls truncated(). A Choice fills in who is asked, and the asker the rest.
 @dataclasses.dataclass
 class Request:
     provider: str
-    # Who answers, as its errors name it.
+    # Who answers, as error messages name it.
     source: str
     client: object
     model: str
@@ -29,9 +29,9 @@ class Request:
     truncated: object = None
 
 
-# What has come of an answer: its text, in pieces, each given to show as it comes; the tools it calls, each {id, name,
-# arguments}, arguments None if they weren't valid JSON; and the provider's own answer, {provider, model, items}, which
-# is sent back to the same model so it keeps its thinking.
+# An answer as it arrives. Its text comes in pieces, each passed to show. calls are the tools it calls, each {id, name,
+# arguments}, with arguments None if they weren't valid JSON. native is the provider's own form of the answer,
+# {provider, model, items}, which is sent back to the same model so it keeps its thinking.
 class Reply:
     def __init__(self, show):
         self._show = show
@@ -51,7 +51,7 @@ class Reply:
     def text(self):
         return "".join(self.pieces)
 
-    # The text, with the pages it cites listed at the end, from their titles by their addresses.
+    # The text with the cited pages listed at the end. sources is {address: title}.
     def cited(self, sources):
         if not sources:
             return self.text()
@@ -63,8 +63,8 @@ class Reply:
         return self.text().rstrip() + "\n\n**Sources**\n\n" + "\n".join(links)
 
 
-# A message's text, with its text files in it, each in a tag with its name, and its other files, like images and PDFs,
-# which each API takes as parts of their own.
+# A message's text and its files. Text files go into the text, each in a tag with its name. Other files, like images
+# and PDFs, are given apart, since each API takes them as parts of their own.
 def split(message):
     files = message.get("attachments") or []
     texts = [

@@ -25,11 +25,10 @@ import gui.voice
 import places
 
 
-# Runs an app. Its folder holds its own QML: Start.qml, and optionally StatusPopups.qml, Popups.qml, AISection.qml, AIModels.qml
-# and SettingsSection.qml. Tab keys are its keybindings that open a tab with a target, each as (label, default keys, target)
-# by its action, and popup keys those that open or close a status bar popup, each as (label, default keys, popup). Setup is called with the settings and accounts before any tab opens, and quitting with the tabs'
-# sessions as the app quits. Command keys are the default keys of its meta-commands that have any, like the chat's /read,
-# by name.
+# Runs an app. folder holds the app's QML: Start.qml, and optionally the other parts listed below. tab_keys are the
+# keybindings that open a tab, as {action: (label, default keys, target)}, and popup_keys those that open or close a
+# status bar popup, as {action: (label, default keys, popup)}. command_keys gives meta-commands default keys, as
+# {name: keys}. setup(settings, accounts) is called before any tab opens, and quitting(sessions) as the app quits.
 def run(
     name,
     app_id,
@@ -44,7 +43,7 @@ def run(
     setup=None,
     quitting=None,
 ):
-    # The app reads its own command line, so Qt isn't given it to read options from, like a folder named -reverse.
+    # Qt gets none of the command line, or it would read its own options from it, like from a folder named -reverse.
     app = PySide6.QtGui.QGuiApplication(sys.argv[:1])
     app.setApplicationName(name)
     app.setDesktopFileName(f"low-orbit-{app_id}")
@@ -90,7 +89,7 @@ def run(
         setup(settings, accounts)
 
     gui.commands.COMMANDS.update(commands or {})
-    # Every meta-command can be bound to keys but /close, which Close tab does.
+    # Every meta-command can be bound to keys except /close, which the Close tab keybinding covers.
     command_keys = command_keys or {}
     bound = {
         f"commands.{name}": (f"/{name}", command_keys.get(name, ""))

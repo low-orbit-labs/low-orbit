@@ -15,11 +15,12 @@ import shell.process
 if sys.platform == "win32":
     import psutil
 
-# The shell integration, which zsh starts from: it marks where each command's output starts and ends, and the folder.
+# The integration zsh starts from. It marks where each command's output starts and ends, and reports zsh's folder.
 INTEGRATION = pathlib.Path(__file__).parent / "rc" / "zsh"
 
 
-# The environment that starts zsh from the integration, which loads the user's own startup files from where they were.
+# The environment that starts zsh from the integration. LOW_ORBIT_ZDOTDIR tells the integration where the user's own
+# startup files are.
 def environment():
     return os.environ | {
         "TERM": "xterm-256color",
@@ -28,14 +29,14 @@ def environment():
     }
 
 
-# A shell's name, by its program: zsh, bash or fish, which each have an integration in rc/<name>.
+# A shell's name from its program: zsh, bash or fish. Each has an integration in rc/<name>.
 def kind(program):
     name = pathlib.Path(program).name
     return name.lower().removesuffix(".exe") if sys.platform == "win32" else name
 
 
-# The shell run unless another is set: zsh, or on Windows, which has none, the bash that Git comes with. The bash on
-# its PATH may be the one that starts Linux instead.
+# The default shell: zsh, or on Windows, which has none, the bash that comes with Git. The bash on Windows' PATH may be
+# the one that starts Linux instead.
 def default():
     if sys.platform != "win32":
         return "zsh"
@@ -67,25 +68,25 @@ class Shell(PySide6.QtCore.QObject):
     finished = PySide6.QtCore.Signal(int)
     moved = PySide6.QtCore.Signal(str)
     exited = PySide6.QtCore.Signal()
-    # The machine zsh went to, as user@host, by /ssh's command, or "" once it's back on this one.
+    # The machine /ssh took the shell to, as user@host, or "" once it's back on this one.
     remote_changed = PySide6.QtCore.Signal(str)
 
-    # Wrap, if it's given, turns zsh's command line into the one that starts it, like a sandbox's.
+    # wrap, if given, turns the shell's command line into the one that starts it, like a sandbox's.
     def __init__(self, directory, parent=None, wrap=None, program=None):
         super().__init__(parent)
         command, variables = startup(program or default())
         command = wrap(command) if wrap is not None else command
         self._process = shell.process.Process.spawn(command, cwd=directory, env=variables)
-        # zsh's own process group, which is in the foreground at its prompt; None until its first, since the process
-        # started may only wrap zsh, like a sandbox does, and isn't to be interrupted.
+        # The shell's own process group, which is in the foreground at its prompt. None until the first prompt, because
+        # the process started may only wrap the shell, like a sandbox, and mustn't be interrupted.
         self._group = None
         self._remote = ""
-        # What it printed before its first prompt, the last of it, like why a login over ssh failed.
+        # The last of what it printed before its first prompt, like why a login over ssh failed.
         self.before = b""
         self._prompted = False
         self._running = False
         self._unread = b""
-        # Commands wait until zsh is at its prompt: one typed while another runs would be echoed into its output.
+        # Commands wait until the shell is at its prompt. One typed while another runs would be echoed into its output.
         self._commands = collections.deque()
         self._at_prompt = False
         # The command sent that hasn't ended yet, or None.
@@ -103,13 +104,13 @@ class Shell(PySide6.QtCore.QObject):
         if self._at_prompt and self._commands:
             self._at_prompt = False
             self._sent = self._commands.popleft()
-            # Sent as a paste, so zsh takes a command of several lines as one.
+            # Sent as a paste, so the shell takes a command of several lines as one.
             self.write(f"\x1b[200~{self._sent}\x1b[201~\r")
 
     def write(self, text):
         self._process.write(text.encode())
 
-    # On Windows, the processes the shell started. Git's bash.exe only starts the real one, which isn't among them.
+    # On Windows, the processes the shell started. Git's bash.exe only starts the real bash, which isn't counted.
     def _started(self):
         try:
             first = psutil.Process(self._process.pid)
@@ -127,7 +128,7 @@ class Shell(PySide6.QtCore.QObject):
         if self._remote:
             self.write("\x03")
             return
-        # Windows has no jobs to signal: Ctrl+C interrupts the shell, and what the command started is ended.
+        # Windows has no jobs to signal. Ctrl+C interrupts the shell, and the processes the command started are killed.
         if sys.platform == "win32":
             started = self._started() if self._running else []
             self.write("\x03")
@@ -139,7 +140,7 @@ class Shell(PySide6.QtCore.QObject):
             return
         try:
             group = os.tcgetpgrp(self._process.fd)
-            # zsh itself is in the foreground when it runs a command of its own, like a loop, and an interrupt stops it.
+            # The shell itself is in the foreground when it runs its own command, like a loop. An interrupt stops it.
             if group != self._group:
                 # Signal 0 only checks that the job can be signaled.
                 os.killpg(group, 0)
@@ -148,7 +149,7 @@ class Shell(PySide6.QtCore.QObject):
             return
         except OSError:
             return
-        # zsh is interrupted first, so it can't start the line's next command once this one is killed.
+        # The shell is interrupted first, so it can't start the line's next command once this one is killed.
         os.killpg(self._group, signal.SIGINT)
         if group != self._group:
             try:
@@ -169,8 +170,8 @@ class Shell(PySide6.QtCore.QObject):
             pids = [int(name) for name in os.listdir("/proc") if name.isdigit()]
         except OSError:
             return []
-        # zsh itself is in the foreground when it runs a command of its own, like a loop. On another machine, only ssh
-        # is to be seen.
+        # The shell itself is in the foreground when it runs a command of its own, like a loop. On another machine,
+        # only ssh would be seen.
         if self._group is None or group == self._group or self._remote:
             return []
         programs = []
@@ -237,8 +238,8 @@ class Shell(PySide6.QtCore.QObject):
                     self._running = True
                     self.started.emit()
             else:
-                # zsh is at its prompt, which it also marks once when it starts. The mark names the machine only when
-                # it's another; the first from there ends /ssh's command, which did all it was meant to.
+                # The shell is at its prompt. It also sends this mark once when it starts. The mark names the machine
+                # only when it's another one, and the first mark from there ends /ssh's command with status 0.
                 status = int(mark[1])
                 remote = os.fsdecode(mark[2] or b"")
                 if remote != self._remote:
@@ -246,8 +247,8 @@ class Shell(PySide6.QtCore.QObject):
                     self._remote = remote
                     self.remote_changed.emit(remote)
                 # A command with nothing to run, like one that's all comments or can't be parsed, ends without
-                # having started, so it's started here. The status is then the one before's, unless it couldn't be
-                # parsed, so one that's all comments, or blank, is given none.
+                # having started, so it's started here. The shell then repeats the previous command's status, unless
+                # this one couldn't be parsed, so a blank or all-comments command gets 0.
                 if self._sent is not None and not self._running:
                     self._running = True
                     self.started.emit()

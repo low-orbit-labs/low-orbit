@@ -17,8 +17,8 @@ import PySide6.QtCore
 import PySide6.QtGui
 import PySide6.QtSvg
 
-# Each app's title and command, the files and folders it has besides those every app has, by where they are in source and where
-# they go, and the license texts in licenses of what it has from others, for its notices.
+# Each app's title, command, own data files and own data folders, both as {path in source: path in the app}, and the
+# license texts in licenses for what it includes from others.
 APPS = {
     "terminal": (
         "Low-Orbit Terminal",
@@ -36,8 +36,8 @@ APPS = {
         [],
     ),
 }
-# The packages whose data files an app needs besides those every app has: the chat's Kokoro has its settings in its
-# own, and reads text with the eSpeak NG that espeakng_loader has.
+# Packages whose data files an app also needs: Kokoro's settings are in kokoro_onnx, and the eSpeak NG it reads text
+# with is in espeakng_loader.
 PACKAGE_DATA = {"chat": ["kokoro_onnx", "espeakng_loader"]}
 # Which of fetch.py's groups of files each app comes with, besides the fonts every app has.
 APP_MODELS = {"terminal": ["whisper"], "chat": ["whisper", "kokoro"], "harness": ["whisper"]}
@@ -55,22 +55,21 @@ FETCHED_NOTICES = {
     "whisper": ["Whisper-MIT.txt"],
     "kokoro": ["Kokoro-Apache-2.0.txt"],
 }
-# Where the source is. The notices point to it as it was at the commit an installer was built from.
+# Where the source is. The notices link to the commit the installer was built from.
 REPOSITORY = "https://gitlab.com/dustin_lee/low-orbit"
-# License texts in licenses that packages don't come with, by package: espeakng-loader's own and that of eSpeak NG, which
-# it includes, latex2mathml's own, the font's ziamath draws with, and that of whisper.cpp, which pywhispercpp is built
-# with.
+# License texts in licenses that a package doesn't ship itself: its own, or that of something it bundles, like eSpeak
+# NG, ziamath's font and whisper.cpp.
 PACKAGE_NOTICES = {
     "espeakng-loader": ["espeakng-loader-MIT.txt", "espeak-ng-GPL.txt"],
     "latex2mathml": ["latex2mathml-MIT.txt"],
     "pywhispercpp": ["whisper.cpp-MIT.txt"],
     "ziamath": ["STIXTwoMath-OFL.txt"],
 }
-# Qt's packages, which come with no license texts. Qt has a part of its own in the notices.
+# Qt's packages, which come with no license texts. The notices give Qt a section of its own instead.
 QT = {"pyside6", "pyside6-addons", "pyside6-essentials", "pyside6-pdf", "pyside6-webengine", "shiboken6"}
 
 
-# Builds the app named on the command line as an installer in build: a script that unpacks itself, or on Windows a
+# Builds an installer in build for the app named on the command line: a self-extracting script, or on Windows a
 # program made with Inno Setup.
 def main():
     parser = argparse.ArgumentParser()
@@ -100,7 +99,7 @@ def main():
                 "The installer is made with Inno Setup, which is not installed: winget install JRSoftware.InnoSetup"
             )
 
-        # The exe's and the installer's icon, from the app's at the sizes Windows shows icons at.
+        # The .ico for the exe and the installer, drawn from the app's SVG at the sizes Windows uses.
         renderer = PySide6.QtSvg.QSvgRenderer(str(project / "assets" / app / "icon.svg"))
         images = []
         for size in (16, 24, 32, 48, 64, 256):
@@ -136,20 +135,20 @@ def main():
             "--standalone",
             "--assume-yes-for-downloads",
             "--enable-plugin=pyside6",
-            # On Windows, it's a window with no console behind it.
+            # On Windows, the app opens no console behind its window.
             *(["--windows-console-mode=disable", f"--windows-icon-from-ico={icon}"] if sys.platform == "win32" else []),
-            # Sound is played and heard through multimedia, and the system's voice speaks through texttospeech.
+            # multimedia plays and records sound, and texttospeech speaks with the system's voice.
             "--include-qt-plugins=qml,multimedia,texttospeech",
             "--noinclude-custom-mode=anthropic:bytecode",
             "--noinclude-custom-mode=openai:bytecode",
             "--noinclude-custom-mode=google.genai:bytecode",
             "--noinclude-custom-mode=pydantic:bytecode",
-            # Pygments imports a language's lexer only once it's named, which Nuitka can't follow.
+            # Pygments imports a lexer by name at run time, which Nuitka can't follow.
             "--include-package=pygments.lexers",
             "--noinclude-custom-mode=pygments:bytecode",
             # The font and symbols that LaTeX is typeset with.
             "--include-package-data=ziamath",
-            # It finds its font through ziamath.fonts, which it imports by name, which Nuitka can't follow.
+            # ziamath imports ziamath.fonts by name to find its font, which Nuitka can't follow.
             "--include-package=ziamath",
             "--include-package-data=latex2mathml",
             *(f"--include-package-data={package}" for package in PACKAGE_DATA.get(app, [])),
@@ -169,8 +168,8 @@ def main():
         cwd=project,
     )
 
-    # The notices of everything in the installer that's from others, as Nuitka reported including it: Python's, Qt's,
-    # each package's and each system library's license texts, and those in licenses.
+    # The license texts for everything from others that Nuitka reported including: Python, Qt, each package and each
+    # system library, plus those in licenses.
     def notices():
         def normal(name):
             return re.sub(r"[-_.]+", "-", name).lower()
@@ -179,7 +178,7 @@ def main():
             rule = "=" * 120
             return f"{rule}\n{heading}\n{rule}\n\n" + "\n\n".join(text.strip("\n") for text in texts) + "\n"
 
-        # Which of the system's packages a library came in.
+        # The system package a library came from.
         def system_package(path):
             candidates = []
             for candidate in (str(path), str(path.resolve())):
@@ -193,7 +192,7 @@ def main():
             sys.exit(f"No package has {path}, so its license isn't known.")
 
         root = xml.etree.ElementTree.parse(report).getroot()
-        # Nuitka reports paths from these places with their names in place of them.
+        # Nuitka's report writes these names in place of the folders they stand for.
         places = {
             "${sys.real_prefix}": sys.base_prefix,
             "${sys.prefix}": sys.prefix,
@@ -205,7 +204,7 @@ def main():
             for file in distribution.files or []:
                 owners[pathlib.Path(str(distribution.locate_file(file))).resolve()] = normal(distribution.name)
         python = [pathlib.Path(sysconfig.get_path(name)).resolve() for name in ("stdlib", "platstdlib")]
-        # On Windows, Python's own libraries are beside it, and Microsoft's are there or in Windows' own folder.
+        # On Windows, Python's own libraries are beside python.exe, and Microsoft's are there or in the Windows folder.
         if sys.platform == "win32":
             python += [pathlib.Path(sys.base_prefix).resolve(), pathlib.Path(os.environ["SystemRoot"]).resolve()]
         packages = {normal(n) for module in root.iter("module") for n in module.get("distribution", "").split(",") if n}
@@ -251,7 +250,7 @@ def main():
             "from others, each under its own license.",
             120,
         )
-        # Python's license is among its library's files, or on Windows beside them.
+        # Python's license is in its standard library's folder, or on Windows in Python's own folder.
         python_license = pathlib.Path(sysconfig.get_path("stdlib")) / "LICENSE.txt"
         if not python_license.exists():
             python_license = pathlib.Path(sys.base_prefix) / "LICENSE.txt"
@@ -282,7 +281,8 @@ def main():
             )
         for package in sorted(packages - QT):
             distribution = importlib.metadata.distribution(package)
-            # They're in its dist-info folder, or for some, like onnxruntime, at the top of its own.
+            # A package's license texts are in its dist-info folder or, for some like onnxruntime, at the top of its
+            # own folder.
             texts = [
                 pathlib.Path(str(distribution.locate_file(file))).read_text(encoding="utf-8", errors="replace")
                 for file in sorted(distribution.files or [], key=str)
@@ -295,7 +295,7 @@ def main():
             version = distribution.version
             heading = f"{distribution.name} {version}, whose source is at https://pypi.org/project/{package}/{version}/"
             parts.append(section(heading, texts))
-        # The system's copyright files point to the texts of common licenses, which come after them.
+        # System copyright files refer to common licenses by path, so those texts are added after them.
         common = set()
         for package in sorted(systems):
             version = subprocess.run(

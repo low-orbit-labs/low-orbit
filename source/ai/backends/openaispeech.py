@@ -1,6 +1,6 @@
 import ai.backends.wav
 
-# OpenAI's audio API, which a custom server may have too: its voices, as OpenAI named them.
+# The voices of OpenAI's audio API, which a custom server may have too.
 VOICES = [
     "alloy",
     "ash",

@@ -3,8 +3,8 @@ import QtQuick.Dialogs
 import QtQuick.Layouts
 import gui
 
-// Once every tab is closed: a new one, in the home folder or one you pick. With the keyboard, the home folder is picked
-// at first, and the arrows go between the two.
+// Shown once every tab is closed. It opens a new tab in the home folder or in a folder the user picks. Open Home has
+// the focus at first, and the arrow keys move between the two buttons.
 Item {
     id: start
     // An empty folder is the home folder.

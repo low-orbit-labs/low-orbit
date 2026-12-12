@@ -9,8 +9,8 @@ import urllib.parse
 
 import shell.shell
 
-# Each machine's login, as the socket that every tab on it shares, so only the first asks for a password. It lasts
-# this many seconds after the last tab on the machine closes.
+# The folder of sockets, one for each machine's login. Every tab on a machine shares its login, so only the first asks
+# for a password. A login lasts PERSIST seconds after the last tab on its machine closes.
 if "XDG_RUNTIME_DIR" in os.environ:
     SOCKETS = pathlib.Path(os.environ["XDG_RUNTIME_DIR"]) / "low-orbit" / "ssh"
 elif sys.platform == "win32":
@@ -26,7 +26,7 @@ def options():
     if sys.platform == "win32":
         raise OSError("Logging in to another machine isn't supported on Windows yet.")
     SOCKETS.mkdir(mode=0o700, parents=True, exist_ok=True)
-    # Another user's folder, as one could make in /tmp, would let them use the logins.
+    # Another user could make this folder first, as in /tmp, and then use the logins.
     if SOCKETS.stat().st_uid != os.getuid():
         raise PermissionError(f"{SOCKETS} isn't yours")
     chosen = {
@@ -39,8 +39,8 @@ def options():
     return [f"-o{key}={value}" for key, value in chosen.items()]
 
 
-# A script for sh that starts zsh with the integration, which it writes to a folder that goes once zsh has read it.
-# Confine is bubblewrap's arguments, to start zsh sandboxed.
+# A script for sh that starts zsh with the integration. It writes the integration to a temporary folder, which is
+# deleted once zsh has read it. confine is bubblewrap's arguments, to start zsh sandboxed.
 def bootstrap(folder=None, confine=None):
     names = (".zshenv", ".zprofile", ".zshrc")
     missing = "zsh isn't installed on $(hostname), and it's needed there."
@@ -53,8 +53,8 @@ def bootstrap(folder=None, confine=None):
     if confine is None:
         lines.append("LOW_ORBIT_ZDOTDIR=${ZDOTDIR-} ZDOTDIR=$d LOW_ORBIT_REMOTE=$d exec zsh -il < /dev/tty")
         return "\n".join(lines) + "\n"
-    # The sandbox is given the integration as open files, numbered from 3, which it copies into its own /tmp, so
-    # they're gone from the machine before it starts.
+    # The sandbox gets the integration as open files, numbered from 3, and copies them into its own /tmp, so the
+    # temporary folder is deleted before the sandbox starts.
     inside = "/tmp/low-orbit"
     numbered = list(enumerate(names, 3))
     sandbox = ["bwrap", *confine, "--dir", inside]
@@ -73,22 +73,22 @@ def bootstrap(folder=None, confine=None):
     sandbox += ["--chdir", str(folder), "--", "zsh", "-il"]
     lines.append("exec " + " ".join(f'{number}< "$d/{name}"' for number, name in numbered))
     lines.append('rm -rf -- "$d"')
-    # Its home is empty, so the user's login settings, like PATH from their .zprofile, are read before it, by a zsh
-    # that then starts it.
+    # The sandbox's home is empty, so a zsh outside it first reads the user's login settings, like PATH from their
+    # .zprofile, and then starts the sandbox.
     lines.append(f"exec zsh -lc 'exec \"$@\"' zsh {shlex.join(sandbox)} < /dev/tty")
     return "\n".join(lines) + "\n"
 
 
-# A command for whatever shell the machine has that runs script with sh: printf's octal escapes mean the same in all.
-# Piped, sh's input stays the terminal's.
+# A command that runs script with sh, for whatever shell the machine has: printf's octal escapes mean the same in all.
+# Piped, sh reads the script from its input. Not piped, its input stays free for data.
 def remote(script, arguments=(), piped=True):
     script = (f"set -- {shlex.join(arguments)}\n" if arguments else "") + script
     octal = "".join(f"\\{byte:03o}" for byte in script.encode())
     return f"printf '{octal}' | sh" if piped else f"sh -c \"$(printf '{octal}')\""
 
 
-# What ssh is given in place of asking for a password: the password the login box was given, once, from a file that
-# goes as it's read.
+# ssh runs this instead of asking for a password. It prints the password the login box was given, once, from a file
+# that it then deletes.
 ASKPASS = """#!/bin/sh
 [ -f "$LOW_ORBIT_PASSWORD" ] || exit 1
 cat -- "$LOW_ORBIT_PASSWORD"
@@ -96,8 +96,8 @@ rm -f -- "$LOW_ORBIT_PASSWORD"
 """
 
 
-# The command line that logs in and starts zsh there, and the password's file, for the caller to delete. It never waits
-# to be answered: without a password, only keys work.
+# The command line that logs in and starts zsh there, and the password's file, for the caller to delete. ssh never
+# waits for an answer: without a password, only keys work.
 def login(arguments, password=""):
     shared = options()
     words = ["ssh", "-tt", "-oStrictHostKeyChecking=accept-new", "-oConnectTimeout=20"]
@@ -123,8 +123,8 @@ def asked_for(password):
     return given, secret
 
 
-# ssh's arguments for a login box's user and server, which may end with :port; or ValueError saying why it can't log in
-# with them.
+# ssh's arguments for a login box's user and server. The server may end with :port. Raises ValueError saying why it
+# can't log in with them.
 def arguments(user, server):
     user, server = user.strip(), server.strip()
     host, _, port = server.rpartition(":")
@@ -138,14 +138,14 @@ def arguments(user, server):
     return [*(["-p", port] if port else []), f"{user}@{host}" if user else host]
 
 
-# A login box's user and server for ssh's arguments, as arguments takes them.
+# The reverse of arguments: a login box's user and server from ssh's arguments.
 def fields(arguments):
     user, _, host = arguments[-1].rpartition("@")
     port = next((arguments[index + 1] for index in range(len(arguments) - 1) if arguments[index] == "-p"), None)
     return user, host + (f":{port}" if port else "")
 
 
-# The machines logged in to, as ssh's arguments, kept each in a file named for them, while their logins last.
+# Remembers a machine logged in to, for connections to find: its ssh arguments go in a file named by their hash.
 def remember(arguments):
     folder = SOCKETS / "connections"
     folder.mkdir(mode=0o700, parents=True, exist_ok=True)
@@ -171,7 +171,7 @@ def connections():
     return found
 
 
-# How ssh's arguments are shown, as their destination, with the port if it's given, like me@box:2222.
+# ssh's arguments as the user sees them: the destination, with the port if there is one, like me@box:2222.
 def shown(arguments):
     port = next((arguments[index + 1] for index in range(len(arguments) - 1) if arguments[index] == "-p"), None)
     return arguments[-1] + (f":{port}" if port else "")
@@ -200,16 +200,16 @@ def parse(target):
 class Host:
     def __init__(self, arguments):
         self.arguments = list(arguments)
-        # Its home folder, and why commands can't be sandboxed there, if they can't, once connect has found them.
+        # Set by connect: its home folder, and why commands can't be sandboxed there, or None if they can.
         self.home = None
         self.sandbox = None
 
-    # Its name, from the destination, the last argument, like box for me@box.
+    # Its name, from the destination, which is the last argument, like box for me@box.
     @property
     def name(self):
         return self.arguments[-1].rpartition("@")[2]
 
-    # Logs in, unless a tab already has, and finds the machine's home and whether it can sandbox. Gives the folder's
+    # Logs in, unless a tab already has, and finds the machine's home and whether it can sandbox. Returns the folder's
     # real path, or raises OSError.
     def connect(self, folder, password=""):
         try:
@@ -247,8 +247,8 @@ class Host:
         remember(self.arguments)
         return pathlib.PurePosixPath(parts[1])
 
-    # The shared login, left running in the background, which mustn't hold any of this process's pipes: what ssh says
-    # goes to a file, which says why it failed, if it did.
+    # Starts the shared login, which keeps running in the background, so it mustn't hold any of this process's pipes.
+    # What ssh says goes to a file instead, which tells why a login failed.
     def _log_in(self, password):
         words = ["ssh", "-oStrictHostKeyChecking=accept-new", "-oConnectTimeout=20"]
         environment = None
@@ -278,8 +278,8 @@ class Host:
         if done.returncode:
             raise OSError(why[-1] if why else f"Couldn't log in to {self.name}.")
 
-    # Runs script with sh on the machine, as subprocess.run does. It never asks for a password; status 255 means the
-    # machine couldn't be reached.
+    # Runs script with sh on the machine, and returns what subprocess.run does. It never asks for a password. Status
+    # 255 means the machine couldn't be reached.
     def run(self, script, *arguments, data=b"", timeout=60):
         words = ["ssh", "-T", "-oBatchMode=yes", "-oControlMaster=no", *options(), *self.arguments]
         words.append(remote(script, arguments, piped=False))
@@ -288,7 +288,7 @@ class Host:
         except subprocess.TimeoutExpired:
             return subprocess.CompletedProcess(words, 255, b"", b"")
 
-    # The command line that starts zsh on the machine, in folder, with the integration, for a pseudo-terminal; confined
-    # by bubblewrap's arguments, if they're given.
+    # The command line that starts zsh on the machine, in folder, with the integration, for a pseudo-terminal. confine
+    # is bubblewrap's arguments, to start zsh sandboxed.
     def program(self, folder, confine=None):
         return ["ssh", "-tt", *options(), *self.arguments, remote(bootstrap(folder, confine))]

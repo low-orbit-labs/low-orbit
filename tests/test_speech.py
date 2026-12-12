@@ -11,7 +11,7 @@ import ai.outputspeech
 def test_wav_files_are_read_as_mono_samples():
     pcm = struct.pack("<4h", 1, -2, 3, -4)
     assert ai.backends.wav.read(ai.backends.wav.pack(pcm, 16000)) == (pcm, 16000)
-    # Stereo, streamed with no sizes, as a server may give it: only the first channel is kept.
+    # A server may stream stereo with no sizes in the header. Only the first channel is kept.
     header = (b"RIFF", 0xFFFFFFFF, b"WAVE", b"fmt ", 16, 1, 2, 24000, 96000, 4, 16, b"data", 0xFFFFFFFF)
     stereo = struct.pack("<4sI4s4sIHHIIHH4sI", *header) + struct.pack("<4h", 1, 9, 3, 9)
     assert ai.backends.wav.read(stereo) == (struct.pack("<2h", 1, 3), 24000)
@@ -39,7 +39,6 @@ def test_replies_are_read_without_code_math_or_addresses():
     ]
 
 
-# Code that has only started to come isn't read.
 def test_code_still_coming_is_not_read():
     assert ai.outputspeech.pieces("It goes:\n\n```python\nprint(") == ["It goes:"]
 

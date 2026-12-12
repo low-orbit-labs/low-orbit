@@ -40,7 +40,7 @@ PageView {
                 text: "Volume"
             }
 
-            // It's saved once it's let go of, or moved by keys, and plays a sound at that volume to hear it.
+            // The volume is saved when the slider is let go of or moved by keys, and a sound plays at that volume.
             Slider {
                 id: volume
                 Layout.preferredWidth: 260

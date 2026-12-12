@@ -6,19 +6,20 @@ import gui.status
 import shell.ssh
 
 
-# The start page's way to a folder on another machine: the machines logged in to, and a login, made in the background,
-# so the page can say it's connecting. Once it's in, opened gives the folder as a target for a tab.
+# Opens a folder on another machine for the start page. It lists the machines already logged in to, and logs in on a
+# background thread so the page can show that it's connecting. After the login, opened carries the folder as a tab's
+# target.
 class Hosts(PySide6.QtCore.QObject):
     changed = PySide6.QtCore.Signal()
     opened = PySide6.QtCore.Signal(str)
-    # A login that ended, from its thread: its number, the target it gives, or "", and why it failed, or "".
+    # Emitted from a login's thread when it ends: the attempt's number, its target or "", and why it failed or "".
     _ended = PySide6.QtCore.Signal(int, str, str)
 
     def __init__(self, parent=None):
         super().__init__(parent)
         self._connecting = False
         self._problem = ""
-        # The number of the latest login, so one given up on, or followed by another, is ignored once it ends.
+        # The latest login's number. A login that was cancelled or followed by another is ignored when it ends.
         self._attempt = 0
         self._ended.connect(self._end)
 
@@ -34,7 +35,7 @@ class Hosts(PySide6.QtCore.QObject):
         self._connecting, self._problem = connecting, problem
         self.changed.emit()
 
-    # The machines logged in to, each with its user and server, for the login box, and then a new connection.
+    # Rows for the login box: each machine logged in to, with its user and server, then one for a new connection.
     @PySide6.QtCore.Slot(result=list)
     def connections(self):
         rows = []
@@ -52,8 +53,8 @@ class Hosts(PySide6.QtCore.QObject):
         user, server = shell.ssh.fields(arguments)
         return {"user": user, "server": server, "folder": str(folder)}
 
-    # Logs in with the login box's user, server, password, which may be empty, and folder there, empty for home, and once
-    # it's in, opens it. Gives whether it could start, which it can't without a server.
+    # Logs in with the login box's fields, then opens the folder. password may be empty, and an empty folder means
+    # home. Returns whether the login could start, which it can't without a server.
     @PySide6.QtCore.Slot(str, str, str, str, result=bool)
     def open(self, user, server, password, folder):
         try:

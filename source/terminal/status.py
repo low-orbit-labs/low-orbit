@@ -16,8 +16,8 @@ import terminal.toolchains
 class Status(PySide6.QtCore.QObject):
     entries_changed = PySide6.QtCore.Signal()
     changes_changed = PySide6.QtCore.Signal()
-    # A login /ssh's popups ask for, as ssh's arguments and the password, "" for none, for the tab's session to make; or
-    # one they give up on, as closing them does. How it goes, which they show, and that it's in, which closes them.
+    # /ssh's popups ask the tab's session for a login with log_in_asked(ssh's arguments, password or ""), and give one
+    # up with cancel_asked. login_changed tells them how the login goes, and logged_in closes them.
     log_in_asked = PySide6.QtCore.Signal(list, str)
     cancel_asked = PySide6.QtCore.Signal()
     login_changed = PySide6.QtCore.Signal()
@@ -28,18 +28,18 @@ class Status(PySide6.QtCore.QObject):
         self._left = gui.status.Segments(self)
         self._right = gui.status.Segments(self)
         self._folder = pathlib.Path(folder)
-        # The folders opened in the file explorer's tree, and the folder it starts from, the shell's or one above it.
+        # The folders expanded in the file explorer's tree, and the tree's top folder: the shell's or one above it.
         self._expanded = set()
         self._top = self._folder
         self._root = None
         self._git = None
-        # The repository's changed files by group, as (code, path) with the path from the repository's root.
+        # The repository's changed files, as {group: [(code, path)]}, with paths relative to the repository's root.
         self._changes = {}
         self._git_running = False
         self._found = []
         self._versions = {}
         self._asking = set()
-        # While the shell is on another machine: its user@host, its folder there and its home, if they're known yet.
+        # While the shell is on another machine: (user@host, folder, home), with None for a folder not known yet.
         self._remote = None
         # Whether a login is under way, and why the last one failed, if it did.
         self._connecting = False
@@ -53,8 +53,8 @@ class Status(PySide6.QtCore.QObject):
     def right(self):
         return self._right
 
-    # The file explorer's folders and files, as a tree from the shell's folder or one above it, after ".." to go further
-    # up. Their paths, to insert or cd to, are from the shell's folder.
+    # The file explorer's rows: ".." to go further up, then the tree from its top folder. A row's insert is its path
+    # relative to the shell's folder, quoted for a command.
     @PySide6.QtCore.Property(list, notify=entries_changed)
     def entries(self):
         def item(name, path, depth, folder, expanded=None, icon=None):
@@ -123,7 +123,7 @@ class Status(PySide6.QtCore.QObject):
                 rows.append(row("item", path, code, styles[group], insert=shlex.quote(relative)))
         return rows
 
-    # The rows for a toolchain's popup: the program that gave its version, like python, and where it leads if it's a link.
+    # The rows for a toolchain's popup: the program that gave its version, like python, and its target if it's a link.
     @PySide6.QtCore.Slot(str, result=list)
     def program(self, name):
         def item(path, icon, style):
@@ -142,7 +142,7 @@ class Status(PySide6.QtCore.QObject):
             rows.append(item(real, "→", "muted"))
         return rows
 
-    # Starts the file explorer's tree a folder higher, with the folder it started from open.
+    # Moves the top of the file explorer's tree up a folder, keeping the old top expanded.
     @PySide6.QtCore.Slot()
     def up(self):
         if self._top.parent != self._top:
@@ -166,14 +166,14 @@ class Status(PySide6.QtCore.QObject):
             self.entries_changed.emit()
             self.changes_changed.emit()
 
-    # On another machine, the status shows only the machine and the folder there, since the rest would be read from this
-    # one. With no host, it's back on this one.
+    # On another machine the status shows only the machine and the folder there, since the rest would be read from this
+    # machine. An empty host means the shell is back on this one.
     def show_remote(self, host, folder=None, home=None):
         self._remote = (host, folder, home) if host else None
         self.refresh()
 
-    # The machines still logged in to, for /ssh's popup, each with its arguments, which go on to it without a password,
-    # and then a new connection, which the login box makes.
+    # The rows of /ssh's popup: the machines still logged in to, each with the arguments that reach it without a
+    # password, then "New connection", which opens the login box.
     @PySide6.QtCore.Slot(result=list)
     def connections(self):
         # Font Awesome's globe, and Codicons' add.
@@ -207,8 +207,8 @@ class Status(PySide6.QtCore.QObject):
     def forget_problem(self):
         self.show_login(self._connecting, "")
 
-    # Logs in with the login box's user, server, which may end with :port, and password, which may be empty, for keys.
-    # Gives whether it could, which it can't without a server.
+    # Logs in from the login box. The server may end with :port, and the password is empty to log in with keys. Returns
+    # False, and shows why, when the user or server can't be used, like an empty server.
     @PySide6.QtCore.Slot(str, str, str, result=bool)
     def log_in(self, user, server, password):
         try:

@@ -69,7 +69,7 @@ def test_files_are_changed_only_as_they_were_read(places):
         harness.tools.run(tools, "edit_file", edit)
     harness.tools.run(tools, "read_file", {"path": "a.txt"})
     harness.tools.run(tools, "edit_file", edit)
-    # What it wrote itself, it has seen.
+    # A file the agent wrote itself counts as read.
     harness.tools.run(tools, "write_file", {"path": "a.txt", "content": "five\n"})
     harness.tools.run(tools, "write_file", {"path": "new.txt", "content": "made"})
     harness.tools.run(tools, "edit_file", {"path": "new.txt", "old_text": "made", "new_text": "changed"})
@@ -88,7 +88,7 @@ def test_files_stay_in_the_workspace(places, path):
 
 
 def test_files_never_show_secrets(places):
-    # A workspace that holds the home folder still hides its secrets.
+    # With the home folder as the workspace, its secrets are still hidden.
     policy = harness.sandbox.Policy(**{**vars(places), "workspace": places.home})
     with pytest.raises(harness.files.ToolError, match="secrets"):
         harness.tools.run(files(policy), "read_file", {"path": ".ssh/id_ed25519"})
@@ -186,7 +186,7 @@ def test_edits_keep_bytes_that_arent_utf8(places):
     assert (workspace / "latin.txt").read_bytes() == b"caf\xe9 au lait\nTHE END\n"
     assert result["changed"] == ("latin.txt", harness.files.kept(original)) and "data" in result["changed"][1]
     assert "\ufffd" in result["diff"] and "\udce9" not in result["diff"]
-    # A replacement character stands for the bytes it was shown for, and keeps them.
+    # A replacement character in an edit stands for the bytes it was shown for, and those bytes are kept.
     edit = {"path": "latin.txt", "old_text": "caf\ufffd au", "new_text": "caf\ufffd AU"}
     harness.tools.run(tools, "edit_file", edit)
     assert (workspace / "latin.txt").read_bytes() == b"caf\xe9 AU lait\nTHE END\n"
@@ -244,7 +244,7 @@ def test_commands_never_read_secrets(places, tmp_path):
         return subprocess.run(command, check=False, capture_output=True, text=True, env=environment, timeout=30)
 
     assert run(places, "cat .env .envrc; echo -; cat .env.example").stdout == "-\nTOKEN=\n"
-    # With the sandbox off, they're covered all the same, with the home folder's.
+    # With the sandbox off, the workspace's secrets are still hidden, and so are the home folder's.
     if not harness.bubblewrap.layers(workspace, tmp_path / "trial"):
         pytest.skip("bubblewrap can't mount a layer here")
     upper, work = tmp_path / "upper", tmp_path / "work"
@@ -285,7 +285,7 @@ def test_commands_cant_get_out(places, script):
     assert not (places.workspace / ".git" / "hooks" / "pre-commit").exists()
 
 
-# Its home folder is empty, so what's written there is gone with it.
+# The sandbox's home folder is temporary, so what a command writes there is gone afterwards.
 @needs_bubblewrap
 def test_commands_change_nothing_outside(places):
     assert sandboxed(places, "echo changed > ~/notes.txt; cat ~/notes.txt").stdout == "changed\n"
@@ -327,14 +327,14 @@ def test_files_reach_the_scratchpad(places, tmp_path):
     assert (scratch / "deep" / "notes.txt").read_text() == "made"
     listed = harness.tools.run(tools, "list_files", {"pattern": "**/*.txt", "path": str(scratch)})["content"]
     assert listed == f"{scratch}/deep/notes.txt"
-    # A link in it leads nowhere outside it.
+    # A link in the scratchpad can't be followed out of it.
     (scratch / "link").symlink_to(places.workspace)
     with pytest.raises(harness.files.ToolError, match="leads outside"):
         harness.tools.run(tools, "read_file", {"path": f"{scratch}/link/a.txt"})
 
 
-# The artifacts are written by commands, in the scratchpad too, and by the file tools, though they're among the app's
-# files, which are kept read-only.
+# Commands, including those in the scratchpad, and the file tools can write the artifacts, though they sit among the
+# app's files, which are otherwise read-only.
 @needs_bubblewrap
 def test_commands_and_files_reach_the_artifacts(places, tmp_path):
     artifacts = places.home / ".local" / "share" / "low-orbit" / "harness" / "artifacts"

@@ -8,8 +8,8 @@ import ai.backends.exchange
 import ai.llm
 
 
-# Asks one of OpenAI's or xAI's models, through the Responses API, and gives the answer's text. They link the pages they
-# draw on in their text.
+# Asks one of OpenAI's or xAI's models through the Responses API, and returns the answer's text. These models link their
+# sources in the text itself.
 def ask(request, reply):
     def content(message):
         text, files = ai.backends.exchange.split(message)
@@ -75,15 +75,15 @@ def ask(request, reply):
         offered.append({"type": "web_search"})
     if offered:
         arguments["tools"] = offered
-    # A model goes on with its thinking after its calls only when it's sent back, which, as the answer isn't kept, has
-    # to come encrypted. xAI's models think without giving it.
+    # A model resumes its thinking after tool calls only if the thinking is sent back. The answer isn't stored, so the
+    # thinking has to come encrypted. xAI's models don't give theirs.
     if request.tools and request.provider == "openai":
         arguments["include"] = ["reasoning.encrypted_content"]
     stream = request.client.responses.create(
         model=request.model,
         input=[{"role": "system", "content": request.instructions}, *conversation()],
         stream=True,
-        # It's sent the whole chat each time, so it needn't keep the answer.
+        # The whole chat is sent each time, so the provider needn't store the answer.
         store=False,
         **arguments,
     )
@@ -93,7 +93,7 @@ def ask(request, reply):
                 break
             if event.type == "response.output_text.delta":
                 reply.take(event.delta)
-            # A search's query comes only once it's done. One that opens a page has none.
+            # A search's query arrives only once the search is done. A call that opens a page has no query.
             elif event.type == "response.output_item.added" and event.item.type == "web_search_call":
                 reply.after_search = True
                 request.searched("", False)
@@ -133,7 +133,7 @@ def ask(request, reply):
     return reply.text()
 
 
-# Their APIs don't say which models take an effort, so "default" sends none.
+# OpenAI's and xAI's APIs don't say which models take an effort, so "default" sends none.
 EFFORTS = ["default", "low", "medium", "high"]
 
 
@@ -148,7 +148,7 @@ def models(client):
         r"codex|instruct|davinci|babbage|-pro\b|-\d{4}-\d{2}-\d{2}$"
     )
     listed = sorted(client.models.list(), key=lambda model: getattr(model, "created", 0) or 0, reverse=True)
-    # They don't say which models can search; one that can't fails when it's asked to.
+    # They don't say which models can search. A model that can't fails when it's asked to.
     return [
         {"id": model.id, "name": model.id, "efforts": EFFORTS, "adaptive": False, "search": True}
         for model in listed

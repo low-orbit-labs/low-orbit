@@ -13,17 +13,17 @@ skip=$(awk '/^__ARCHIVE__$/ { print NR + 1; exit }' "$0")
 tail -n +"$skip" "$0" | tar -xz -C "$prefix/lib"
 
 app="$prefix/lib/$name"
-# Until the commands got short names, the command was the app's name.
+# Earlier versions named the command after the app, so remove that one.
 rm -f "$prefix/bin/$name"
 ln -sf "$app/$command" "$prefix/bin/$command"
 sed "s|^Exec=.*|Exec=$prefix/bin/$command|" "$app/assets/$name.desktop" > "$prefix/share/applications/$name.desktop"
 cp "$app/assets/icon.svg" "$prefix/share/icons/hicolor/scalable/apps/$name.svg"
-# A running desktop looks for new icons only when the theme's own folder changes, not the one the icon is in.
+# A running desktop notices new icons only when the icon theme's top folder changes.
 touch "$prefix/share/icons/hicolor"
 
 echo "Installed $title to $app"
-# A shell finds the app by name once its bin is on PATH. Where it isn't, every new sh or zsh adds it, and so does the
-# next login: Ubuntu's own ~/.profile adds ~/.local/bin only if it was there at login, and zsh never reads ~/.profile.
+# Put the bin folder on PATH if it isn't there, in ~/.profile and zsh's .zshenv. Ubuntu's ~/.profile adds ~/.local/bin
+# only if it existed at login, and zsh never reads ~/.profile.
 case ":$PATH:" in *":$prefix/bin:"*) ;; *)
     line="case \":\$PATH:\" in *\":$prefix/bin:\"*) ;; *) export PATH=\"$prefix/bin:\$PATH\" ;; esac"
     set -- "$HOME/.profile"

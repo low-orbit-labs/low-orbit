@@ -25,14 +25,14 @@ COLORS = {
     pygments.token.Generic.Heading: "blue",
     pygments.token.Generic.Subheading: "blue",
 }
-# Rainbow CSV: each column of a table is in the next of these colors.
+# Rainbow CSV: a table's columns cycle through these colors.
 RAINBOW = ("red", "yellow", "green", "cyan", "blue", "purple")
-# The separator of each kind of table colored as rainbow CSV, by its language or its files' extension.
+# The separators of the tables colored as rainbow CSV, by language name or file extension.
 TABLES = {"csv": ",", "tsv": "\t"}
 
 
-# The colors of code in a language, as where each colored run starts and ends in it, in UTF-16 units as Qt counts, and
-# the theme's name for its color. Code in no language, or one Pygments doesn't know, has none.
+# Yields the colored runs of code as (start, end, theme color name), in UTF-16 units as Qt counts. A language that
+# Pygments doesn't know, or none, yields nothing.
 def colors(language, code):
     if language.lower() in TABLES:
         runs = _table_runs(code, TABLES[language.lower()])
@@ -46,8 +46,8 @@ def colors(language, code):
         yield offsets[start], offsets[end], name
 
 
-# The colors of a file's text, by the file's name, as where each colored run starts and ends in it, in characters, and
-# the theme's name for its color. A file Pygments doesn't know by its name, or that has no colors, like a .txt, has none.
+# The colored runs of a file's text as (start, end, theme color name), in characters. The file's name picks the
+# language.
 def file_colors(name, text):
     extension = pathlib.PurePath(name).suffix[1:].lower()
     if extension in TABLES:
@@ -65,7 +65,7 @@ def _lexer_runs(lexer, code):
         return COLORS.get(kind)
 
     position = 0
-    # Lexers like diff's match only lines that end, so the last gets an end too, which isn't colored.
+    # Lexers like diff's only match lines that end in a line break, so one is added, and left uncolored.
     for _, kind, value in lexer.get_tokens_unprocessed(code + "\n"):
         if (name := color(kind)) and position < len(code):
             yield position, min(position + len(value), len(code)), name
@@ -76,7 +76,7 @@ def _lexer_runs(lexer, code):
 def _table_runs(table, separator):
     column = start = 0
     quoted = False
-    # Where the last quoted run ended, since a quote right after it is one inside the field.
+    # Where the last quoted run ended. A quote right after it is a doubled quote, so the field goes on.
     closed = -1
     for index, character in enumerate(table):
         if character == '"' and (quoted or index in (start, closed + 1)):
@@ -90,9 +90,9 @@ def _table_runs(table, separator):
     yield start, len(table), RAINBOW[column % len(RAINBOW)]
 
 
-# Colors the code blocks of a document made from Markdown in the theme's colors, by the language each names.
+# Colors the code blocks of a document made from Markdown, each by the language it names.
 def highlight(document, theme):
-    # Each code block as its language, where it starts and its lines. Qt makes each line a block of its own.
+    # Each code block as (language, start, lines). Qt makes each line a block of its own.
     runs = []
     previous = None
     block = document.begin()
@@ -116,8 +116,8 @@ def highlight(document, theme):
             cursor.mergeCharFormat(style)
 
 
-# Where a rich text's code blocks are, for buttons that copy each: the runs of lines with a background, as a chat's
-# replies give their code.
+# Finds a rich text's code blocks, for the buttons that copy them. A code block is a run of lines with a background,
+# which is how a chat's replies show code.
 class CodeBlocks(PySide6.QtCore.QObject):
     count_changed = PySide6.QtCore.Signal()
     spans_changed = PySide6.QtCore.Signal()
