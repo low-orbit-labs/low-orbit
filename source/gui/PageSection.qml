@@ -2,11 +2,10 @@ import QtQuick
 import QtQuick.Controls
 import QtQuick.Layouts
 
-// A box on a page holding related settings, under a heading and a line about them.
+// A box on a page holding related settings, under a heading.
 Frame {
     id: section
     property string title
-    property string description
     default property alias content: column.data
     Layout.fillWidth: true
     padding: 16
@@ -26,14 +25,6 @@ Frame {
             visible: section.title !== ""
             text: section.title
             font.bold: true
-        }
-
-        Label {
-            Layout.fillWidth: true
-            visible: section.description !== ""
-            text: section.description
-            wrapMode: Text.Wrap
-            color: Theme.muted
         }
     }
 }

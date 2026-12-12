@@ -8,7 +8,7 @@ import re
 # data}; with tools, each {name, description, parameters}, an assistant's has calls, each {id, name, arguments},
 # followed by {role: "tool", results}, each {id, name, content, failed}. The answer ends early once stopped() is true. A
 # search calls searched(query, False) as it starts and searched(query, True) when it ends; an answer cut at its length
-# limit calls truncated().
+# limit calls truncated(). A model's choice fills in who is asked, and the asker the rest.
 @dataclasses.dataclass
 class Request:
     provider: str
@@ -18,15 +18,15 @@ class Request:
     model: str
     effort: str
     info: dict
-    instructions: str
-    messages: list
-    search: bool
-    cache: bool
-    tools: list
-    stopped: object
-    spend: object
-    searched: object
-    truncated: object
+    instructions: str = ""
+    messages: list = ()
+    search: bool = False
+    cache: bool = False
+    tools: list = ()
+    stopped: object = None
+    spend: object = None
+    searched: object = None
+    truncated: object = None
 
 
 # What has come of an answer: its text, in pieces, each given to show as it comes; the tools it calls, each {id, name,

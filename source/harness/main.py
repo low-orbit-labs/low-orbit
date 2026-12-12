@@ -99,7 +99,6 @@ def main():
             parser.error(problem)
         workspace = None if directory is None else str(directory.resolve())
         folder = None if directory is None else PySide6.QtCore.QUrl.fromLocalFile(workspace)
-    # Made first, as it moves sessions saved where they once were, and the tabs kept open with them.
     sessions = harness.sessions.Sessions()
     # The folder opens the saved sessions it had open in tabs when the harness last quit, those that can still be read,
     # or else a new one.

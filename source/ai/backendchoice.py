@@ -1,7 +1,6 @@
-import functools
-
 import PySide6.QtCore
 
+import ai.backends.exchange
 import ai.backends.router
 import ai.llm
 
@@ -132,7 +131,8 @@ class Choice(PySide6.QtCore.QObject):
             efforts = [level for level in (info["efforts"] if info else []) if level != "default"]
             effort = efforts[0] if efforts else None
             info = info and info | {"adaptive": False}
-        return functools.partial(ai.backends.router.answer, provider, client, self.model, effort, info)
+        source = ai.backends.router.SOURCES[provider]
+        return ai.backends.exchange.Request(provider, source, client, self.model, effort, info)
 
     def _read(self, name, settings=None):
         if self._base is not None:

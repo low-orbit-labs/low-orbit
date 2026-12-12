@@ -6,8 +6,8 @@ import numpy
 import PySide6.QtCore
 
 import ai.backends.router
+import ai.backends.wav
 import ai.backends.whisper
-import ai.backends.xai
 import ai.llm
 
 # Anthropic has no speech, so it isn't one.

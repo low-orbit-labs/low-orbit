@@ -1,4 +1,3 @@
-import functools
 import json
 
 import anthropic
@@ -9,6 +8,7 @@ import pytest
 
 import ai.backendaccounts
 import ai.backendchoice
+import ai.backends.exchange
 import ai.backends.router
 import ai.llm
 
@@ -51,22 +51,22 @@ def client(provider, events, sent, named=False, done=False):
 def ask(provider, client, messages, tools=TOOLS, model="m"):
     shown = []
     truncated = []
-    reply = ai.backends.router.answer(
+    request = ai.backends.exchange.Request(
         provider,
+        ai.backends.router.SOURCES[provider],
         client,
         model,
         "",
         None,
-        "Be brief.",
-        messages,
-        False,
-        shown.append,
-        lambda: False,
-        lambda tokens: None,
-        lambda query, finished: None,
-        lambda: truncated.append(True),
+        instructions="Be brief.",
+        messages=messages,
         tools=tools,
+        stopped=lambda: False,
+        spend=lambda tokens: None,
+        searched=lambda query, finished: None,
+        truncated=lambda: truncated.append(True),
     )
+    reply = ai.backends.router.answer(request, shown.append)
     return reply, "".join(shown), bool(truncated)
 
 
@@ -381,21 +381,20 @@ def test_completions_drops_a_call_cut_off():
 
 
 class Choice:
-    def __init__(self, answer):
-        self._answer = answer
+    def __init__(self, request):
+        self._request = request
 
     def prepare(self, thinking=True):
-        return self._answer
+        return self._request
 
     def can_search(self):
         return False
 
 
 def test_llm_hands_over_the_whole_reply(qtbot):
-    answer = functools.partial(
-        ai.backends.router.answer, "anthropic", client("anthropic", ANTHROPIC_CALL, [], named=True), "m", "", None
-    )
-    llm = ai.llm.LLM(Choice(answer), "Be brief.")
+    called = client("anthropic", ANTHROPIC_CALL, [], named=True)
+    request = ai.backends.exchange.Request("anthropic", "Anthropic", called, "m", "", None)
+    llm = ai.llm.LLM(Choice(request), "Be brief.")
     with qtbot.waitSignal(llm.replied) as replied:
         llm.ask([QUESTION], tools=TOOLS)
     assert replied.args[0]["calls"] == [CALL]

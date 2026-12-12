@@ -5,6 +5,7 @@ import gui.tabs
 
 class Session(PySide6.QtCore.QObject):
     ended = PySide6.QtCore.Signal()
+    finished = PySide6.QtCore.Signal(int)
 
     def __init__(self, target, parent=None):
         super().__init__(parent)
@@ -28,8 +29,6 @@ def test_a_tab_without_a_target_is_the_start_page(qtbot):
 
 
 class Working(Session):
-    finished = PySide6.QtCore.Signal(int)
-
     def close(self):
         pass
 
