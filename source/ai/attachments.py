@@ -84,7 +84,8 @@ def chips(items):
     return [{"name": item["name"], "icon": icon(item["type"])} for item in items]
 
 
-# The attachments for the next message. keep(name, type, data) returns each one as its conversation stores it.
+# The attachments for the next message, which a tab shows and changes. keep(name, type, data) returns each one as its
+# conversation stores it.
 class Pending(PySide6.QtCore.QObject):
     changed = PySide6.QtCore.Signal()
     # Why something couldn't be attached.
@@ -94,6 +95,10 @@ class Pending(PySide6.QtCore.QObject):
         super().__init__(parent)
         self._keep = keep
         self.items = []
+
+    @PySide6.QtCore.Property(list, notify=changed)
+    def chips(self):
+        return chips(self.items)
 
     def add(self, name, data):
         kind, data = prepare(name, data)
@@ -112,6 +117,8 @@ class Pending(PySide6.QtCore.QObject):
             return str(error)
         return None
 
+    # Attaches files, like those dropped on the tab or picked. Any that can't be attached emits failed.
+    @PySide6.QtCore.Slot(list)
     def attach(self, urls):
         for url in urls:
             url = PySide6.QtCore.QUrl(url)
@@ -120,7 +127,9 @@ class Pending(PySide6.QtCore.QObject):
             elif (error := self.add_file(pathlib.Path(url.toLocalFile()))) is not None:
                 self.failed.emit(error)
 
-    # Attaches the copied files or image, and returns whether there were any.
+    # Attaches the copied files or image, like a screenshot, and returns whether there were any. If not, the input
+    # pastes the text as usual.
+    @PySide6.QtCore.Slot(result=bool)
     def paste(self):
         copied = PySide6.QtGui.QGuiApplication.clipboard().mimeData()
         files = [url for url in copied.urls() if url.isLocalFile()] if copied.hasUrls() else []
@@ -139,6 +148,7 @@ class Pending(PySide6.QtCore.QObject):
             self.failed.emit(str(error))
         return True
 
+    @PySide6.QtCore.Slot(int)
     def detach(self, index):
         if 0 <= index < len(self.items):
             del self.items[index]

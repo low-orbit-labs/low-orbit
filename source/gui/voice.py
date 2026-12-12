@@ -145,7 +145,7 @@ class Voice(PySide6.QtCore.QObject):
         self._problem = error
         self.changed.emit()
         if hasattr(self._owner, "notice"):
-            self._owner.notice(error, True)
+            self._owner.notice(error)
 
     def _close(self):
         source, self._source, self._device = self._source, None, None

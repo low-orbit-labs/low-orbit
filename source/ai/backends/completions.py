@@ -65,7 +65,6 @@ def ask(request, reply):
     )
     # Each tool call arrives in pieces, keyed by its index. Some servers give no ids.
     coming = {}
-    length = False
     with stream:
         for chunk in stream:
             if request.stopped():
@@ -85,9 +84,8 @@ def ask(request, reply):
                     call["name"] = piece.function.name or call["name"]
                     call["arguments"] += piece.function.arguments or ""
             if chunk.choices and chunk.choices[0].finish_reason == "length":
-                length = True
-                request.truncated()
-    if not length:
+                reply.truncated = True
+    if not reply.truncated:
         reply.calls.extend(
             {
                 "id": call["id"] or f"call-{secrets.token_hex(4)}",

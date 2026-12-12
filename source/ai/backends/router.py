@@ -85,7 +85,8 @@ def say(provider, client, key, model, voice, text):
 
 
 # Sends request, an ai.backends.exchange.Request, to its provider's model, and returns the answer as {content, calls,
-# native}, as in ai.backends.exchange.Reply. The answer streams in, and each piece is passed to show as it comes.
+# native, truncated}, as in ai.backends.exchange.Reply. The answer streams in, and each piece is passed to show as it
+# comes.
 def answer(request, show):
     info = request.info
     # Only Anthropic's models say whether they can read images and PDFs.
@@ -98,4 +99,4 @@ def answer(request, show):
     text = call(request.provider, lambda: BACKENDS[request.provider].ask(request, reply)).strip()
     if not text and not reply.calls:
         raise ai.llm.AIError("The answer was empty.")
-    return {"content": text, "calls": reply.calls, "native": reply.native}
+    return {"content": text, "calls": reply.calls, "native": reply.native, "truncated": reply.truncated}

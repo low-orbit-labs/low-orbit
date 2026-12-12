@@ -7,7 +7,7 @@ import gui
 Item {
     id: popups
     required property var tab
-    readonly property var status: tab.session.status
+    readonly property var session: tab.session
 
     // Whether the action is one of its own.
     function open(action, query) {
@@ -26,13 +26,13 @@ Item {
         width: parent.width
         padding: 12
         onOpened: answerView.forceActiveFocus()
-        onClosed: popups.status.close_btw()
+        onClosed: popups.session.close_btw()
 
         Label {
             Layout.fillWidth: true
             Layout.leftMargin: answer.leftPadding
             Layout.bottomMargin: 8
-            text: popups.status.btw.question ?? ""
+            text: popups.session.btw.question ?? ""
             color: Theme.muted
             wrapMode: Text.Wrap
             maximumLineCount: 3
@@ -41,14 +41,14 @@ Item {
 
         Label {
             Layout.leftMargin: answer.leftPadding
-            visible: (popups.status.btw.text ?? "") === ""
+            visible: (popups.session.btw.text ?? "") === ""
             text: "Answering…"
             color: Theme.muted
         }
 
         Flickable {
             id: answerView
-            visible: (popups.status.btw.text ?? "") !== ""
+            visible: (popups.session.btw.text ?? "") !== ""
             Layout.fillWidth: true
             Layout.preferredHeight: Math.min(answer.height, popups.Window.height / 2)
             contentHeight: answer.height
@@ -65,13 +65,13 @@ Item {
             Block {
                 id: answer
                 width: answerView.width
-                text: popups.status.btw.text ?? ""
+                text: popups.session.btw.text ?? ""
                 textFormat: Text.RichText
                 textFont: Fonts.prose
                 codeButtons: true
                 boxed: false
                 edge: "transparent"
-                palette.windowText: popups.status.btw.failed ? Theme.red : Theme.text
+                palette.windowText: popups.session.btw.failed ? Theme.red : Theme.text
             }
         }
     }

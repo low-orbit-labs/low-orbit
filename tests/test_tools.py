@@ -50,7 +50,6 @@ def client(provider, events, sent, named=False, done=False):
 
 def ask(provider, client, messages, tools=TOOLS, model="m"):
     shown = []
-    truncated = []
     request = ai.backends.exchange.Request(
         provider,
         ai.backends.router.SOURCES[provider],
@@ -64,10 +63,9 @@ def ask(provider, client, messages, tools=TOOLS, model="m"):
         stopped=lambda: False,
         spend=lambda tokens: None,
         searched=lambda query, finished: None,
-        truncated=lambda: truncated.append(True),
     )
     reply = ai.backends.router.answer(request, shown.append)
-    return reply, "".join(shown), bool(truncated)
+    return reply, "".join(shown), reply["truncated"]
 
 
 def anthropic_events(stop_reason, blocks):

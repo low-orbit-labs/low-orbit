@@ -111,7 +111,7 @@ def ask(request, reply):
                     request.spend(event.response.usage.total_tokens)
                 details = event.response.incomplete_details
                 if details and details.reason == "max_output_tokens":
-                    request.truncated()
+                    reply.truncated = True
                 output = [
                     item
                     for item in event.response.output

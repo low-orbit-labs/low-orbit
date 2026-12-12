@@ -75,7 +75,6 @@ def ask(request, reply):
     sources = {}
     usage = None
     parts = []
-    length = False
     stream = request.client.models.generate_content_stream(model=request.model, contents=conversation(), config=config)
     with contextlib.closing(stream):
         for chunk in stream:
@@ -106,13 +105,12 @@ def ask(request, reply):
             if candidate.finish_reason in ("SAFETY", "PROHIBITED_CONTENT", "BLOCKLIST", "SPII"):
                 raise ai.llm.AIError("The request was declined.")
             if candidate.finish_reason == "MAX_TOKENS":
-                length = True
-                request.truncated()
+                reply.truncated = True
     if usage and usage.total_token_count:
         request.spend(usage.total_token_count)
     items = [part.model_dump(mode="json", exclude_none=True) for part in parts]
     reply.native = {"provider": request.provider, "model": request.model, "items": items}
-    if not length:
+    if not reply.truncated:
         reply.calls.extend(
             {
                 "id": part.function_call.id or f"call-{secrets.token_hex(4)}",

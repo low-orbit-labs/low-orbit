@@ -13,8 +13,8 @@ SUBAGENTS = {}
 class Subagents(PySide6.QtCore.QObject):
     # A subagent started, ended, or changed whether it's working or waiting for the user.
     changed = PySide6.QtCore.Signal()
-    # A call is done: its step, what the agent is told, why it failed, and its status.
-    finished = PySide6.QtCore.Signal(object, str, str, int)
+    # A call is done: its step, what the agent is told, and whether it failed.
+    finished = PySide6.QtCore.Signal(object, str, bool)
     # A subagent is done: its call's step.
     ended = PySide6.QtCore.Signal(object)
     # A message for the agent, with its attached files, like the reply of a subagent that's done.
@@ -51,7 +51,7 @@ class Subagents(PySide6.QtCore.QObject):
         arguments = step["arguments"]
         name, prompt = arguments.get("description"), arguments.get("prompt")
         if not isinstance(name, str) or not isinstance(prompt, str) or not prompt.strip():
-            self.finished.emit(step, "It needs a description and a prompt.", "It needs a description and a prompt.", 1)
+            self.finished.emit(step, "It needs a description and a prompt.", True)
             return
         key = secrets.token_hex(4)
         name = name.strip() or "Subagent"
@@ -62,7 +62,6 @@ class Subagents(PySide6.QtCore.QObject):
         subagent.finished.connect(lambda code: self._end(step, subagent, code))
         subagent.busy_changed.connect(self.changed)
         subagent.waiting_changed.connect(self.changed)
-        subagent.subagents_changed.connect(self.changed)
         # The subagent works in the background: the call is done at once, and the agent is told its reply later.
         self._turns[key] = turn
         subagent.submit(prompt)
@@ -71,7 +70,7 @@ class Subagents(PySide6.QtCore.QObject):
             f"A subagent, {name}, is working on it in the background. Go on, or end your turn: you're told "
             "when it's done, with its reply."
         )
-        self.finished.emit(step, told, "", 0)
+        self.finished.emit(step, told, False)
 
     # A subagent isn't done just because its turn ended: work it left running in the background sets it going again
     # when it reports back. It's done once it has settled.

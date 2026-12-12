@@ -136,7 +136,7 @@ def ask(request, reply):
     reply.native = {"provider": request.provider, "model": request.model, "items": items}
     # An answer is also cut short when the conversation fills the model's context window. Its last call may be cut off.
     if response.stop_reason in ("max_tokens", "model_context_window_exceeded"):
-        request.truncated()
+        reply.truncated = True
     elif response.stop_reason == "tool_use":
         reply.calls.extend(
             {"id": block.id, "name": block.name, "arguments": block.input if isinstance(block.input, dict) else None}

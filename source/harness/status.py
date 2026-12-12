@@ -29,7 +29,6 @@ class Status(PySide6.QtCore.QObject):
     changes_changed = PySide6.QtCore.Signal()
     # What's running changed, or a second passed while something runs. The lists of commands and subagents follow it.
     running_changed = PySide6.QtCore.Signal()
-    btw_changed = PySide6.QtCore.Signal()
 
     def __init__(self, session, sessions, commands, subagents, parent=None):
         super().__init__(parent)
@@ -41,14 +40,10 @@ class Status(PySide6.QtCore.QObject):
         self._right = gui.status.Segments(self)
         commands.changed.connect(self._show_left)
         subagents.changed.connect(self._show_left)
-        session.search_changed.connect(self._show_left)
-        session.outside_changed.connect(self._show_left)
-        session.sandbox_changed.connect(self._show_left)
-        session.folders_changed.connect(self._show_left)
+        session.reach_changed.connect(self._show_left)
         session.choice.changed.connect(self._show_left)
         sessions.changed.connect(self.sessions_changed)
         session.target_changed.connect(self.sessions_changed)
-        session.btw_changed.connect(self.btw_changed)
         # Git's status of the files the session changed, like the terminal's git segment but for those files only, and
         # without the branch. _git is the segment's text, and _git_files is {group: [(code, path)]} for its list.
         self._git = ""
@@ -269,15 +264,6 @@ class Status(PySide6.QtCore.QObject):
     @PySide6.QtCore.Slot()
     def name_commands(self):
         self._commands.name()
-
-    # The /btw question asked last, as {question, text, asking, failed}, with its answer so far as rich text.
-    @PySide6.QtCore.Property(dict, notify=btw_changed)
-    def btw(self):
-        return self._session.btw
-
-    @PySide6.QtCore.Slot()
-    def close_btw(self):
-        self._session.close_btw()
 
     @PySide6.QtCore.Property(list, notify=sessions_changed)
     def sessions(self):

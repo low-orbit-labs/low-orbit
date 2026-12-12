@@ -247,10 +247,10 @@ FocusScope {
             Layout.rightMargin: 8
             Layout.topMargin: 8
             spacing: 6
-            visible: (tab.session.attachments ?? []).length > 0
+            visible: (tab.session.attachments?.chips ?? []).length > 0
 
             Repeater {
-                model: tab.session.attachments ?? []
+                model: tab.session.attachments?.chips ?? []
 
                 AttachmentChip {
                     required property var modelData
@@ -258,7 +258,7 @@ FocusScope {
                     name: modelData.name
                     icon: modelData.icon
                     removable: true
-                    onRemoved: tab.session.detach(index)
+                    onRemoved: tab.session.attachments.detach(index)
                 }
             }
         }
@@ -275,7 +275,7 @@ FocusScope {
             visible: !tab.session.interactive && !(tab.session.read_only ?? false)
             rightPadding: micButton.width + 12 + (attachButton.visible ? attachButton.width + 6 : 0)
                 + (stopButton.visible ? stopButton.width + 6 : 0)
-            takePaste: tab.session.paste ?? null
+            takePaste: tab.session.attachments?.paste ?? null
             // Not while finding, so a command ending doesn't take the keys from the find bar.
             focus: !tab.session.running && !tab.findFocused
             mode: tab.session.mode
@@ -334,7 +334,7 @@ FocusScope {
                 anchors.rightMargin: 2
                 anchors.bottom: parent.bottom
                 anchors.bottomMargin: (inputBox.topPadding + inputBox.bottomPadding + inputBox.cursorRectangle.height - height) / 2
-                visible: tab.session.attach !== undefined
+                visible: tab.session.attachments !== undefined
                 font: Fonts.font
                 padding: 4
                 implicitWidth: implicitHeight
@@ -509,8 +509,6 @@ FocusScope {
     Search {
         id: search
         blocks: tab.session.blocks
-        fields: ["command", "output"]
-        rich_fields: ["output"]
         query: tab.finding ? tab.findText : ""
         onMoved: tab.showMatch()
     }
@@ -528,7 +526,7 @@ FocusScope {
         id: fileDialog
         title: "Attach files"
         fileMode: FileDialog.OpenFiles
-        onAccepted: tab.session.attach(selectedFiles)
+        onAccepted: tab.session.attachments.attach(selectedFiles)
     }
 
     // A folder a session asks for, like the harness's for /add-dir.
@@ -541,10 +539,10 @@ FocusScope {
     DropArea {
         id: dropArea
         anchors.fill: parent
-        enabled: tab.session.attach !== undefined
+        enabled: tab.session.attachments !== undefined
         onEntered: drag => drag.accepted = drag.hasUrls
         onDropped: drop => {
-            tab.session.attach(drop.urls);
+            tab.session.attachments.attach(drop.urls);
             drop.acceptProposedAction();
         }
     }

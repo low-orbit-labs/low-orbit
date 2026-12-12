@@ -73,13 +73,13 @@ def test_attachments_go_with_the_next_message(qtbot, chats, tmp_path):
     session, accounts = start(qtbot, chats, [fakes.reply("Read.")])
     note = tmp_path / "note.txt"
     note.write_text("Remember this.")
-    session.attach([note.as_uri(), "https://example.com/a.txt"])
-    assert [chip["name"] for chip in session.attachments] == ["note.txt"]
-    session.detach(0)
-    assert session.attachments == []
-    session.attach([note.as_uri()])
+    session.attachments.attach([note.as_uri(), "https://example.com/a.txt"])
+    assert [chip["name"] for chip in session.attachments.chips] == ["note.txt"]
+    session.attachments.detach(0)
+    assert session.attachments.chips == []
+    session.attachments.attach([note.as_uri()])
     send(qtbot, session, "")
-    assert session.attachments == []
+    assert session.attachments.chips == []
     assert "Remember this." in str(accounts.choice.asked[-1])
 
 

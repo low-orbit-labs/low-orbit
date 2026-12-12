@@ -49,6 +49,9 @@ class Session(PySide6.QtCore.QObject):
     name_changed = PySide6.QtCore.Signal()
     # Opens a popup by its action, like "ssh" for /ssh's connections.
     popup = PySide6.QtCore.Signal(str, str)
+    # /ssh's popups follow a login with login_changed, and close on logged_in.
+    login_changed = PySide6.QtCore.Signal()
+    logged_in = PySide6.QtCore.Signal()
     # A command's exit status when it ends. Not emitted for an interactive program, like python or vim.
     finished = PySide6.QtCore.Signal(int)
 
@@ -65,10 +68,12 @@ class Session(PySide6.QtCore.QObject):
         # The file that holds the password a login was given, until ssh has read it or the login is over.
         self._password = None
         # While /ssh logs in: the login's shell, when it started, and whether a popup asked for it and shows the result.
-        # _local_folder is this machine's folder to come back to.
+        # _login_problem is why the last login a popup asked for failed, if it did. _local_folder is this machine's
+        # folder to come back to.
         self._pending = None
         self._pending_started = 0.0
         self._pending_shown = False
+        self._login_problem = ""
         self._local_folder = directory
         self._name = None
         self._blocks = gui.response_blocks.ResponseBlocks(("command", "output", "status", "duration"), self)
@@ -93,15 +98,14 @@ class Session(PySide6.QtCore.QObject):
         self._failed_timer = PySide6.QtCore.QTimer(self, singleShot=True, interval=1500)
         self._failed_timer.timeout.connect(self._end_failed)
         self._status = terminal.status.Status(directory, self)
-        self._llm.tokens_changed.connect(self._show_usage)
+        self._usage = ai.llm.Usage([self._llm], self)
+        self._usage.changed.connect(self._show_usage)
         self._choice.changed.connect(self._show_usage)
         self._show_usage()
         # _shell is the tab's shell. While /ssh has it on another machine, _local waits for that machine's shell to end.
         self._local = shell.shell.Shell(directory, self, program=program)
         self._shell = self._local
         self._attach(self._local)
-        self._status.log_in_asked.connect(lambda arguments, password: self.ssh(arguments, password, shown=True))
-        self._status.cancel_asked.connect(self.cancel_login)
         # Rows of the blocks whose commands were sent to the shell but haven't started yet.
         self._queued = collections.deque()
         self._running = None
@@ -235,11 +239,7 @@ class Session(PySide6.QtCore.QObject):
     @PySide6.QtCore.Slot(str)
     def run(self, command):
         self._commands.add(command)
-        self._send(command, command)
-
-    # Shows a block for shown and sends the shell command, which may differ from it.
-    def _send(self, shown, command):
-        self._blocks.append(block(shown, status=-2))
+        self._blocks.append(block(command, status=-2))
         self._queued.append(self._blocks.rowCount() - 1)
         self._shell.run(command)
 
@@ -257,7 +257,7 @@ class Session(PySide6.QtCore.QObject):
         pending.remote_changed.connect(self._logged_in)
         pending.exited.connect(self._login_failed)
         self._pending, self._pending_started, self._pending_shown = pending, time.monotonic(), shown
-        self._status.show_login(True, "")
+        self._show_login("")
         return True
 
     # The login's shell reached its prompt on the other machine, so it becomes the tab's shell, and a block says so.
@@ -274,8 +274,8 @@ class Session(PySide6.QtCore.QObject):
         took = gui.response_blocks.duration(time.monotonic() - self._pending_started)
         self._blocks.append(block(f"/ssh {shell.ssh.shown(self._ssh)}", duration=took))
         self._go_remote(remote)
-        self._status.show_login(False, "")
-        self._status.logged_in.emit()
+        self.login_changed.emit()
+        self.logged_in.emit()
 
     # The login ended before it got in. What ssh said shows in the popup that asked, or else in a block. A login the
     # user cancelled, as closing the popup does, says nothing.
@@ -288,16 +288,57 @@ class Session(PySide6.QtCore.QObject):
         pending.deleteLater()
         said = os.fsdecode(pending.before).replace("\r", "").strip()
         said = said or f"Couldn't log in to {shell.ssh.shown(self._ssh)}."
-        if stopped or self._pending_shown:
-            self._status.show_login(False, "" if stopped else said)
-            return
-        self._status.show_login(False, "")
-        self._blocks.append(block(f"/ssh {shell.ssh.shown(self._ssh)}", html.escape(said), 255))
+        self._show_login(said if self._pending_shown and not stopped else "")
+        if not stopped and not self._pending_shown:
+            self._blocks.append(block(f"/ssh {shell.ssh.shown(self._ssh)}", html.escape(said), 255))
 
+    @PySide6.QtCore.Slot()
     def cancel_login(self):
         if self._pending is not None:
             self._pending.close()
             self._login_failed(stopped=True)
+
+    @PySide6.QtCore.Property(bool, notify=login_changed)
+    def connecting(self):
+        return self._pending is not None
+
+    @PySide6.QtCore.Property(str, notify=login_changed)
+    def login_problem(self):
+        return self._login_problem
+
+    def _show_login(self, problem):
+        self._login_problem = problem
+        self.login_changed.emit()
+
+    @PySide6.QtCore.Slot()
+    def forget_problem(self):
+        self._show_login("")
+
+    # The rows of /ssh's popup: the machines still logged in to, each with the arguments that reach it without a
+    # password, then "New connection", which opens the login box.
+    @PySide6.QtCore.Slot(result=list)
+    def connections(self):
+        # Font Awesome's globe, and Codicons' add.
+        rows = [
+            gui.status.row("item", shell.ssh.shown(arguments), "\uf0ac", "yellow", arguments=arguments)
+            for arguments in shell.ssh.connections()
+        ]
+        return [*rows, gui.status.row("item", "New connection", "\uea60", "muted", new=True)]
+
+    @PySide6.QtCore.Slot(list)
+    def go_to(self, arguments):
+        self.ssh(arguments, shown=True)
+
+    # Logs in from the login box. The server may end with :port, and the password is empty to log in with keys. A user
+    # or server that can't be used, like an empty server, shows why instead.
+    @PySide6.QtCore.Slot(str, str, str)
+    def log_in(self, user, server, password):
+        try:
+            arguments = shell.ssh.arguments(user, server)
+        except ValueError as error:
+            self._show_login(str(error))
+            return
+        self.ssh(arguments, password, shown=True)
 
     # The tab's shell ended. If it was this machine's, the tab closes. If it was another machine's, after a logout or a
     # dropped connection, the tab goes back to this machine's shell, in the folder it was in.
@@ -443,7 +484,7 @@ class Session(PySide6.QtCore.QObject):
             return False
 
     def _show_usage(self):
-        self._status.right.show(gui.status.usage(self._choice, self._llm.tokens))
+        self._status.right.show(gui.status.usage(self._choice, self._usage.total))
 
     # The palette is updated in place, since the running command's output holds it too. Shown output keeps its colors.
     def _follow_theme(self):

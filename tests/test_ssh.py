@@ -13,7 +13,6 @@ import harness.sandbox
 import harness.session
 import harness.sessions
 import shell.ssh
-import terminal.status
 
 # Stands in for ssh. It runs the remote command with sh, in a home folder of its own and without this machine's zsh
 # setup, as a login on another machine would. The shared login's commands do nothing, except that its check fails for
@@ -157,16 +156,13 @@ def test_a_password_is_given_to_ssh_once(host):
     assert secret is None and "-oBatchMode=yes" in program
 
 
-def test_the_login_box_gives_ssh_its_arguments(qtbot, tmp_path):
-    status = terminal.status.Status(tmp_path)
-    asked = []
-    status.log_in_asked.connect(lambda arguments, password: asked.append((arguments, password)))
-    assert status.log_in("me", "box", "secret")
-    assert status.log_in(" ", "box:2222", "")
-    assert status.log_in("me", "fe80::1", "")
-    assert not status.log_in("me", " ", "secret")
-    assert not status.log_in("me and you", "box", "")
-    assert asked == [(["me@box"], "secret"), (["-p", "2222", "box"], ""), (["me@fe80::1"], "")]
+def test_the_login_box_gives_ssh_its_arguments():
+    assert shell.ssh.arguments("me", "box") == ["me@box"]
+    assert shell.ssh.arguments(" ", "box:2222") == ["-p", "2222", "box"]
+    assert shell.ssh.arguments("me", "fe80::1") == ["me@fe80::1"]
+    for user, server in [("me", " "), ("me and you", "box")]:
+        with pytest.raises(ValueError):
+            shell.ssh.arguments(user, server)
     assert shell.ssh.shown(["-p", "2222", "box"]) == "box:2222"
 
 

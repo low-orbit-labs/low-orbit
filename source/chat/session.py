@@ -89,7 +89,6 @@ class Session(PySide6.QtCore.QObject):
     search_changed = PySide6.QtCore.Signal()
     voice_changed = PySide6.QtCore.Signal()
     badges_changed = PySide6.QtCore.Signal()
-    attachments_changed = PySide6.QtCore.Signal()
     # Asks the tab to let the user pick files to attach, as /attach with no file does.
     pick_files = PySide6.QtCore.Signal()
     # Emitted when a reply ends, with 0 if it came or 1 if it failed, like a command's exit status.
@@ -103,7 +102,7 @@ class Session(PySide6.QtCore.QObject):
         # Whether replies are read aloud as they come. /voice toggles it.
         self._voice = False
         speaker.changed.connect(self._show_buttons)
-        speaker.failed.connect(lambda owner, error: owner is self and self.notice(error, True))
+        speaker.failed.connect(lambda owner, error: owner is self and self.notice(error))
         self._incognito = incognito
         self._theme = theme
         self._fonts = fonts
@@ -145,7 +144,7 @@ class Session(PySide6.QtCore.QObject):
         self._compactor = ai.compaction.Compactor(self._choice, self._assistant_choice, accounts, SUMMARIZING, self)
         self._compactor.finished.connect(self._take_summary)
         self._compactor.failed.connect(self._fail_compacting)
-        self._usage = ai.llm.Usage([self._llm, self._namer, self._compactor], self)
+        self._usage = ai.llm.Usage([self._llm, self._namer, self._compactor.summarizer], self)
         self._usage.changed.connect(self._show_usage)
         # The row of the /compact that started the compacting, or None if it started by itself.
         self._compact_row = None
@@ -163,8 +162,7 @@ class Session(PySide6.QtCore.QObject):
         self._pending = ai.attachments.Pending(
             lambda name, kind, data: {"name": name, "type": kind, "id": self._chats.hold(data, kind)}, self
         )
-        self._pending.changed.connect(self.attachments_changed)
-        self._pending.failed.connect(lambda error: self.notice(error, True))
+        self._pending.failed.connect(self.notice)
         # The coming reply isn't shown on every piece, because each showing converts the whole reply from Markdown.
         self._show_timer = PySide6.QtCore.QTimer(self, singleShot=True)
         self._show_timer.timeout.connect(self._show_unshown)
@@ -217,10 +215,10 @@ class Session(PySide6.QtCore.QObject):
     def prose(self):
         return True
 
-    # The attachments for the next message, as chips.
-    @PySide6.QtCore.Property(list, notify=attachments_changed)
+    # The attachments for the next message.
+    @PySide6.QtCore.Property(PySide6.QtCore.QObject, constant=True)
     def attachments(self):
-        return ai.attachments.chips(self._pending.items)
+        return self._pending
 
     # The name from /rename, or else the assistant's title, or else the start of the first message.
     @PySide6.QtCore.Property(str, notify=name_changed)
@@ -307,22 +305,6 @@ class Session(PySide6.QtCore.QObject):
         if not self.busy:
             self._ask_next()
 
-    # Attaches files to the next message, like those dropped on the tab or picked, with a notice for any that can't be.
-    @PySide6.QtCore.Slot(list)
-    def attach(self, urls):
-        self._pending.attach(urls)
-
-    # Attaches a paste that isn't text: copied files, or an image, like a screenshot. Returns False for text, which the
-    # input then pastes as usual.
-    @PySide6.QtCore.Slot(result=bool)
-    def paste(self):
-        return self._pending.paste()
-
-    # Takes an attachment off the next message.
-    @PySide6.QtCore.Slot(int)
-    def detach(self, index):
-        self._pending.detach(index)
-
     # Esc takes back the message whose reply is coming: the reply is dropped, and the message goes back in the input
     # with the messages waiting after it. With no reply coming, it stops the compacting instead.
     @PySide6.QtCore.Slot()
@@ -351,7 +333,7 @@ class Session(PySide6.QtCore.QObject):
         elif name == "rewind_message":
             self._rewind(index - 1)
         elif name in ("fork", "read") and (error := self._fork(index) if name == "fork" else self._read(index)):
-            self.notice(error, True)
+            self.notice(error)
 
     # Runs a chat meta-command, which acts at the chat's end like its last reply's buttons. Returns whether it could.
     def command(self, name, argument):
@@ -453,8 +435,8 @@ class Session(PySide6.QtCore.QObject):
         return True
 
     # Shows what went wrong, like a dropped file that can't be attached. Meta-commands don't use it: they print nothing.
-    def notice(self, text, failed):
-        self._append("", gui.response_blocks.notice(text), int(failed))
+    def notice(self, text):
+        self._append("", gui.response_blocks.notice(text), 1)
 
     # Adds a block that isn't a turn's, like a notice, or a message waiting to be sent, with its attachments.
     def _append(self, command, output, status, attachments=()):
@@ -580,7 +562,7 @@ class Session(PySide6.QtCore.QObject):
         self._unshown = False
         self._asked = time.monotonic()
         if self._voice and (error := self._speaker.start(self, index)):
-            self.notice(error, True)
+            self.notice(error)
         row = self._rows[index]
         for field, value in (
             ("output", ""),
@@ -760,18 +742,15 @@ class Session(PySide6.QtCore.QObject):
         self.busy_changed.emit()
 
     def _take_summary(self):
-        count = self._compactor.covered
         self._divider_row = None
-        if count < len(self._rows):
-            self._blocks.update(self._rows[count], "divider", DIVIDER)
         self._end_compacting("", 0)
         self._save()
-        if self._queue and self._replying is None:
+        if self._queue:
             self._ask_next()
 
     def _fail_compacting(self, count, error):
         self._end_compacting(f"Couldn't compact the chat: {error}", 1)
-        if self._queue and self._replying is None:
+        if self._queue:
             self._ask_next()
 
     # Shows how compacting ended. The block of the /compact that asked becomes the divider, or shows why it failed.
@@ -787,7 +766,7 @@ class Session(PySide6.QtCore.QObject):
             self._blocks.update(row, "output", gui.response_blocks.notice(text))
             self._blocks.update(row, "status", status)
         elif status:
-            self.notice(text, True)
+            self.notice(text)
         self.busy_changed.emit()
 
     # A summary no longer stands once a turn it covers is asked again or dropped.
@@ -908,7 +887,7 @@ class Session(PySide6.QtCore.QObject):
         try:
             self._chats.save(self._path, self._saved(self._turns), pin)
         except OSError as error:
-            self.notice(f"Couldn't save the chat: {error.strerror}", True)
+            self.notice(f"Couldn't save the chat: {error.strerror}")
 
     def _follow_deletion(self, target):
         if self._path is not None and target == self.target.toString():
@@ -959,8 +938,6 @@ class Session(PySide6.QtCore.QObject):
 
 # The chat's status bar: the saved chats on the left, to open one, and the model on the right.
 class Status(PySide6.QtCore.QObject):
-    chats_changed = PySide6.QtCore.Signal()
-
     def __init__(self, session, chats, parent=None):
         super().__init__(parent)
         self._session = session
@@ -983,8 +960,6 @@ class Status(PySide6.QtCore.QObject):
         session.search_changed.connect(show_left)
         session.voice_changed.connect(show_left)
         session.choice.changed.connect(show_left)
-        chats.changed.connect(self.chats_changed)
-        session.target_changed.connect(self.chats_changed)
 
     @PySide6.QtCore.Property(PySide6.QtCore.QObject, constant=True)
     def left(self):
@@ -994,20 +969,10 @@ class Status(PySide6.QtCore.QObject):
     def right(self):
         return self._right
 
-    # A button in the list of chats was clicked, like pinning one, or deleting all.
-    @PySide6.QtCore.Slot(str, str)
-    def act(self, name, target):
-        self._chats.act(name, target)
-
     # The status bar asks every second, but nothing here changes by itself.
     @PySide6.QtCore.Slot()
     def refresh(self):
         pass
-
-    # The saved chats, with the tab's own marked current.
-    @PySide6.QtCore.Property(list, notify=chats_changed)
-    def chats(self):
-        return self.find("")
 
     # The saved chats that match the query, with the tab's own marked current.
     @PySide6.QtCore.Slot(str, result=list)
