@@ -46,7 +46,7 @@ def send(qtbot, session, text):
 
 
 def test_a_chat_is_named_counted_and_saved(qtbot, chats):
-    session, accounts = start(qtbot, chats, [fakes.reply("Hello.", tokens=7)])
+    session, _ = start(qtbot, chats, [fakes.reply("Hello.", tokens=7)])
     send(qtbot, session, "Hi")
     qtbot.waitUntil(lambda: session.name == "A title", timeout=5000)
     saved = json.loads(next(chat.chats.FOLDER.glob("*.json")).read_text())
