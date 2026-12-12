@@ -94,6 +94,30 @@ def test_ask_mode_waits_to_be_allowed(qtbot, places):
     assert choice.asked[1][-1]["results"][0]["failed"]
 
 
+# Each call that waits to be allowed needs you, after one before it was allowed too. A call left asking that isn't the
+# answer's, as in a saved session, can't be allowed.
+def test_each_call_that_asks_needs_you(qtbot, places):
+    answers = [
+        fakes.reply("", fakes.call(1, "write_file", path="a.txt", content="a")),
+        fakes.reply("", fakes.call(2, "write_file", path="b.txt", content="b")),
+        fakes.reply("Done."),
+    ]
+    session, _, _ = start(qtbot, places, answers, mode="ask")
+    needed = []
+    session.needs_you.connect(needed.append)
+    session.submit("Write a.txt, then b.txt")
+    qtbot.waitUntil(lambda: len(needed) == 1)
+    session.act("approve", session.blocks.rowCount() - 1)
+    qtbot.waitUntil(lambda: len(needed) == 2)
+    with qtbot.waitSignal(session.finished, timeout=5000):
+        session.act("deny", session.blocks.rowCount() - 1)
+    assert (places / "a.txt").exists() and not (places / "b.txt").exists()
+    denied = next(step for step in session._conversation.turns[0]["steps"] if step.get("id") == "call_2")
+    denied["state"] = "asking"
+    session.act("approve", session.blocks.rowCount() - 1)
+    assert not (places / "b.txt").exists()
+
+
 def test_rewind_can_undo_what_the_agent_changed(qtbot, places):
     (places / "kept.txt").write_text("before")
     answers = [

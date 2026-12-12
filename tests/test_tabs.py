@@ -64,3 +64,16 @@ def test_what_ends_in_another_tab_sounds_and_stays_on_it(qtbot):
     tabs.close(1)
     second.finished.emit(1)
     assert len(sounds.played) == 4
+
+
+# A kept session, like a harness subagent's, sounds once however often its tab was opened again.
+def test_a_kept_session_sounds_once_however_often_its_opened(qtbot):
+    sounds = Sounds()
+    session = Working(PySide6.QtCore.QUrl("file:///kept"))
+    session.kept = True
+    tabs = gui.tabs.Tabs(lambda target, parent: session, sounds=sounds)
+    for _ in range(3):
+        tabs.close(tabs.add(0, session.target))
+    tabs.add(0, session.target)
+    session.finished.emit(1)
+    assert sounds.played == ["failed"]

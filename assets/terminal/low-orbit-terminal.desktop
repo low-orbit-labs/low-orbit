@@ -6,4 +6,4 @@ Exec=lo-terminal
 Icon=low-orbit-terminal
 Terminal=false
 Categories=System;TerminalEmulator;
-StartupWMClass=low-orbit-terminal
+StartupWMClass=lo-terminal
