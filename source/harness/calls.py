@@ -81,13 +81,17 @@ class Calls(PySide6.QtCore.QObject):
                 self.waiting_changed.emit()
         self._next()
 
-    # You allowed a call that's asking, or didn't.
+    # You allowed a call that's asking, or didn't. One that isn't this answer's, like one a saved session was left asking,
+    # is ignored.
     def answer(self, step, allowed):
-        self.waiting_changed.emit()
+        if step not in self.batch:
+            return
         if allowed:
             self._run(step)
         else:
             self.finish(step, "The user didn't allow this. Ask them what to do instead.", "Not allowed", 1)
+        # Only once it no longer asks, or the next call to ask wouldn't be told as asking.
+        self.waiting_changed.emit()
 
     # Ends a call with what the agent is told, by its status, as a command's exit status. Output, for one that failed,
     # is why, as its line says it.

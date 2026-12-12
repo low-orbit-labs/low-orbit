@@ -6,4 +6,4 @@ Exec=lo-harness
 Icon=low-orbit-harness
 Terminal=false
 Categories=Development;
-StartupWMClass=low-orbit-harness
+StartupWMClass=lo-harness

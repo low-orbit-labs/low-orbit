@@ -6,4 +6,4 @@ Exec=lo-chat
 Icon=low-orbit-chat
 Terminal=false
 Categories=Utility;
-StartupWMClass=low-orbit-chat
+StartupWMClass=lo-chat

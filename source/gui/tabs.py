@@ -33,6 +33,8 @@ class Tabs(PySide6.QtCore.QAbstractListModel):
         # The session of the tab that shows, and the exit status of what ended in each other tab since it last did.
         self._shown = None
         self._unseen = {}
+        # Each session's connections, undone as its tab closes, since a kept session can be opened in a tab again.
+        self._connections = {}
         for target in targets:
             self.add(len(self.sessions), target, start=False)
 
@@ -101,12 +103,13 @@ class Tabs(PySide6.QtCore.QAbstractListModel):
             if away(asking):
                 play("asking")
 
-        session.ended.connect(ended)
+        connections = [session.ended.connect(ended)]
         # Only sessions that run commands, like the terminal's, say when one ends, and only some wait on you.
         if hasattr(session, "finished"):
-            session.finished.connect(finished)
+            connections.append(session.finished.connect(finished))
         if hasattr(session, "needs_you"):
-            session.needs_you.connect(needs_you)
+            connections.append(session.needs_you.connect(needs_you))
+        self._connections[session] = connections
         self.sessions.insert(row, session)
         self.endInsertRows()
         return row
@@ -138,6 +141,8 @@ class Tabs(PySide6.QtCore.QAbstractListModel):
         session = self.sessions.pop(row)
         self.endRemoveRows()
         self._unseen.pop(session, None)
+        for connection in self._connections.pop(session, []):
+            PySide6.QtCore.QObject.disconnect(connection)
         if not getattr(session, "kept", False):
             session.close()
             session.deleteLater()
