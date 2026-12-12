@@ -103,10 +103,8 @@ class Tabs(PySide6.QtCore.QAbstractListModel):
             if away(asking):
                 play("asking")
 
-        connections = [session.ended.connect(ended)]
-        # Only sessions that run commands, like the terminal's, say when one ends, and only some wait on you.
-        if hasattr(session, "finished"):
-            connections.append(session.finished.connect(finished))
+        connections = [session.ended.connect(ended), session.finished.connect(finished)]
+        # Only some sessions wait on you.
         if hasattr(session, "needs_you"):
             connections.append(session.needs_you.connect(needs_you))
         self._connections[session] = connections

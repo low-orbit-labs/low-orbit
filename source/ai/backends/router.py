@@ -84,50 +84,18 @@ def say(provider, client, key, model, voice, text):
     return call(provider, lambda: SPEECH[provider].say(client, key, model, voice, text))
 
 
-# Asks a provider's model, as ai.backends.exchange.Request says, and gives its answer as {content, calls, native}, as
-# ai.backends.exchange.Reply has them. The answer streams in, each piece given to show as it comes.
-def answer(
-    provider,
-    client,
-    model,
-    effort,
-    info,
-    instructions,
-    messages,
-    search,
-    show,
-    stopped,
-    spend,
-    searched,
-    truncated,
-    cache=False,
-    tools=(),
-):
+# Asks a provider's model what request, an ai.backends.exchange.Request, says, and gives its answer as {content, calls,
+# native}, as ai.backends.exchange.Reply has them. The answer streams in, each piece given to show as it comes.
+def answer(request, show):
+    info = request.info
     # Only Anthropic's models say what they can read.
-    kinds = {file["type"] for message in messages for file in message.get("attachments") or []}
+    kinds = {file["type"] for message in request.messages for file in message.get("attachments") or []}
     if info and not info.get("images", True) and any(kind.startswith("image/") for kind in kinds):
         raise ai.llm.AIError("The model picked can't read images. Pick another from the model in the status bar.")
     if info and not info.get("pdfs", True) and "application/pdf" in kinds:
         raise ai.llm.AIError("The model picked can't read PDFs. Pick another from the model in the status bar.")
-    request = ai.backends.exchange.Request(
-        provider=provider,
-        source=SOURCES[provider],
-        client=client,
-        model=model,
-        effort=effort,
-        info=info,
-        instructions=instructions,
-        messages=messages,
-        search=search,
-        cache=cache,
-        tools=tools,
-        stopped=stopped,
-        spend=spend,
-        searched=searched,
-        truncated=truncated,
-    )
     reply = ai.backends.exchange.Reply(show)
-    text = call(provider, lambda: BACKENDS[provider].ask(request, reply)).strip()
+    text = call(request.provider, lambda: BACKENDS[request.provider].ask(request, reply)).strip()
     if not text and not reply.calls:
         raise ai.llm.AIError("The answer was empty.")
     return {"content": text, "calls": reply.calls, "native": reply.native}

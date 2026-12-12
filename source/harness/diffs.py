@@ -4,7 +4,6 @@ import pathlib
 import re
 import shutil
 import subprocess
-import tempfile
 
 import PySide6.QtCore
 
@@ -48,44 +47,6 @@ def alone(folder, *arguments, given=None):
         env=environment,
         creationflags=HIDDEN,
     )
-
-
-# The session's changes, {path: {"before", "after"}} as its turns keep them, as a patch that git apply takes, binary
-# files and all, which git makes from the files as they were and are; those outside the workspace, by absolute paths,
-# are left out. None if git can't make it.
-def patch(changes):
-    with tempfile.TemporaryDirectory() as made:
-        made = pathlib.Path(made)
-        for side in ("a", "b"):
-            (made / side).mkdir()
-        for path, change in changes.items():
-            given = pathlib.PurePath(path)
-            if given.is_absolute() or ".." in given.parts:
-                continue
-            for side, held in (("a", change["before"]), ("b", change.get("after"))):
-                if (found := data(held)) is not None:
-                    file = made / side / given
-                    file.parent.mkdir(parents=True, exist_ok=True)
-                    file.write_bytes(found)
-        options = ["--binary", "--no-renames", "--no-prefix", "--no-color", "--no-ext-diff", "--no-textconv"]
-        done = alone(made, "diff", "--no-index", *options, "a", "b")
-        return done.stdout if done.returncode in (0, 1) else None
-
-
-# What a patch, as patch makes it, makes of the files as they were before, {path: as a turn's changes keep it}, as
-# {path: bytes, or None for one that isn't there}; None if it doesn't apply to them.
-def patched(given, before):
-    kept = {path: held for path, held in before.items() if not pathlib.PurePath(path).is_absolute()}
-    with tempfile.TemporaryDirectory() as made:
-        made = pathlib.Path(made)
-        for path, held in kept.items():
-            if (found := data(held)) is not None and ".." not in pathlib.PurePath(path).parts:
-                file = made / path
-                file.parent.mkdir(parents=True, exist_ok=True)
-                file.write_bytes(found)
-        if alone(made, "apply", "--whitespace=nowarn", "-", given=given).returncode != 0:
-            return None
-        return {path: (made / path).read_bytes() if (made / path).is_file() else None for path in kept}
 
 
 # A setting's program as its path, when it names one on PATH, like code; else as it's set.

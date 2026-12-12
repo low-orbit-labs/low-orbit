@@ -90,40 +90,6 @@ class Sessions(gui.saved.Saved):
 
     def __init__(self, parent=None):
         self._workspaces = {}
-
-        # Sessions were once saved all in one folder, and then as files in their workspace's, with their scratchpads in
-        # one beside them; each goes to a folder of its own, its scratchpad with it, and the tabs kept open follow it.
-        # A scratchpad without a session is kept all the same, in a folder of its own.
-        def move_old():
-            moved = {}
-            for path in [*FOLDER.glob("*.json"), *FOLDER.glob("*/sessions/*.json")]:
-                try:
-                    workspace = json.loads(path.read_text()).get("workspace")
-                except OSError, ValueError, AttributeError:
-                    continue
-                if isinstance(workspace, str):
-                    new = workspace_folder(workspace) / "sessions" / path.stem / "session.json"
-                    with contextlib.suppress(OSError):
-                        new.parent.mkdir(parents=True, exist_ok=True)
-                        path.replace(new)
-                        moved[str(path)] = str(new)
-            for folder in FOLDER.glob("*/scratch/*"):
-                new = scratchpad(folder.parent.parent / "sessions" / folder.name / "session.json")
-                with contextlib.suppress(OSError):
-                    new.parent.mkdir(parents=True, exist_ok=True)
-                    folder.replace(new)
-            for folder in [*FOLDER.glob("*/scratch"), *FOLDER.glob("*/layers")]:
-                with contextlib.suppress(OSError):
-                    folder.rmdir()
-            if moved:
-                kept = {
-                    folder: [moved.get(path, path) for path in paths] if isinstance(paths, list) else paths
-                    for folder, paths in kept_tabs().items()
-                }
-                with contextlib.suppress(OSError):
-                    TABS.write_text(json.dumps(kept))
-
-        move_old()
         super().__init__(FOLDER, parent, "*/sessions/*/session.json")
         self.changed.connect(self.folders_changed)
         try:

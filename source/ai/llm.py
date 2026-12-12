@@ -1,6 +1,9 @@
+import dataclasses
 import threading
 
 import PySide6.QtCore
+
+import ai.backends.router
 
 
 class AIError(Exception):
@@ -78,32 +81,31 @@ class LLM(PySide6.QtCore.QObject):
     def tokens(self):
         return self._tokens
 
-    # Messages and tools are as answer in ai.backends.router takes them. Instructions, if given, replace the LLM's own.
+    # Messages and tools are as ai.backends.exchange.Request has them. Instructions, if given, replace the LLM's own.
     def ask(self, messages, instructions=None, search=False, tools=()):
         self._current += 1
         number = self._current
-        messages = list(messages)
         try:
-            answer = self.choice.prepare(thinking=self._thinking)
+            request = self.choice.prepare(thinking=self._thinking)
         except AIError as error:
             self._finished.emit(number, str(error), False)
             return
-        search = search and self.choice.can_search()
+        request = dataclasses.replace(
+            request,
+            instructions=instructions or self._instructions,
+            messages=list(messages),
+            search=search and self.choice.can_search(),
+            cache=self._cache,
+            tools=list(tools),
+            stopped=lambda: number != self._current,
+            spend=self._spent.emit,
+            searched=lambda query, finished: self._searched.emit(number, query, finished),
+            truncated=lambda: self._truncated.emit(number),
+        )
 
         def work():
             try:
-                reply = answer(
-                    instructions or self._instructions,
-                    messages,
-                    search,
-                    lambda piece: self._streamed.emit(number, piece),
-                    lambda: number != self._current,
-                    self._spent.emit,
-                    lambda query, finished: self._searched.emit(number, query, finished),
-                    lambda: self._truncated.emit(number),
-                    cache=self._cache,
-                    tools=list(tools),
-                )
+                reply = ai.backends.router.answer(request, lambda piece: self._streamed.emit(number, piece))
                 self._finished.emit(number, reply, True)
             except AIError as error:
                 self._finished.emit(number, str(error), False)

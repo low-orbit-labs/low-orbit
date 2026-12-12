@@ -1,5 +1,4 @@
 import base64
-import json
 import pathlib
 import subprocess
 
@@ -650,30 +649,13 @@ def test_a_tab_makes_nothing_until_it_works(qtbot, places):
     assert not harness.sessions.workspace_folder(str(places)).exists()
 
 
-# Each workspace has a folder of its own, named for it, which sessions saved all together are moved to, with the tabs
-# kept open; and its settings.toml goes over the shared settings in its sessions, and is changed only where it sets them.
+# Each workspace has a folder of its own, named for it; and its settings.toml goes over the shared settings in its
+# sessions, and is changed only where it sets them.
 def test_workspaces_have_their_own_folders_and_settings(qtbot, places, tmp_path):
     assert harness.sessions.workspace_folder("/home/me/Documents/low-orbit").name == "home-me-Documents-low-orbit"
     folder = harness.sessions.workspace_folder(str(places))
-    old = harness.sessions.FOLDER / "2026-01-01-000000-abcd.json"
-    old.parent.mkdir(parents=True)
-    old.write_text(json.dumps({"name": "Old", "workspace": str(places), "turns": []}))
-    # And as they were saved after, as files in the workspace's folder, with their scratchpads beside them.
-    later = folder / "sessions" / "2026-01-02-000000-abcd.json"
-    later.parent.mkdir(parents=True)
-    later.write_text(json.dumps({"name": "Later", "workspace": str(places), "turns": []}))
-    (folder / "scratch" / later.stem).mkdir(parents=True)
-    (folder / "scratch" / later.stem / "notes.txt").write_text("kept")
-    (folder / "scratch" / "unsaved").mkdir()
-    harness.sessions.TABS.write_text(json.dumps({str(places): [str(old)]}))
+    folder.mkdir(parents=True)
     sessions = harness.sessions.Sessions()
-    moved = folder / "sessions" / old.stem / "session.json"
-    assert not old.exists() and sessions.load(moved)["name"] == "Old"
-    assert sessions.load(folder / "sessions" / later.stem / "session.json")["name"] == "Later"
-    assert (folder / "sessions" / later.stem / "scratch" / "notes.txt").read_text() == "kept"
-    assert not later.exists() and not (folder / "scratch").exists()
-    assert (folder / "sessions" / "unsaved" / "scratch").is_dir()
-    assert harness.sessions.reopened(str(places)) == [PySide6.QtCore.QUrl.fromLocalFile(str(moved))]
     shared = gui.settings.Settings(tmp_path / "settings.toml", "harness")
     shared.set("harness.permissions", "ask")
     (folder / "settings.toml").write_text('[harness]\npermissions = "chat"\n')
@@ -1317,7 +1299,6 @@ def test_the_review_is_rebased_onto_whats_current(qtbot, places, monkeypatch):
         (places / name).write_text(kept)
     assert session.command("git", "") is True
     [(folder,)] = opened
-    assert (pathlib.Path(session.target.toLocalFile()).parent / "changes.patch").is_file()
     assert (folder / "a.txt").read_text() == "ONE\ntwo\nTHREE\n"
     assert (folder / "b.txt").read_text() == "<<<<<<< Current\nstaged\n=======\nsession\n>>>>>>> Session\n"
     # Resolving the conflict for what's current carries it to the workspace; the rest is left as it was.

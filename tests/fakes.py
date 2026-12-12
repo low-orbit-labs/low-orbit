@@ -1,6 +1,8 @@
 import PySide6.QtCore
 import PySide6.QtGui
 
+import ai.backends.exchange
+import ai.backends.router
 import harness.calls
 
 
@@ -51,20 +53,34 @@ class Choice(PySide6.QtCore.QObject):
     def context(self):
         return None
 
+    # It's asked as a provider of its own, with itself for the client.
     def prepare(self, thinking=True):
-        def answer(instructions, messages, search, show, stopped, spend, searched, truncated, cache=False, tools=()):
-            if instructions == harness.calls.CHECKING:
-                self.checked.append(messages)
-                return self.checks.pop(0) if self.checks else {"content": "allow", "calls": [], "native": None}
+        return ai.backends.exchange.Request("scripted", "the script", self, self.model, "", None)
+
+    def ask(self, request, reply):
+        instructions, messages = request.instructions, request.messages
+        if instructions == harness.calls.CHECKING:
+            self.checked.append(messages)
+            answer = self.checks.pop(0) if self.checks else {"content": "allow", "calls": [], "native": None}
+        else:
             self.asked.append(messages)
             self.instructions.append(instructions)
-            reply = self.answers(messages, instructions) if callable(self.answers) else self.answers.pop(0)
-            if reply["content"]:
-                show(reply["content"])
-            spend(reply.get("tokens", 1))
-            return {key: value for key, value in reply.items() if key != "tokens"}
+            answer = self.answers(messages, instructions) if callable(self.answers) else self.answers.pop(0)
+            if answer["content"]:
+                reply.take(answer["content"])
+            request.spend(answer.get("tokens", 1))
+        reply.calls, reply.native = answer["calls"], answer["native"]
+        return answer["content"]
 
-        return answer
+
+class Scripted:
+    @staticmethod
+    def ask(request, reply):
+        return request.client.ask(request, reply)
+
+
+ai.backends.router.BACKENDS["scripted"] = Scripted
+ai.backends.router.SOURCES["scripted"] = "the script"
 
 
 class Accounts(PySide6.QtCore.QObject):

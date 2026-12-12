@@ -130,11 +130,11 @@ class Review(PySide6.QtCore.QObject):
             app.aboutToQuit.connect(self.close)
 
     # Makes the worktree in folder, the session's, for paths, relative to the workspace, that the session changed, from its
-    # patch, rebased onto what's current: each file starts as the repository has it staged, or as the workspace has it
-    # if it isn't, and what the patch changes of it is merged in, with conflict markers where both changed the same lines.
-    # Changes are the session's, as its turns keep them. Gives its folder, or None if it can't be made. The one made
-    # before is made again. The workspace's files are reached only through files.
-    def make(self, folder, patch, changes, workspace, paths, name, files):
+    # changes, as its turns keep them, rebased onto what's current: each file starts as the repository has it staged, or
+    # as the workspace has it if it isn't, and what the session changed of it is merged in, with conflict markers where
+    # both changed the same lines. Gives its folder, or None if it can't be made. The one made before is made again. The
+    # workspace's files are reached only through files.
+    def make(self, folder, changes, workspace, paths, name, files):
         self.close()
         found = git(workspace, "rev-parse", "--show-toplevel", "--show-prefix")
         lines = os.fsdecode(found.stdout).split("\n")
@@ -143,13 +143,7 @@ class Review(PySide6.QtCore.QObject):
         root, prefix = pathlib.Path(lines[0]), lines[1]
         given = [prefix + path for path in paths]
         before = {path: change["before"] for path, change in changes.items()}
-        try:
-            after = harness.diffs.patched(patch.read_bytes(), before)
-        except OSError:
-            after = None
-        # One that doesn't apply, as when it was changed by hand, gives way to the changes it was made from.
-        if after is None:
-            after = {path: harness.diffs.data(change.get("after")) for path, change in changes.items()}
+        after = {path: harness.diffs.data(change.get("after")) for path, change in changes.items()}
         for old in folder.glob("*/"):
             drop(old)
         git(root, "worktree", "prune")

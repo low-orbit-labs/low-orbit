@@ -1122,29 +1122,11 @@ class Session(PySide6.QtCore.QObject):
         if app.compares:
             return app.open(*harness.diffs.copies(self._folder / "diff", self._workspace, before, self.name))
         paths = [path for path in before if not os.path.isabs(path)]
-        if not paths or (patch := self._write_patch()) is None:
+        if not paths:
             return False
         changes = self._conversation.changes()
-        made = self._review.make(
-            self._folder / "review", patch, changes, self._workspace, paths, self.name, self._files
-        )
+        made = self._review.make(self._folder / "review", changes, self._workspace, paths, self.name, self._files)
         return made is not None and app.open(made)
-
-    # Writes the session's changes to its folder as a patch, which /git makes its review from, rebased onto what's
-    # current; gives its path, or None if it couldn't be written.
-    def _write_patch(self):
-        made = harness.diffs.patch(self._conversation.changes())
-        path = self._folder / "changes.patch"
-        if made is None:
-            return None
-        try:
-            path.parent.mkdir(parents=True, exist_ok=True)
-            written = path.with_name(path.name + ".new")
-            written.write_bytes(made)
-            written.replace(path)
-        except OSError:
-            return None
-        return path
 
     # Retrying or rewinding the turn at index drops what came after it, so it asks first whether to undo the changes
     # those turns made to files, if they made any.
@@ -1252,9 +1234,6 @@ class Session(PySide6.QtCore.QObject):
         except OSError as error:
             self.notice(f"Couldn't save the session: {error.strerror}", True)
             return
-        # Its changes are kept beside it as a patch, once it has any.
-        if self._conversation.changes() or (self._folder / "changes.patch").exists():
-            self._write_patch()
 
     def _follow_deletion(self, target):
         if self._path is not None and target == self.target.toString():

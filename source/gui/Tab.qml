@@ -196,8 +196,7 @@ FocusScope {
                     palette.windowText: entry.waiting ? Theme.muted : Theme.text
                     markdown: tab.session.prose ?? false
                     note: entry.duration
-                    // Only sessions that run commands, like the terminal's, can kill one.
-                    killable: entry.running && !!tab.session.kill
+                    killable: entry.running
                     onKill: tab.session.kill()
                     actions: entry.model.command_actions ?? []
                     onAct: name => tab.session.act(name, entry.index)
@@ -286,8 +285,7 @@ FocusScope {
             onHeld: Voice.send()
             onEscaped: micButton.voiceState !== "" ? Voice.cancel() : tab.session.escape()
             onCopyElsewhere: if (tab.selection) tab.selection.copySelection()
-            // Only sessions that color their input, like the terminal's, have highlight.
-            Component.onCompleted: if (tab.session.highlight) tab.session.highlight(textDocument)
+            Component.onCompleted: tab.session.highlight(textDocument)
 
             // While the session works, a button that stops it, for one that can be stopped so, like the harness's agent:
             // Codicons' debug-stop, before the paperclip.
@@ -382,7 +380,7 @@ FocusScope {
             id: statusBar
             Layout.fillWidth: true
             status: tab.session.status
-            choice: tab.session.choice ?? null
+            choice: tab.session.choice
             assistantChoice: tab.session.assistant_choice ?? null
             popups: tab.statusPopups
             onOpenPage: kind => tab.openPage(kind)

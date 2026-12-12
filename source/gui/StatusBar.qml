@@ -5,8 +5,8 @@ import QtQuick.Layouts
 ToolBar {
     id: bar
     required property var status
-    // The tab's own model, which the model picker changes, or else the app's default, and its assistant's, for an app
-    // with one, like the chat.
+    // The tab's own model, which the model picker changes, and its assistant's, for an app with one, like the chat, or
+    // else the app's default assistant.
     property var choice: null
     property var assistantChoice: null
     // The app's own popups, which its segments open with open(action, segment, query). They're given the bar.
@@ -81,7 +81,7 @@ ToolBar {
             return;
         }
         if (segment.action === "model" || segment.action === "assistant") {
-            picker.choice = segment.action === "model" ? bar.choice ?? AI.main : bar.assistantChoice ?? AI.assistant;
+            picker.choice = segment.action === "model" ? bar.choice : bar.assistantChoice ?? AI.assistant;
             picker.openAbove(segment);
             return;
         }
