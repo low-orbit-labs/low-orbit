@@ -5,20 +5,34 @@ import ai.llm
 
 # A model in a tool loop: it answers, and while an answer calls tools, it's given their results and asked again. Its
 # owner runs the tools when called is emitted, and passes their results to give.
-class Agent(ai.llm.LLM):
-    # An answer's calls, each {id, name, arguments}. Their results go to give. It's emitted after answered.
+class Agent(PySide6.QtCore.QObject):
+    streamed = PySide6.QtCore.Signal(str)
+    # Each answer's text. It's emitted before called.
+    answered = PySide6.QtCore.Signal(str)
+    # An answer's calls, each {id, name, arguments}. Their results go to give.
     called = PySide6.QtCore.Signal(object)
     # Once an answer calls no tools.
     finished = PySide6.QtCore.Signal()
+    failed = PySide6.QtCore.Signal(str)
+    searched = PySide6.QtCore.Signal(str, bool)
+    truncated = PySide6.QtCore.Signal()
+    spent = PySide6.QtCore.Signal(int)
 
     # Tools are those it may call, as answer in ai.backends.router takes them.
     def __init__(self, choice, tools, parent=None):
-        super().__init__(choice, "", parent, cache=True)
+        super().__init__(parent)
+        self._llm = ai.llm.LLM(choice, "", self, cache=True)
         self._tools = list(tools)
         self._messages = []
-        self._told = ""
-        self._searches = False
-        self.replied.connect(self._take)
+        self._instructions = ""
+        self._search = False
+        self._llm.streamed.connect(self.streamed)
+        self._llm.answered.connect(self.answered)
+        self._llm.replied.connect(self._take)
+        self._llm.failed.connect(self.failed)
+        self._llm.searched.connect(self.searched)
+        self._llm.truncated.connect(self.truncated)
+        self._llm.spent.connect(self.spent)
 
     # The conversation so far, with its answers and the results of their calls, as answer takes it.
     @property
@@ -28,8 +42,8 @@ class Agent(ai.llm.LLM):
     # Starts on messages, which end with the user's, with these instructions. search is whether it may search the web.
     def start(self, messages, instructions, search):
         self._messages = list(messages)
-        self._told = instructions
-        self._searches = search
+        self._instructions = instructions
+        self._search = search
         self._ask()
 
     # Goes on with the results of the last answer's calls, each {id, name, content, failed}. said is messages to add
@@ -39,8 +53,11 @@ class Agent(ai.llm.LLM):
         self._messages += said
         self._ask()
 
+    def cancel(self):
+        self._llm.cancel()
+
     def _ask(self):
-        self.ask(self._messages, self._told, self._searches, self._tools)
+        self._llm.ask(self._messages, self._instructions, self._search, self._tools)
 
     def _take(self, reply):
         message = {"role": "assistant", "content": reply["content"], "calls": reply["calls"], "native": reply["native"]}
