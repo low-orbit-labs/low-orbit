@@ -25,8 +25,7 @@ def start(qtbot, chats, answers):
     return session, accounts
 
 
-# Kokoro, which the chat reads with until another is picked, keeping what it's asked to say, and playing nothing,
-# at once.
+# Fakes Kokoro, the chat's default reader: it records what it's asked to say, and playing ends at once, silently.
 @pytest.fixture
 def said(monkeypatch):
     texts = []
@@ -51,7 +50,7 @@ def test_a_chat_is_named_counted_and_saved(qtbot, chats):
     qtbot.waitUntil(lambda: session.name == "A title", timeout=5000)
     saved = json.loads(next(chat.chats.FOLDER.glob("*.json")).read_text())
     assert saved["turns"][0]["reply"] == "Hello."
-    # The reply's, and the title's.
+    # The reply's tokens plus the title's.
     assert saved["tokens"] == 8
 
 
@@ -100,7 +99,7 @@ def test_replies_are_read_aloud(qtbot, chats, said):
     qtbot.waitUntil(lambda: not reading(), timeout=5000)
     assert said == ["Hi.", "One.", "Two."]
     said.clear()
-    # Off again, the next reply isn't read until /read.
+    # With voice off again, the next reply isn't read until /read.
     assert session.command("voice", "")
     send(qtbot, session, "Second")
     assert said == []
@@ -118,14 +117,14 @@ def test_sound_turns_sound_effects_off_and_on(qtbot, chats, tmp_path, monkeypatc
     assert commands.run(session, "/sound") == "done"
     assert not sounds.enabled
     assert played == []
-    # Turned on again, one plays.
+    # Turned on again, a sound plays.
     assert commands.run(session, "/sound") == "done"
     assert sounds.enabled
     assert played == [gui.sounds.RATE]
 
 
-# What only looks like a meta-command the app has, like /voice where it hasn't one, isn't sent but kept to fix. Paths
-# aren't taken for one.
+# A line that looks like a meta-command but isn't one of the app's isn't sent: it stays in the input to fix. Paths
+# aren't mistaken for meta-commands.
 def test_meta_commands_the_app_hasnt_got_are_kept(qtbot, chats, tmp_path):
     session, _ = start(qtbot, chats, [])
     commands = gui.commands.Commands(None, gui.sounds.Sounds(gui.settings.Settings(tmp_path / "s.toml", "chat")))
@@ -138,7 +137,7 @@ def test_meta_commands_the_app_hasnt_got_are_kept(qtbot, chats, tmp_path):
     assert session.blocks.rowCount() == 0
 
 
-# Kokoro reads aloud until another is picked, and a voice of its that it no longer has is its default.
+# Kokoro reads aloud until another is picked. A saved voice that Kokoro no longer has falls back to its default.
 def test_kokoro_reads_until_another_is_picked(qtbot, tmp_path):
     settings = gui.settings.Settings(tmp_path / "settings.toml", "chat")
     speaker = ai.outputspeech.Speaker(settings, fakes.Accounts([]), gui.sounds.Player())
@@ -147,6 +146,6 @@ def test_kokoro_reads_until_another_is_picked(qtbot, tmp_path):
     assert speaker.summary == "Kokoro · George"
     settings.set("speech.voices.kokoro", "gone")
     assert speaker.summary == "Kokoro · Heart"
-    # The voices are only those of the one picked.
+    # Only the picked model's voices are listed.
     assert len(speaker.voices) == 20
     assert speaker.voices[0] == {"id": "af_heart", "name": "Heart", "tip": "Heart, American woman"}

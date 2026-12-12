@@ -7,8 +7,8 @@ import PySide6.QtQuick
 KEEP = PySide6.QtGui.QTextCursor.MoveMode.KeepAnchor
 
 
-# The first and last of the lines a selection is on. A line it ends at the very start of is left out, as when lines are
-# selected by dragging down to the start of the next.
+# The first and last lines a selection covers. A selection that ends at the very start of a line leaves that line out,
+# like when lines are selected by dragging down to the start of the next.
 def lines(document, anchor, position):
     start, end = sorted((anchor, position))
     first = document.findBlock(start)
@@ -18,8 +18,8 @@ def lines(document, anchor, position):
     return first, last
 
 
-# A cursor with the lines from first to last selected, without the line break after them. Its selectedText() gives line
-# breaks as U+2029, which insertText() takes as line breaks too.
+# A cursor with the lines from first to last selected, without the line break after them. Its selectedText() returns
+# line breaks as U+2029, which insertText() takes as line breaks too.
 def select(document, first, last):
     cursor = PySide6.QtGui.QTextCursor(document)
     cursor.setPosition(first.position())
@@ -31,7 +31,7 @@ def delete_line(document, anchor, position):
     first, last = lines(document, anchor, position)
     column = position - document.findBlock(position).position()
     cursor = select(document, first, last)
-    # A line break goes with the lines: the one after them, or after the last line, the one before.
+    # A line break is deleted with the lines: the one after them, or for the document's last line, the one before.
     if last.next().isValid():
         cursor.setPosition(last.next().position(), KEEP)
     elif first.previous().isValid():
@@ -39,7 +39,7 @@ def delete_line(document, anchor, position):
         cursor.setPosition(first.position() - 1)
         cursor.setPosition(end, KEEP)
     cursor.removeSelectedText()
-    # The cursor keeps its column on the line it lands on, but not inside a character that's several, like an emoji.
+    # The cursor keeps its column on the line it lands on, stepping back if that falls inside a character like an emoji.
     block = cursor.block()
     column = min(column, block.length() - 1)
     if not block.layout().isValidCursorPosition(column):
@@ -47,8 +47,8 @@ def delete_line(document, anchor, position):
     return block.position() + column, block.position() + column
 
 
-# Deletes from the cursor to the start or end of its line, or when it's there already, the line break past it, joining
-# the lines. A selection is deleted instead.
+# Deletes from the cursor to the start or end of its line. If the cursor is already there, deletes the line break past
+# it, joining the lines. A selection is deleted instead.
 def delete_to_line_edge(document, anchor, position, end):
     move = PySide6.QtGui.QTextCursor.MoveOperation
     cursor = PySide6.QtGui.QTextCursor(document)
@@ -81,13 +81,13 @@ def move_lines(document, anchor, position, down):
         return anchor, position
     moved = select(document, first, last).selectedText()
     shift = other.length() if down else -other.length()
-    # Both are written again at once, since taking out the other line and putting it back would be two edits.
+    # Both are rewritten in one edit. Taking out the other line and putting it back would be two.
     cursor = select(document, first, other) if down else select(document, other, last)
     cursor.insertText(other.text() + "\n" + moved if down else moved + "\n" + other.text())
     return anchor + shift, position + shift
 
 
-# Swaps the characters either side of the cursor and steps past them, or at the end of a line, the two before it.
+# Swaps the characters on either side of the cursor and steps past them. At the end of a line, swaps the two before it.
 def swap_characters(document, anchor, position):
     cursor = PySide6.QtGui.QTextCursor(document)
     cursor.setPosition(position)
@@ -105,7 +105,7 @@ def swap_characters(document, anchor, position):
     return cursor.position(), cursor.position()
 
 
-# By the actions on the Keybindings page whose keys make them.
+# The edits, by their actions on the Keybindings page.
 EDITS = {
     "delete_line": delete_line,
     "delete_to_line_start": functools.partial(delete_to_line_edge, end=False),

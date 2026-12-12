@@ -10,14 +10,14 @@ CHATTING = (
     "This is Chat mode, so nothing is changed and no commands are run. Say what you'd do instead; the user can switch "
     "modes for it."
 )
-# What a call to sleep is told while something works in the background, which the agent is told of once it ends.
+# The result given to a sleep command while work runs in the background.
 WAITING = (
     "Don't wait for work in the background with sleep: go on with something else, or end your turn. You're told when "
     "it ends."
 )
 
 
-# What the checker is told, to check a command in Auto mode before it runs.
+# The instructions of the checker, which checks a command in Auto mode before it runs.
 CHECKING = (
     "You check the commands an agent runs for its user, before they run, in a mode where the user isn't asked. Allow "
     "what's reasonable for the work the user asked for, like building, testing, searching, or installing what the "
@@ -30,15 +30,15 @@ CHECKING = (
 )
 
 
-# Whether a call is a command in the scratchpad, which never asks first nor is checked, and runs in Chat mode too, since
-# it can change nothing outside it: where there's no scratchpad, it's turned down.
+# Whether a call is a command in the scratchpad. It can change nothing outside the scratchpad, so it's never asked
+# about or checked, and it runs in Chat mode too. Without a scratchpad, it's turned down.
 def in_scratch(step):
     return step["name"] == "run" and (step["arguments"] or {}).get("scratch") is True
 
 
-# The calls of the agent's answer, as their steps, run one after another: each at once, or once you allow it, or once
-# the checker does, by the mode. Run runs a step's call, and finish ends it; describe gives what the checker is asked
-# about a command, and working whether something works in the background.
+# Runs the calls of the agent's answer one after another, as steps. Depending on the mode, a call runs at once, after
+# the user allows it, or after the checker does. run(step) runs a call, which ends with finish. describe(step) returns
+# what the checker is asked about a command, and working() says whether something runs in the background.
 class Calls(PySide6.QtCore.QObject):
     # A step's state changed.
     changed = PySide6.QtCore.Signal(object)
@@ -46,7 +46,7 @@ class Calls(PySide6.QtCore.QObject):
     # Every call has run: their results, for the agent.
     done = PySide6.QtCore.Signal(list)
 
-    # Checker gives the model of choice that checks a command, as it's checked.
+    # checker() returns the model that checks commands, and is called again for each check.
     def __init__(self, checker, mode, run, describe, working, parent=None):
         super().__init__(parent)
         self.mode = mode
@@ -55,13 +55,13 @@ class Calls(PySide6.QtCore.QObject):
         self._working = working
         self.batch = []
         self._checker = checker
-        # Checks commands in Auto mode, one at a time: the call it's checking.
+        # Checks commands in Auto mode, one at a time. _checking is the step being checked.
         self.checker = ai.llm.LLM(checker(), CHECKING, self, thinking=False)
         self.checker.answered.connect(self._take_check)
         self.checker.failed.connect(lambda error: self._take_check(f"It couldn't be checked: {error}", failed=True))
         self._checking = None
 
-    # Whether a call waits to be allowed.
+    # Whether a call waits for the user to allow it.
     @property
     def asking(self):
         return any(step["state"] == "asking" for step in self.batch)
@@ -71,7 +71,7 @@ class Calls(PySide6.QtCore.QObject):
         self.changed.emit(self.batch[-1])
         self._next()
 
-    # A call waiting to be allowed goes ahead if it no longer has to ask.
+    # A call that was asking goes ahead if the new mode doesn't ask about it.
     def set_mode(self, mode):
         self.mode = mode
         for step in self.batch:
@@ -81,8 +81,8 @@ class Calls(PySide6.QtCore.QObject):
                 self.waiting_changed.emit()
         self._next()
 
-    # You allowed a call that's asking, or didn't. One that isn't this answer's, like one a saved session was left asking,
-    # is ignored.
+    # The user allowed or refused a call that's asking. A step that isn't in the batch, like one a saved session was
+    # left asking about, is ignored.
     def answer(self, step, allowed):
         if step not in self.batch:
             return
@@ -90,14 +90,13 @@ class Calls(PySide6.QtCore.QObject):
             self._run(step)
         else:
             self.finish(step, "The user didn't allow this. Ask them what to do instead.", "Not allowed", 1)
-        # Only once it no longer asks, or the next call to ask wouldn't be told as asking.
+        # Emitted only once the step no longer asks, or the next call that asks wouldn't be announced.
         self.waiting_changed.emit()
 
-    # Ends a call with what the agent is told, by its status, as a command's exit status. Output, for one that failed,
-    # is why, as its line says it.
+    # Ends a call with content, which the agent is told. status is like an exit status: nonzero fails the call, and
+    # the first line of output is then shown as the reason.
     def finish(self, step, content, output, status):
-        # A command that ran has its exit status, which doesn't make the call fail; one turned down, or not allowed,
-        # does.
+        # A command that ran doesn't fail the call, whatever its exit status. One turned down or not allowed does.
         ran = step["name"] == "run" and "code" in step
         step["failed"] = bool(status) and not ran
         step["state"] = "failed" if step["failed"] else "done"
@@ -107,7 +106,7 @@ class Calls(PySide6.QtCore.QObject):
         self.changed.emit(step)
         PySide6.QtCore.QTimer.singleShot(0, self._next)
 
-    # Ends the answer's calls, as when its turn ends: those that haven't run fail, told why. Gives them all.
+    # Ends the batch, as when the turn ends. Calls that haven't run fail, with why as their content. Returns the batch.
     def stop(self, why):
         self.checker.cancel()
         self._checking = None
@@ -126,9 +125,9 @@ class Calls(PySide6.QtCore.QObject):
             return self.mode == "ask"
         return self.mode not in ("auto", "dangerous")
 
-    # Runs the next call, or asks first; once each has run, their results are given.
+    # Runs the next call, or asks about it first. Once all have run, emits done with their results.
     def _next(self):
-        # Whether a call is to sleep while something works in the background.
+        # Whether a call is a sleep command while something runs in the background.
         def sleeps(step):
             command = (step["arguments"] or {}).get("command") if step["name"] == "run" else None
             if not isinstance(command, str) or not re.match(r"\s*sleep\b", command):
@@ -139,8 +138,8 @@ class Calls(PySide6.QtCore.QObject):
             if step["state"] in ("asking", "checking", "running"):
                 return
             if step["state"] == "waiting":
-                # Waiting for what works in the background with sleep is turned down, without asking, since the agent
-                # is told when it ends.
+                # Sleeping to wait for background work is turned down without asking, since the agent is told when
+                # the work ends.
                 if sleeps(step):
                     step["state"] = "running"
                     self.finish(step, WAITING, "Not waited: you're told when work in the background ends", 1)
@@ -174,8 +173,8 @@ class Calls(PySide6.QtCore.QObject):
                 ]
             )
 
-    # A command the checker turned down doesn't run, and the agent is told to do something else, without asking you.
-    # One that couldn't be checked asks you, as one does once the mode has it ask.
+    # A command the checker turned down doesn't run: the agent is told to do something else, and the user isn't asked.
+    # A command that couldn't be checked asks the user, and so does one the mode has since come to ask about.
     def _take_check(self, answer, failed=False):
         step, self._checking = self._checking, None
         if step is None or step["state"] != "checking" or not any(step is other for other in self.batch):

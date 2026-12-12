@@ -1,11 +1,10 @@
 import harness.files
 
-# The most lines of each memory recall gives, from its first, and the most memories it gives, the latest changed
-# first.
+# How many of a memory's first lines recall shows, and the most memories it lists, the latest changed first.
 HEAD_LINES = 3
 FOUND = 100
 
-# What the model is told of each tool for its memories of the workspace, as harness.tools.TOOLS tells of the others.
+# The definitions of the memory tools given to the model, in the form of harness.tools.TOOLS.
 TOOLS = [
     {
         "name": "recall",
@@ -55,7 +54,7 @@ TOOLS = [
 NAMES = {tool["name"] for tool in TOOLS}
 
 
-# The memories in folder that hold query, case ignored, or all of them, as recall gives them.
+# What recall returns: the memories in folder that hold query, case ignored, or all of them if query is empty.
 def search(folder, query=""):
     found = []
     for path in folder.glob("*.md"):
@@ -81,8 +80,8 @@ def search(folder, query=""):
     return content
 
 
-# Runs a memory tool on the memories in folder, as harness.tools.run runs the others, and gives what it does: they
-# change none of the work. Raises harness.files.ToolError.
+# Runs a memory tool on the memories in folder and returns a result like harness.tools.run's. Its changed is always
+# None, since memories aren't part of the work. Raises harness.files.ToolError.
 def run(folder, name, arguments):
     def get(key, default=None):
         value = arguments.get(key, default)

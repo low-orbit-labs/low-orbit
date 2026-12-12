@@ -7,15 +7,15 @@ FocusScope {
     id: tab
     required property var session
     property Block selection: null
-    // Whether the window's find bar is open for the tab, which it stays while another tab shows, and its text there.
+    // Whether the window's find bar is open for this tab, and its text. Both are kept while another tab shows.
     property bool finding: false
     property string findText: ""
-    // Whether the find bar has the keys, which the window says.
+    // Whether the find bar has the keys. The window sets it.
     property bool findFocused: false
-    // What the find bar's text is found by, for the bar to step through and count.
+    // The search that finds the find bar's text, for the bar to step through and count.
     readonly property alias matches: search
     onFindingChanged: if (!finding) focusInput()
-    // The app's own popups for the status bar, and its others, like the terminal's for /ssh, if it has them.
+    // The app's popups for the status bar, and its other popups, like the terminal's for /ssh. Empty if it has none.
     property url statusPopups
     property url popups
     // The input box, which an app's popup can open above, like the harness's /btw answer.
@@ -24,7 +24,7 @@ FocusScope {
     // terminal's output fills the width.
     readonly property real lineWidth: tab.session.prose ? 140 * metrics.advanceWidth("M") + sizer.leftPadding
         + sizer.rightPadding : Infinity
-    // What its blocks and input are written in.
+    // The font of the blocks and the input.
     readonly property font textFont: tab.session.prose ? Fonts.prose : Fonts.font
     signal openPage(string kind)
     // Asks for a new tab that opens the target, like a saved chat.
@@ -41,18 +41,18 @@ FocusScope {
         (tab.session.running ? programKeys : inputBox).forceActiveFocus();
     }
 
-    // Opens one of the status bar's popups by its keys, or closes it if it's open.
+    // Opens a status bar popup from its keybinding, or closes it if it's open.
     function popup(action) {
         statusBar.openAction(action, "");
     }
 
-    // Voice input listens for the tab, or stops listening, and puts what was said in its input.
+    // Starts voice input for the tab, or stops it. What was said goes into the tab's input.
     function toggleVoice() {
         Voice.toggle(tab.session);
         inputBox.forceActiveFocus();
     }
 
-    // Runs a meta-command by its keys, or one that needs more, like /rename's name, is put in the input box to finish.
+    // Runs a meta-command from its keybinding. One that needs more, like /rename's name, goes in the input box instead.
     function command(name) {
         const text = Commands.press(tab.session, name);
         if (text !== "") {
@@ -75,7 +75,7 @@ FocusScope {
         blockList.following = blockList.atYEnd;
     }
 
-    // Brings the top of the block before or after the one at the top of the view to the top.
+    // Scrolls to the block before (step -1) or after (step 1) the one at the top of the view.
     function scrollToBlock(step) {
         const top = blockList.contentY;
         let index = blockList.indexAt(0, top);
@@ -126,10 +126,8 @@ FocusScope {
             clip: true
             spacing: 8
             model: tab.session.blocks
-            // Stops at the ends instead of bouncing past them.
             boundsBehavior: Flickable.StopAtBounds
-            // Whether the view follows a command's output as it grows: until scrolled up, and again once scrolled back
-            // to the end.
+            // Whether the view follows output as it grows. It stops when scrolled up and resumes at the end.
             property bool following: true
             onMovementEnded: following = atYEnd
             // A new command brings the view back to the end.
@@ -162,13 +160,12 @@ FocusScope {
                 leftPadding: (width - lineWidth) / 2
                 spacing: 4
 
-                // Where the text at a position in one of its fields shows, in the list's content.
+                // The rectangle of the text at a position in one of its fields, in the list content's coordinates.
                 function rectAt(field, position) {
                     return (field === "command" ? commandBlock : outputBlock).rectAt(position, blockList.contentItem);
                 }
 
-                // A line with the session's words above a block, like the chat's above its first message after it was
-                // compacted.
+                // A labeled line above a block. The chat puts one above its first message after it was compacted.
                 RowLayout {
                     width: entry.lineWidth
                     visible: (entry.model.divider ?? "") !== ""
@@ -241,8 +238,7 @@ FocusScope {
             }
         }
 
-        // The attachments for the next message, in a session that takes them, like the chat's, each with a button that
-        // takes it off.
+        // The next message's attachments, for a session that takes them, each with a button that removes it.
         Flow {
             Layout.fillWidth: true
             Layout.maximumWidth: tab.lineWidth
@@ -286,8 +282,8 @@ FocusScope {
             modeStyle: tab.session.mode_style ?? ""
             history: tab.session.history
             completion: completion
-            // Meta-commands, like /rename, are the same in every app; the rest is the session's. One that couldn't be done
-            // stays to fix.
+            // Meta-commands, like /rename, are the same in every app. Anything else goes to the session. A failed
+            // meta-command stays in the input to fix.
             onSubmitted: text => {
                 const result = Commands.run(tab.session, text);
                 if (result === "other")
@@ -295,16 +291,16 @@ FocusScope {
                 else if (result === "failed")
                     inputBox.reject(text);
             }
-            // While voice input listens for the tab, or hears what was said, Enter sends the input once that's in it, and
-            // Escape drops it.
+            // While voice input listens for the tab or hears what was said, Enter sends the input once the words are in
+            // it, and Escape drops them.
             holdEnter: micButton.voiceState !== ""
             onHeld: Voice.send()
             onEscaped: micButton.voiceState !== "" ? Voice.cancel() : tab.session.escape()
             onCopyElsewhere: if (tab.selection) tab.selection.copySelection()
             Component.onCompleted: tab.session.highlight(textDocument)
 
-            // While the session works, a button that stops it, for one that can be stopped so, like the harness's agent:
-            // Codicons' debug-stop, before the paperclip.
+            // Stops the session while it works, if it can be stopped, like the harness's agent. Codicons' debug-stop,
+            // before the paperclip.
             ToolButton {
                 id: stopButton
                 anchors.right: attachButton.visible ? attachButton.left : micButton.left
@@ -357,8 +353,8 @@ FocusScope {
                 }
             }
 
-            // Voice input, Codicons' mic, at the end of the last line: filled and red while it listens for the tab, and
-            // breathing until what was said is in the input. It's red too while it couldn't hear, with why as its tip.
+            // Voice input, Codicons' mic, at the end of the last line. It's filled and red while listening for the tab,
+            // and pulses until what was said is in the input. After a failure it's red too, with the reason as its tip.
             ToolButton {
                 id: micButton
                 readonly property bool mine: Voice.owner === tab.session
@@ -412,8 +408,8 @@ FocusScope {
         }
     }
 
-    // In an empty tab, the session's buttons, each {name, icon, tip, style}. The blocks are in a layout and can't be
-    // anchored to.
+    // The session's buttons in an empty tab, each {name, icon, tip, style}. They're placed by x and y because the
+    // blocks are in a layout and can't be anchored to.
     Row {
         x: blockList.x + blockList.width - width
         y: blockList.y
@@ -493,7 +489,7 @@ FocusScope {
         id: programKeys
         focus: !!tab.session.running && !tab.findFocused
         Keys.onPressed: event => {
-            // With Shift or Alt too, it would still send the interrupt.
+            // Ctrl+C with Shift or Alt would still interrupt, so those aren't sent either.
             if (event.key !== Qt.Key_C || !(event.modifiers & Qt.ControlModifier))
                 tab.session.press_key(event.key, event.modifiers, event.text);
             else if (event.matches(StandardKey.Copy) && tab.selection)
@@ -502,8 +498,8 @@ FocusScope {
         }
     }
 
-    // Meta-commands complete in every tab; only sessions that complete the rest of their input, like the terminal's, have
-    // completion of their own.
+    // Meta-commands complete in every tab. A session that completes the rest of its input, like the terminal's, gives
+    // its own completion.
     CommandCompletion {
         id: completion
         session: tab.session.completion ?? null
@@ -626,7 +622,7 @@ FocusScope {
         }
     }
 
-    // What voice input heard for the tab goes in at the cursor, and with Enter, is sent.
+    // What voice input heard for the tab goes in at the cursor, and is sent if Enter was pressed.
     Connections {
         target: Voice
 

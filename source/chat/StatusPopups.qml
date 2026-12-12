@@ -5,7 +5,7 @@ import gui
 Item {
     required property var bar
 
-    // Searched for the query, if it's given one, like by /resume.
+    // Opens the list of chats, searched for the query if there is one, like from /resume.
     function open(action, segment, query) {
         if (action !== "chats")
             return;
@@ -14,8 +14,8 @@ Item {
             chatList.query = query;
     }
 
-    // The saved chats, pinned first; one picked opens in a new tab, or its own if it's open. Typing finds chats by
-    // what's in them.
+    // The saved chats, pinned first. Picking one opens it in a new tab, or goes to its tab if it's already open. Typing
+    // finds chats by what's in them.
     StatusPopup {
         id: chatList
         searchable: true
@@ -23,7 +23,7 @@ Item {
         rows: {
             if (!chatList.visible)
                 return [];
-            // Read so the rows follow the chats changing, like one being deleted.
+            // Read so this binding updates when the chats change, like when one is deleted.
             bar.status.chats;
             return bar.status.find(chatList.query);
         }

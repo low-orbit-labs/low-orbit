@@ -23,17 +23,17 @@ class Tabs(PySide6.QtCore.QAbstractListModel):
     KIND = SESSION + 1
     UNSEEN = SESSION + 2
 
-    # Targets are what the first tabs open. New session gives None for a target that makes no tab, which shows the start
-    # page instead.
+    # targets are what the first tabs open. new_session returns None for a target that makes no tab, and the start page
+    # shows instead.
     def __init__(self, new_session, targets=(), sounds=None, parent=None):
         super().__init__(parent)
         self._new_session = new_session
         self._sounds = sounds
         self.sessions = []
-        # The session of the tab that shows, and the exit status of what ended in each other tab since it last did.
+        # The shown tab's session, and for each other tab, the exit status of what ended there since it was last shown.
         self._shown = None
         self._unseen = {}
-        # Each session's connections, undone as its tab closes, since a kept session can be opened in a tab again.
+        # Each session's connections, disconnected as its tab closes, since a kept session can open in a tab again.
         self._connections = {}
         for target in targets:
             self.add(len(self.sessions), target, start=False)
@@ -50,12 +50,12 @@ class Tabs(PySide6.QtCore.QAbstractListModel):
             return session
         if role == self.KIND:
             return session.kind if isinstance(session, Page) else "session"
-        # -1 for nothing.
+        # -1 when nothing has ended unseen.
         if role == self.UNSEEN:
             return self._unseen.get(session, -1)
         return None
 
-    # The window says which tab shows, by its row, whenever that changes. What ended there has now been seen.
+    # The window calls this with the shown tab's row whenever that changes. What ended in that tab has now been seen.
     @PySide6.QtCore.Slot(int)
     def show(self, row):
         self._shown = self.sessions[row] if 0 <= row < len(self.sessions) else None
@@ -64,7 +64,7 @@ class Tabs(PySide6.QtCore.QAbstractListModel):
 
     @PySide6.QtCore.Slot(int, PySide6.QtCore.QUrl, result=int)
     def add(self, row, target, start=True):
-        # A session that shows what the target opens, like a saved chat, is gone to instead of opened twice.
+        # If a tab already shows what the target opens, like a saved chat, its row is returned and no second tab opens.
         for open_row, session in enumerate(self.sessions):
             if not target.isEmpty() and getattr(session, "target", None) == target:
                 return open_row
@@ -73,12 +73,12 @@ class Tabs(PySide6.QtCore.QAbstractListModel):
             return self.open_page("start", row) if start else -1
         self.beginInsertRows(PySide6.QtCore.QModelIndex(), row, row)
 
-        # Unless its tab was closed already, as a session that's kept, like a harness subagent's, can be.
+        # The tab may be closed already while its session lives on, if the session is kept, like a harness subagent's.
         def ended():
             if session in self.sessions:
                 self.close(self.sessions.index(session))
 
-        # Whether you're not there to see a session: it's in another tab, or the window is behind another.
+        # Whether the user can't see a session: it's in another tab, or the app isn't the active one.
         def away(other):
             active = PySide6.QtCore.Qt.ApplicationState.ApplicationActive
             return self._shown is not other or PySide6.QtGui.QGuiApplication.applicationState() != active
@@ -87,8 +87,8 @@ class Tabs(PySide6.QtCore.QAbstractListModel):
             if self._sounds is not None and session in self.sessions:
                 self._sounds.play(name)
 
-        # A failure sounds wherever it is; what's done sounds only while you're away. In another tab, its status stays
-        # on the tab until you come back, and a failure stays even if a later command succeeds.
+        # A failure always sounds. Success sounds only while the user is away. In another tab, the status stays on the
+        # tab until the user comes back, and a failure stays even if a later command succeeds.
         def finished(status):
             if session in self.sessions and self._shown is not session and self._unseen.get(session, -1) <= 0:
                 self._unseen[session] = status
@@ -97,14 +97,14 @@ class Tabs(PySide6.QtCore.QAbstractListModel):
             if status != 0 or away(session):
                 play("done" if status == 0 else "failed")
 
-        # Work that waits on you, like a call to allow, sounds unless it's in the tab you're looking at. A subagent's
-        # sounds in its parent's tab too, whose status bar is all that shows it.
+        # Work that waits on the user, like a call to allow, sounds unless the user is looking at its tab. A subagent's
+        # sounds even in its parent's tab, where only the status bar shows it.
         def needs_you(asking):
             if away(asking):
                 play("asking")
 
         connections = [session.ended.connect(ended), session.finished.connect(finished)]
-        # Only some sessions wait on you.
+        # Only some sessions wait on the user.
         if hasattr(session, "needs_you"):
             connections.append(session.needs_you.connect(needs_you))
         self._connections[session] = connections
@@ -133,7 +133,7 @@ class Tabs(PySide6.QtCore.QAbstractListModel):
         self.endMoveRows()
 
     @PySide6.QtCore.Slot(int)
-    # A session that's kept, like a harness subagent's, which another owns, isn't closed with its tab.
+    # A kept session, like a harness subagent's, belongs to another session, so it isn't closed with its tab.
     def close(self, row):
         self.beginRemoveRows(PySide6.QtCore.QModelIndex(), row, row)
         session = self.sessions.pop(row)

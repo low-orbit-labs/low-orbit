@@ -2,8 +2,8 @@ import QtQuick
 import QtQuick.Controls
 import QtQuick.Layouts
 
-// A big icon over its label, for the window once every tab is closed. With the keyboard, the one with focus stands out
-// as hovering does, and Enter clicks it.
+// A big icon over its label, for the window once every tab is closed. The button with keyboard focus is raised like a
+// hovered one, and Enter clicks it.
 ToolButton {
     id: startButton
     property string glyph

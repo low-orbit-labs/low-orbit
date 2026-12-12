@@ -23,5 +23,5 @@ class Clipboard(PySide6.QtCore.QObject):
                 cursor.setPosition(position)
                 cursor.setPosition(position + length, PySide6.QtGui.QTextCursor.MoveMode.KeepAnchor)
                 cursor.insertText(alt)
-            text = document.toPlainText()  # Remove rich text
+            text = document.toPlainText()
         PySide6.QtGui.QGuiApplication.clipboard().setText(text)

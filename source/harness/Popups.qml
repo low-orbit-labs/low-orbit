@@ -3,7 +3,7 @@ import QtQuick.Controls
 import QtQuick.Layouts
 import gui
 
-// The harness's popup that isn't its status bar's: /btw's answer.
+// The harness's popup that doesn't belong to its status bar: the answer to /btw.
 Item {
     id: popups
     required property var tab
@@ -17,9 +17,8 @@ Item {
         return true;
     }
 
-    // The answer to a /btw question as it comes in, under the question; it isn't kept in the session. It opens just
-    // above the input box, as wide as it, and grows up to half the window. It has the keyboard, so Esc closes it
-    // without stopping the agent. Closing it drops an answer still coming.
+    // The answer to a /btw question as it comes in, under the question. It isn't kept in the session. The popup takes
+    // the keyboard, so Esc closes it without stopping the agent. Closing it drops an answer that's still coming.
     PopupBox {
         id: btw
         parent: popups.tab.input

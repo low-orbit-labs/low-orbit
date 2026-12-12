@@ -34,7 +34,7 @@ COMMANDS = {
     "read": ("/read", "Read the last reply aloud, or stop reading"),
     "voice": ("/voice", "Read replies aloud in the tab as they come, or stop"),
 }
-# What the assistant is told, to name a chat from how it starts, and to compact one that has grown long.
+# The assistant's instructions for naming a chat and for compacting one.
 NAMING = (
     "You name chats. Given how one starts, reply with only a short title for it, of two to five words, with no quotes "
     "and no ending punctuation."
@@ -43,11 +43,11 @@ SUMMARIZING = (
     "You compact chats. Summarize the conversation you're given so it can go on without it: keep every fact, decision, "
     "name, number, piece of code and open question that later replies may need. Write it as notes."
 )
-# Shown above the first message after the chat was compacted, and while it's compacted before that message is sent.
+# The divider above the first message after the chat was compacted, and what it says while the chat is being compacted.
 DIVIDER = "Compacted conversation"
 COMPACTING = "Compacting conversation…"
-# A reply's buttons besides copy: Codicons' refresh, discard, repo-forked and unmute; and debug-stop in place of unmute
-# while it's read aloud, which shows without hovering.
+# A reply's buttons besides copy, with Codicons' refresh, discard, repo-forked and unmute. While the reply is read
+# aloud, debug-stop replaces unmute and shows without hovering.
 BUTTONS = {
     "retry": {"name": "retry", "icon": "", "tip": "Retry"},
     "rewind": {"name": "rewind", "icon": "", "tip": "Rewind to here"},
@@ -57,30 +57,30 @@ BUTTONS = {
 READING_BUTTON = {"name": "read", "icon": "\uead7", "tip": "Stop reading", "shown": True}
 # Codicons' unmute, in the status bar while replies are read aloud as they come.
 VOICE_ICON = "\ueb75"
-# A message's button besides copy, which rewinds to before it, taking it back to change.
+# A message's button besides copy. It rewinds to before the message and puts the message back in the input.
 MESSAGE_BUTTONS = [{"name": "rewind_message", "icon": BUTTONS["rewind"]["icon"], "tip": "Rewind this message"}]
 # Codicons' eye-closed, for a chat that's never saved.
 INCOGNITO_ICON = ""
-# A turn's error while its reply comes, so a chat saved then, like when the app quits, shows that it never came.
+# A turn's error while its reply is coming, so a chat last saved mid-reply, like when the app quits, shows this.
 CUT_OFF = "The reply was cut off."
 
 
-# A turn as it starts, with these of its fields.
+# A new turn, with defaults for the fields not given.
 def new_turn(**fields):
     turn = {"message": "", "reply": "", "error": None, "duration": "", "model": "", "tokens": 0}
     return turn | {"searches": [], "attachments": [], "truncated": False} | fields
 
 
-# A tab's chat: turns of {message, reply, error, duration, model, tokens, searches, truncated}, its searches each
-# {query, at}, where in the reply it was made. It's saved whenever it changes, unless the tab is incognito.
+# A tab's chat. Its turns are dicts as new_turn makes them. A turn's searches are each {query, at}, where at is the
+# place in the reply where the search was made. The chat is saved whenever it changes, unless the tab is incognito.
 class Session(PySide6.QtCore.QObject):
-    # A chat doesn't end by itself, but every app's tabs listen for it.
+    # Every app's tabs close on this. A chat emits it only when its saved chat is deleted.
     ended = PySide6.QtCore.Signal()
     fill = PySide6.QtCore.Signal(str)
     # Asks for a new tab that opens the target, like a fork's file.
     open = PySide6.QtCore.Signal(PySide6.QtCore.QUrl)
-    # Asks the status bar to open what one of its segments does, by its action, like the saved chats for /resume, and
-    # to search them for the query, if it's given one.
+    # Asks the status bar to open the popup of the segment with this action, like "chats" for /resume, and to search it
+    # for the query, if there is one.
     popup = PySide6.QtCore.Signal(str, str)
     busy_changed = PySide6.QtCore.Signal()
     name_changed = PySide6.QtCore.Signal()
@@ -90,18 +90,17 @@ class Session(PySide6.QtCore.QObject):
     voice_changed = PySide6.QtCore.Signal()
     badges_changed = PySide6.QtCore.Signal()
     attachments_changed = PySide6.QtCore.Signal()
-    # Asks the tab to let you pick files to attach, as /attach does with no file.
+    # Asks the tab to let the user pick files to attach, as /attach with no file does.
     pick_files = PySide6.QtCore.Signal()
-    # When a reply ends, as a command's exit status would: 0 if it came, 1 if it failed.
+    # Emitted when a reply ends, with 0 if it came or 1 if it failed, like a command's exit status.
     finished = PySide6.QtCore.Signal(int)
 
-    # An incognito tab opens the chat kept for it, like a fork's, if it's given one. The speaker reads replies aloud for
-    # every tab.
+    # kept is the chat an incognito tab opens, like a fork, or None for a new one. Every tab shares the speaker.
     def __init__(self, chats, speaker, path, theme, fonts, accounts, parent=None, incognito=False, kept=None):
         super().__init__(parent)
         self._chats = chats
         self._speaker = speaker
-        # Whether its replies are read aloud as they come, which /voice turns on or off.
+        # Whether replies are read aloud as they come. /voice toggles it.
         self._voice = False
         speaker.changed.connect(self._show_buttons)
         speaker.failed.connect(lambda owner, error: owner is self and self.notice(error, True))
@@ -122,15 +121,15 @@ class Session(PySide6.QtCore.QObject):
         self._blocks = gui.response_blocks.ResponseBlocks(fields, self)
         self._history = gui.history.History(self, take_back=lambda: "\n\n".join(filter(None, self._unqueue())))
         self._highlighter = gui.markdown.Highlighter(theme, self, fonts)
-        # The tab's own model, which the status bar's picker changes and the chat saves; None for what was saved while
-        # the chat is opened, when it's being picked from what was saved.
+        # The tab's own model, which the status bar's picker changes and the chat saves. _saved_choice is the choice
+        # last saved, or None while a chat is being opened, so restoring its choice doesn't save it again.
         self._saved_choice = None
         self._choice = accounts.tab_choice(self)
         self._choice.changed.connect(self._follow_choice)
         self._assistant_choice = accounts.tab_choice(self, assistant=True)
         self._assistant_choice.changed.connect(self._follow_choice)
-        # Whether its replies can search the web, which /search turns on or off. It's saved with the chat, and kept
-        # when the tab starts a new one.
+        # Whether replies can search the web. /search toggles it. It's saved with the chat, and kept when the tab starts
+        # a new one.
         self._search = accounts.search
         self._status = Status(self, chats, self)
         self._llm = ai.llm.LLM(self._choice, INSTRUCTIONS, self, cache=True)
@@ -148,25 +147,25 @@ class Session(PySide6.QtCore.QObject):
         self._compactor.failed.connect(self._fail_compacting)
         self._usage = ai.llm.Usage([self._llm, self._namer, self._compactor], self)
         self._usage.changed.connect(self._show_usage)
-        # The row of the /compact that asked for the compacting, if one did.
+        # The row of the /compact that started the compacting, or None if it started by itself.
         self._compact_row = None
-        # The row of the /compact that compacted it last, which shows the divider in place of the next message.
+        # The row of the /compact that last compacted the chat. It shows the divider, so the next message doesn't.
         self._divider_row = None
-        # The turn whose reply is coming, what has come of it, whether it's searching, and when it was asked for, by
-        # time.monotonic.
+        # The index of the turn whose reply is coming, the reply so far, whether it's searching now, and when it was
+        # asked for, by time.monotonic.
         self._replying = None
         self._reply = ""
         self._searching = False
         self._asked = 0.0
-        # Messages sent while a reply comes wait for it, in order, each as its text, its attachments and its block's row.
+        # Messages waiting to be sent, in order, each as (text, attachments, its block's row).
         self._queue = []
-        # The attachments for the next message, as {name, type, id}, the id Chats holds their data by.
+        # The next message's attachments, each {name, type, id}. Chats holds their data by the id.
         self._pending = ai.attachments.Pending(
             lambda name, kind, data: {"name": name, "type": kind, "id": self._chats.hold(data, kind)}, self
         )
         self._pending.changed.connect(self.attachments_changed)
         self._pending.failed.connect(lambda error: self.notice(error, True))
-        # The reply shows as it comes, but not each piece, since each showing converts all of it from Markdown.
+        # The coming reply isn't shown on every piece, because each showing converts the whole reply from Markdown.
         self._show_timer = PySide6.QtCore.QTimer(self, singleShot=True)
         self._show_timer.timeout.connect(self._show_unshown)
         self._unshown = False
@@ -175,7 +174,7 @@ class Session(PySide6.QtCore.QObject):
         self._clock_timer.timeout.connect(self._show_duration)
         theme.changed.connect(self._show_replies)
         fonts.changed.connect(self._show_replies)
-        # Once its chat is deleted, as from the list of chats, it's no longer saved, and its tab closes.
+        # True once its chat is deleted from the list of chats. It's then no longer saved, and its tab closes.
         self._deleted = False
         chats.deleted.connect(self._follow_deletion)
         chats.changed.connect(self.badges_changed)
@@ -223,7 +222,7 @@ class Session(PySide6.QtCore.QObject):
     def attachments(self):
         return ai.attachments.chips(self._pending.items)
 
-    # The name /rename gave it, or else the title the assistant gave it, or else, until then, its first message.
+    # The name from /rename, or else the assistant's title, or else the start of the first message.
     @PySide6.QtCore.Property(str, notify=name_changed)
     def name(self):
         if self._name is not None:
@@ -237,7 +236,7 @@ class Session(PySide6.QtCore.QObject):
             first = self._turns[0]["attachments"][0]["name"]
         return first if len(first) <= 30 else first[:29].rstrip() + "…"
 
-    # The file it's saved in, which opens it again; empty until it's saved, so always while it's incognito.
+    # The file the chat is saved in, which opens it again. Empty until it's saved, so always empty while incognito.
     @PySide6.QtCore.Property(PySide6.QtCore.QUrl, notify=target_changed)
     def target(self):
         return PySide6.QtCore.QUrl.fromLocalFile(str(self._path)) if self._path else PySide6.QtCore.QUrl()
@@ -246,12 +245,12 @@ class Session(PySide6.QtCore.QObject):
     def incognito(self):
         return self._incognito
 
-    # Whether its replies can search the web, which its status bar shows.
+    # Whether replies can search the web.
     @PySide6.QtCore.Property(bool, notify=search_changed)
     def search(self):
         return self._search
 
-    # Whether its replies are read aloud as they come, which its status bar shows.
+    # Whether replies are read aloud as they come.
     @PySide6.QtCore.Property(bool, notify=voice_changed)
     def voice(self):
         return self._voice
@@ -268,7 +267,7 @@ class Session(PySide6.QtCore.QObject):
             return [{"icon": INCOGNITO_ICON, "style": "purple"}]
         return [{"icon": "", "style": "accent2"}] if self.pinned else []
 
-    # Its button in an empty tab, which turns it incognito or back.
+    # The button in an empty tab, which turns incognito on or off.
     @PySide6.QtCore.Property(list, notify=incognito_changed)
     def buttons(self):
         tip = "This chat won't be saved" if self._incognito else "Don't save this chat"
@@ -279,7 +278,7 @@ class Session(PySide6.QtCore.QObject):
         if name == "incognito":
             self.toggle_incognito()
 
-    # Turns the tab incognito while it has no chat, as its icon does in an empty tab, or back, which saves the chat it has.
+    # Turns incognito on, which only a tab with no chat can do, or off, which saves the chat it has.
     def toggle_incognito(self):
         if self._turns and not self._incognito:
             return
@@ -294,7 +293,7 @@ class Session(PySide6.QtCore.QObject):
     def highlight(self, document):
         self._highlighter.setDocument(document.textDocument())
 
-    # A message is sent with the attachments waiting for it, and needs no text if it has some.
+    # Sends a message with the attachments waiting for it. With attachments, it needs no text.
     @PySide6.QtCore.Slot(str)
     def submit(self, text):
         text = text.strip()
@@ -308,13 +307,13 @@ class Session(PySide6.QtCore.QObject):
         if not self.busy:
             self._ask_next()
 
-    # Attaches files to the next message, like those dropped on the tab or picked, saying why for any that can't be.
+    # Attaches files to the next message, like those dropped on the tab or picked, with a notice for any that can't be.
     @PySide6.QtCore.Slot(list)
     def attach(self, urls):
         self._pending.attach(urls)
 
-    # Takes a paste that isn't text: files copied, as from a file manager, or an image, like a screenshot. Gives whether
-    # it did, so text is pasted as it is.
+    # Attaches a paste that isn't text: copied files, or an image, like a screenshot. Returns False for text, which the
+    # input then pastes as usual.
     @PySide6.QtCore.Slot(result=bool)
     def paste(self):
         return self._pending.paste()
@@ -324,8 +323,8 @@ class Session(PySide6.QtCore.QObject):
     def detach(self, index):
         self._pending.detach(index)
 
-    # Esc takes back the message whose reply is coming, stopping it, and puts it back in the input to change and send
-    # again, with the messages waiting after it. While the chat is compacted instead, it stops that.
+    # Esc takes back the message whose reply is coming: the reply is dropped, and the message goes back in the input
+    # with the messages waiting after it. With no reply coming, it stops the compacting instead.
     @PySide6.QtCore.Slot()
     def escape(self):
         if self._replying is not None:
@@ -333,8 +332,8 @@ class Session(PySide6.QtCore.QObject):
         else:
             self._refill(self._stop())
 
-    # The message's stop button stops its reply, keeping what came of it, and puts the messages waiting for it back in the
-    # input, and stops reading aloud, as /kill does. It gives whether a reply, compacting or reading was going.
+    # The stop button and /kill stop the reply, keeping what came of it, put the waiting messages back in the input and
+    # stop reading aloud. Returns whether a reply, compacting or reading was going.
     @PySide6.QtCore.Slot(result=bool)
     def kill(self):
         busy = self.busy or self._speaker.reading(self)
@@ -354,7 +353,7 @@ class Session(PySide6.QtCore.QObject):
         elif name in ("fork", "read") and (error := self._fork(index) if name == "fork" else self._read(index)):
             self.notice(error, True)
 
-    # The chat's own meta-commands, which act at its end, like the buttons on its last reply. Gives whether it could.
+    # Runs a chat meta-command, which acts at the chat's end like its last reply's buttons. Returns whether it could.
     def command(self, name, argument):
         last = len(self._turns) - 1
         if name in ("retry", "rewind", "fork", "export") and not self._turns:
@@ -363,7 +362,7 @@ class Session(PySide6.QtCore.QObject):
             self._retry(last)
         elif name == "rewind":
             self._rewind(last - 1)
-        # A fork has only replies that have come, so not one that's still coming.
+        # A fork holds only finished replies, so it stops before one that's still coming.
         elif name == "fork" and self._replying == 0:
             return False
         elif name == "fork":
@@ -391,10 +390,10 @@ class Session(PySide6.QtCore.QObject):
             except OSError:
                 return False
         elif name == "compact":
-            # Not while a reply comes, nor with nothing new.
+            # Not while busy, nor with no turns since the last summary.
             if self.busy or len(self._turns) <= self._compactor.covered:
                 return False
-            # It shows as the divider while it's compacted.
+            # The /compact's block shows as the divider while the chat is being compacted.
             row = self._blocks.rowCount()
             self._append("", "", -1)
             self._compact(row)
@@ -405,21 +404,21 @@ class Session(PySide6.QtCore.QObject):
         elif name == "incognito" and self._incognito:
             self.toggle_incognito()
         elif name == "incognito":
-            # A chat it has stays saved, as with /clear.
+            # The chat the tab has stays saved, as with /clear.
             if self._turns:
                 self.clear()
             self.toggle_incognito()
         elif name == "pin" and self._incognito:
             return False
-        # Its tab shows that it's pinned, so it says nothing. A chat that isn't saved, as while it's empty, is pinned
-        # once it is.
+        # The tab's icon shows the pin, so /pin prints nothing. An empty chat isn't saved yet, so it's pinned later,
+        # once it's saved.
         elif name == "pin" and self._turns:
             self._chats.act("unpin" if self.pinned else "pin", self.target.toString())
         elif name == "pin":
             self._pin = not self._pin
             self.badges_changed.emit()
-        # Opens the chat named so, or else the only one with every word, as picking it from the list would; or, if
-        # several have them, the list searched for them.
+        # Opens the chat with exactly this name, or else the only chat that has every word. If several have them, opens
+        # the list searched for the words.
         elif name == "resume" and argument:
             rows = [row for row in self._chats.find(argument) if row.get("target")]
             named = [row for row in rows if row["text"].casefold() == argument.casefold()]
@@ -440,8 +439,8 @@ class Session(PySide6.QtCore.QObject):
         elif name == "read":
             replies = [index for index, turn in enumerate(self._turns) if turn["reply"] and not turn["error"]]
             return bool(replies) and not self._read(replies[-1])
-        # Turning it on while a reply comes reads that one from its start. It can't be turned on while the voice picked
-        # can't be used, like without its provider's key.
+        # Turning voice on while a reply is coming reads that reply from its start. It can't be turned on while the
+        # picked voice can't be used, like without its provider's key.
         elif name == "voice" and not self._voice and self._speaker.problem():
             return False
         elif name == "voice":
@@ -453,7 +452,7 @@ class Session(PySide6.QtCore.QObject):
                 self._feed()
         return True
 
-    # Shows what went wrong outside of a meta-command, which says nothing, like a dropped file that can't be attached.
+    # Shows what went wrong, like a dropped file that can't be attached. Meta-commands don't use it: they print nothing.
     def notice(self, text, failed):
         self._append("", gui.response_blocks.notice(text), int(failed))
 
@@ -483,7 +482,7 @@ class Session(PySide6.QtCore.QObject):
                 kept.append(attachment)
         self._pending.put_back(kept)
 
-    # A new chat in the tab; the one it had stays saved, unless the tab is incognito.
+    # Starts a new chat in the tab. The old one stays saved, unless the tab is incognito.
     def clear(self):
         waiting = self._stop()
         self._open(None)
@@ -504,7 +503,7 @@ class Session(PySide6.QtCore.QObject):
     def _open(self, path, kept=None):
         chat = self._chats.load(path) if path is not None else None
         self._path = path if chat is not None else None
-        # Whether it's pinned while it isn't saved, as while it's empty; once saved, the saved chats know.
+        # Whether the chat is pinned before it's saved, like while it's empty. Once it's saved, Chats knows.
         self._pin = False
         chat = chat or kept or {"name": "", "turns": []}
         self._name = chat["name"] if chat.get("renamed") else None
@@ -520,7 +519,7 @@ class Session(PySide6.QtCore.QObject):
         self.search_changed.emit()
         self._turns = [new_turn(**turn) for turn in chat["turns"] if isinstance(turn, dict)]
         for turn in self._turns:
-            # Searches were once only counted.
+            # Older chats saved only a count of searches.
             if not isinstance(turn["searches"], list):
                 turn["searches"] = []
             attachments = turn["attachments"] if isinstance(turn["attachments"], list) else []
@@ -548,7 +547,7 @@ class Session(PySide6.QtCore.QObject):
                     "attachments": ai.attachments.chips(turn["attachments"]),
                 }
             )
-        # A chat saved before totals were counts its replies'.
+        # A chat saved before totals were kept gets the sum of its replies' tokens.
         saved = chat.get("tokens")
         saved = saved if isinstance(saved, int) else sum(turn["tokens"] for turn in self._turns)
         self._usage.restore(saved)
@@ -556,8 +555,7 @@ class Session(PySide6.QtCore.QObject):
         self.target_changed.emit()
         self._show_usage()
 
-    # Asks for the reply to the first message waiting, which becomes a turn; but first compacts the chat, if it has
-    # grown too long.
+    # Makes the first waiting message a turn and asks for its reply. If the chat has grown too long, compacts it first.
     def _ask_next(self):
         tokens = next((turn["tokens"] for turn in reversed(self._turns) if turn["tokens"]), 0)
         if self._compactor.due(len(self._turns), tokens):
@@ -570,7 +568,7 @@ class Session(PySide6.QtCore.QObject):
         self._blocks.update(row, "divider", self._divider(len(self._turns) - 1))
         self._ask(len(self._turns) - 1)
 
-    # Asks for the reply to the turn at index, in place of any it had.
+    # Asks for the reply to the turn at index, replacing any reply it had.
     def _ask(self, index):
         turn = self._turns[index]
         turn.update(reply="", error=CUT_OFF, duration="", model="", tokens=0, searches=[], truncated=False)
@@ -595,12 +593,12 @@ class Session(PySide6.QtCore.QObject):
         self.busy_changed.emit()
         self._clock_timer.start()
         self._save()
-        # The turns before it whose replies came, but for those compacted, which the instructions give the summary of,
-        # and its message.
+        # Sends the earlier turns whose replies came, then this turn's message. Compacted turns are left out, since the
+        # instructions carry their summary.
         instructions = (self._instructions or INSTRUCTIONS) + self._compactor.told("chat")
         start = self._compactor.covered
 
-        # A message with the data of its attachments, but for any that are gone.
+        # A turn's message with its attachments' data, without any that are gone.
         def asked(earlier):
             files = []
             for attachment in earlier["attachments"]:
@@ -619,7 +617,7 @@ class Session(PySide6.QtCore.QObject):
         self._feed()
         self._show_soon()
 
-    # Shows the coming reply as it is now, or soon, if it was shown only just now.
+    # Shows the coming reply now, or soon if it was just shown.
     def _show_soon(self):
         if self._show_timer.isActive():
             self._unshown = True
@@ -637,7 +635,7 @@ class Session(PySide6.QtCore.QObject):
             output = self._render(self._reply, searches, self._searching)
             self._blocks.update(self._rows[self._replying], "output", output)
             self._unshown = False
-            # Converting takes longer as the reply grows, so it waits five times as long before the next.
+            # Converting takes longer as the reply grows, so the next showing waits five times as long as this one took.
             self._show_timer.start(max(50, round((time.perf_counter() - start) * 5000)))
 
     # An answer's tokens come just before it does.
@@ -645,7 +643,7 @@ class Session(PySide6.QtCore.QObject):
         if self._replying is not None:
             self._turns[self._replying]["tokens"] += count
 
-    # A search shows in the reply where it was made, while it's made and after.
+    # Records a search at the place in the reply where it was made, so it shows there during the search and after.
     def _take_search(self, query, finished):
         if self._replying is None:
             return
@@ -657,7 +655,7 @@ class Session(PySide6.QtCore.QObject):
         self._searching = not finished
         self._show_soon()
 
-    # A reply is told it stopped at its length limit just before it ends, which shows it.
+    # Comes just before the end of a reply that stopped at its length limit, so the reply can show that.
     def _take_truncation(self):
         if self._replying is not None:
             self._turns[self._replying]["truncated"] = True
@@ -682,7 +680,7 @@ class Session(PySide6.QtCore.QObject):
         turn = self._turns[index]
         took = gui.response_blocks.duration(time.monotonic() - self._asked)
         turn.update(reply=reply, error=error, duration=took, model="" if error else self._choice.model)
-        # The reply it ends with lacks the space it came with at its start, so its searches move up as much.
+        # The final reply lacks the leading whitespace the coming one had, so its searches' places move back by as much.
         self._searching = False
         lead = len(self._reply) - len(self._reply.lstrip())
         for search in turn["searches"]:
@@ -703,7 +701,8 @@ class Session(PySide6.QtCore.QObject):
         if self._queue:
             self._ask_next()
 
-    # Stops the coming reply, keeping what came of it, or the compacting. The messages waiting are taken back, and given.
+    # Stops the coming reply, keeping what came of it, and any compacting or reading aloud. Returns the waiting
+    # messages, which it takes out of the queue.
     def _stop(self):
         waiting = self._unqueue()
         if self._compactor.running:
@@ -724,7 +723,7 @@ class Session(PySide6.QtCore.QObject):
             if ended:
                 self._speaker.end()
 
-    # Reads the reply of the turn at index aloud, or stops if it's being read. Gives why it couldn't, or "".
+    # Reads the reply of the turn at index aloud, or stops if it's being read. Returns why it couldn't, or "".
     def _read(self, index):
         if self._speaker.reading(self, index):
             self._speaker.stop()
@@ -735,20 +734,20 @@ class Session(PySide6.QtCore.QObject):
             self._speaker.end()
         return error
 
-    # Takes the messages waiting to be sent out of the queue, with their blocks, and gives them, as Up does in the input
+    # Takes the waiting messages out of the queue, with their blocks, and returns their texts. Up in the input does this
     # before it steps into the history.
     def _unqueue(self):
         waiting = [message for message, _, _ in self._queue]
         if self._queue:
             self._take_back([attachment for _, attachments, _ in self._queue for attachment in attachments])
-            # They come after every turn, so only what came after them, like notices, moves up.
+            # Their blocks come after every turn's, so only later blocks, like notices, move up.
             rows = {row for _, _, row in self._queue}
             self._queue = []
             self._blocks.keep([row for row in range(self._blocks.rowCount()) if row not in rows])
         return waiting
 
-    # Asks the assistant to summarize the turns since the last summary, with that summary. Row is the block of the
-    # /compact that asked, if one did, which shows it's compacted; or else the message waiting for it does, above it.
+    # Asks the assistant to summarize the turns since the last summary, together with that summary. row is the block of
+    # the /compact that asked, which shows the divider. Without one, the first waiting message shows it.
     def _compact(self, row=None):
         parts = []
         for turn in self._turns[self._compactor.covered :]:
@@ -775,8 +774,8 @@ class Session(PySide6.QtCore.QObject):
         if self._queue and self._replying is None:
             self._ask_next()
 
-    # Shows how compacting ended. The block of the /compact that asked becomes the divider once it's done, or else shows
-    # why it isn't. One that came by itself says only if it failed, since the message waiting shows the divider.
+    # Shows how compacting ended. The block of the /compact that asked becomes the divider, or shows why it failed.
+    # Compacting that started by itself shows only a failure, since the waiting message shows the divider.
     def _end_compacting(self, text, status):
         row, self._compact_row = self._compact_row, None
         if row is not None and status == 0:
@@ -801,7 +800,7 @@ class Session(PySide6.QtCore.QObject):
             self._blocks.update(self._divider_row, "divider", "")
         self._divider_row = None
 
-    # Unless a /compact shows the divider already.
+    # The first turn after the summary shows the divider, unless a /compact's block shows it already.
     def _divider(self, index):
         return DIVIDER if 0 < index == self._compactor.covered and self._divider_row is None else ""
 
@@ -824,7 +823,7 @@ class Session(PySide6.QtCore.QObject):
         if messages := [message for message in messages if message]:
             self.fill.emit("\n\n".join(messages))
 
-    # A message as the assistant is told it, which can't see its attachments, but is told their names.
+    # A message as text, with the names of its attachments, for the assistant, which can't see them.
     def _said(self, turn):
         names = ", ".join(attachment["name"] for attachment in turn["attachments"])
         return f"{turn['message']}\n\n(Attached: {names})".strip() if names else turn["message"]
@@ -839,17 +838,17 @@ class Session(PySide6.QtCore.QObject):
     def _rewind(self, index):
         waiting = self._stop()
         message = self._turns[index + 1]["message"]
-        # Taken back before the chat is saved without them, which deletes those no saved chat has.
+        # Taken back first, because saving the chat without them deletes their files.
         self._take_back(self._turns[index + 1]["attachments"])
         self._drop(index + 1)
         self._show_buttons()
         self._save()
         self._refill([message, *waiting])
 
-    # A copy of the chat up to the turn at index, saved and opened in a new tab; or else gives why it couldn't be saved.
+    # Opens a copy of the chat up to the turn at index in a new tab. Returns why it couldn't be saved, or None.
     def _fork(self, index):
         turns = self._turns[: index + 1]
-        # It counts only the tokens of the replies it has.
+        # The fork counts only the tokens of the replies it has.
         tokens = sum(turn["tokens"] for turn in turns)
         chat = self._saved(turns) | {"name": f"{self.name} (fork)", "renamed": True, "tokens": tokens}
         if self._incognito:
@@ -863,7 +862,7 @@ class Session(PySide6.QtCore.QObject):
         self.open.emit(PySide6.QtCore.QUrl.fromLocalFile(str(path)))
         return None
 
-    # Keeps only the first count turns, and only what showed before the next, like a notice.
+    # Keeps only the first count turns, and only the blocks before the next turn's, like a notice.
     def _drop(self, count):
         if count < self._compactor.covered:
             self._forget_summary()
@@ -892,7 +891,7 @@ class Session(PySide6.QtCore.QObject):
             "turns": [dict(turn) for turn in turns],
         }
 
-    # Once it has no turns, as after rewinding its first, it's no longer saved, but a new message saves it again.
+    # A chat with no turns, like after rewinding its first, has its file deleted. A new message saves it again.
     def _save(self):
         self.name_changed.emit()
         if self._deleted or self._incognito:
@@ -933,7 +932,7 @@ class Session(PySide6.QtCore.QObject):
             buttons.append(READING_BUTTON if self._speaker.reading(self, index) else BUTTONS["read"])
         return buttons
 
-    # Each turn's buttons, which change as turns come and go, like rewind, which only replies before the last have.
+    # Updates each turn's buttons, which change as turns come and go: only replies before the last have rewind.
     def _show_buttons(self):
         for index, row in enumerate(self._rows):
             buttons = self._buttons(index)
@@ -969,8 +968,9 @@ class Status(PySide6.QtCore.QObject):
         self._left = gui.status.Segments(self)
         self._right = gui.status.Segments(self)
 
-        # Codicons' comment-discussion; eye-closed while the tab is incognito; globe while its replies can search the
-        # web, muted while the model picked can't; and unmute while they're read aloud as they come, which clicking stops.
+        # Codicons' comment-discussion for the saved chats. Then eye-closed while the tab is incognito, globe while
+        # replies can search the web (muted if the picked model can't), and unmute while replies are read aloud, which
+        # a click stops.
         def show_left():
             can_search = session.choice.can_search()
             search = [gui.status.segment("\ueb01", "", "blue" if can_search else "muted")] if session.search else []
@@ -1009,7 +1009,7 @@ class Status(PySide6.QtCore.QObject):
     def chats(self):
         return self.find("")
 
-    # The saved chats found by the query, as Chats finds them, with the tab's own marked current.
+    # The saved chats that match the query, with the tab's own marked current.
     @PySide6.QtCore.Slot(str, result=list)
     def find(self, query):
         mine = self._session.target.toString()

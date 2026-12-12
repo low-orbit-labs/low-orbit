@@ -13,8 +13,8 @@ import ziamath
 ziamath.config.svg2 = False
 # The x-height of ziamath's font, STIX Two Math, in ems. Math is sized so its x-height is the text's.
 X_HEIGHT = 0.473
-# Math in Markdown. A $ that opens math has no space after it, and one that closes it no space before and no digit
-# after, so prices aren't math. Code and escapes are matched too, to be left alone.
+# Math in Markdown. An opening $ has no space after it, and a closing $ has no space before it and no digit after, so
+# prices aren't math. Code and escapes are matched too, so they can be left alone.
 MATH = re.compile(
     r"(?P<code>^[ \t]*(?P<fence>`{3,}|~{3,})[\s\S]*?(?:^[ \t]*(?P=fence)|\Z)"
     r"|(?P<ticks>(?<!`)`+(?!`))(?:(?!\n[ \t]*\n)[\s\S])*?(?<!`)(?P=ticks)(?!`)"
@@ -25,13 +25,13 @@ MATH = re.compile(
     r"|\$(?P<inline>[^\s$](?:[^$\n]*[^\s$\\])?)\$(?!\d)",
     re.MULTILINE,
 )
-# Math taken out of Markdown is marked by a character of its own from Unicode's last private use area, which no font has.
+# Math taken out of Markdown is marked by its own character from Unicode's last private use area, which no font has.
 FIRST = 0x100000
 MARKS = re.compile("[\U00100000-\U0010fffd]")
 
 
-# Markdown with its math taken out, so it isn't read as Markdown, and the math, each as the text it was, its LaTeX and
-# whether it's displayed. Each is marked where it was, for to_html; displayed math on lines of its own is a paragraph.
+# Takes the math out of Markdown, so it isn't read as Markdown, leaving a mark for to_html where each was. Returns the
+# Markdown and the maths, each (source text, LaTeX, displayed). Displayed math on lines of its own becomes a paragraph.
 def take(markdown):
     maths = []
 
@@ -52,8 +52,8 @@ def take(markdown):
     return MATH.sub(mark, markdown), maths
 
 
-# The document's HTML, with each of the maths that take marked in its Markdown drawn in its place, as big as the font
-# and in the color. Displayed math that's a paragraph of its own is centered there.
+# The document's HTML, with each math that take() marked drawn in its place, sized to the font and in the color.
+# Displayed math in a paragraph of its own is centered.
 def to_html(document, maths, font, color):
     if not maths:
         return document.toHtml()
@@ -96,7 +96,7 @@ def to_html(document, maths, font, color):
         except Exception:  # noqa: BLE001
             return html.escape(text)
         image = f'<img src="{url}" alt="{html.escape(text)}" width="{width}" height="{height}"'
-        # Qt Quick centers a picture only after text, so it's between spaces that aren't trimmed.
+        # Qt Quick centers a picture only when it follows text, so it's put between non-breaking spaces.
         if index in alone:
             return f"&nbsp;{image} />&nbsp;"
         return f'<span style="font-size:{pixels}px">{image} style="vertical-align: middle;" /></span>'
@@ -104,8 +104,8 @@ def to_html(document, maths, font, color):
     return MARKS.sub(picture, document.toHtml())
 
 
-# A picture of the LaTeX as a PNG's data URL, with its width and height in pixels, drawn at the ratio of device pixels
-# to pixels. Padding is the text's ascent and descent, and how much further the picture reaches above than below.
+# Draws the LaTeX as a PNG. Returns its data URL, width and height in pixels. ratio is device pixels per pixel. padding
+# is (the text's ascent, its descent, how much further the picture reaches above its baseline than below), or None.
 @functools.lru_cache(maxsize=1000)
 def draw(latex, display, size, color, ratio, padding):
     formula = ziamath.Latex(latex, size=size, color=color, inline=not display)

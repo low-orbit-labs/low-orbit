@@ -4,26 +4,26 @@ import PySide6.QtCore
 
 import harness.transcript
 
-# The subagents of every tab, by their keys, so a tab can open one's transcript by its target, subagent:key.
+# Every tab's subagents, as {key: subagent}, so a tab can open a subagent's transcript by the target subagent:key.
 SUBAGENTS = {}
 
 
-# A tab's subagents, each a session of its own that a task call started, which works in the background. New gives one,
-# from its key, its name and whether it's to be quick.
+# A tab's subagents. Each is a session of its own, started by a task call, that works in the background.
+# new(key, name, quick) makes one.
 class Subagents(PySide6.QtCore.QObject):
-    # One started, ended, or changed whether it's working or waiting for you.
+    # A subagent started, ended, or changed whether it's working or waiting for the user.
     changed = PySide6.QtCore.Signal()
     # A call is done: its step, what the agent is told, why it failed, and its status.
     finished = PySide6.QtCore.Signal(object, str, str, int)
-    # A subagent is done, as its call's step.
+    # A subagent is done: its call's step.
     ended = PySide6.QtCore.Signal(object)
-    # What the agent is to be told, with files, as of a subagent that's done.
+    # A message for the agent, with its attached files, like the reply of a subagent that's done.
     told = PySide6.QtCore.Signal(str, list)
 
     def __init__(self, new, parent=None):
         super().__init__(parent)
         self._new = new
-        # The subagents, the steps of the calls that started them, and the turns their changes count as, by their keys.
+        # By key: the subagents, the steps of the calls that started them, and the turns their changes count toward.
         self._subagents = {}
         self._tasks = {}
         self._turns = {}
@@ -40,13 +40,13 @@ class Subagents(PySide6.QtCore.QObject):
     def busy(self):
         return any(not step.get("ended") for step in self._tasks.values())
 
-    # The subagent still working that a step's call started, if it did.
+    # The subagent that a step's call started, if it's still working, or None.
     def working_on(self, step):
         key = step.get("subagent")
         return self._subagents[key] if key in self._subagents and not step.get("ended") else None
 
-    # Hands the work to a subagent, which starts at once. Its line opens its transcript, and what it changes in files
-    # counts as the turn's changes.
+    # Hands the step's work to a subagent, which starts at once. The call's line opens the subagent's transcript, and
+    # the files the subagent changes count as the turn's changes.
     def start(self, step, turn):
         arguments = step["arguments"]
         name, prompt = arguments.get("description"), arguments.get("prompt")
@@ -63,7 +63,7 @@ class Subagents(PySide6.QtCore.QObject):
         subagent.busy_changed.connect(self.changed)
         subagent.waiting_changed.connect(self.changed)
         subagent.subagents_changed.connect(self.changed)
-        # It works in the background: the call is done at once, and its reply is told once it has one.
+        # The subagent works in the background: the call is done at once, and the agent is told its reply later.
         self._turns[key] = turn
         subagent.submit(prompt)
         self.changed.emit()
@@ -73,7 +73,8 @@ class Subagents(PySide6.QtCore.QObject):
         )
         self.finished.emit(step, told, "", 0)
 
-    # Not when its turn ends: it goes on once what it left running in the background reports back.
+    # A subagent isn't done just because its turn ended: work it left running in the background sets it going again
+    # when it reports back. It's done once it has settled.
     def _end(self, step, subagent, code):
         if step.get("ended") or not subagent.settled:
             return
@@ -103,8 +104,8 @@ class Subagents(PySide6.QtCore.QObject):
         SUBAGENTS.pop(key, None)
         return subagent
 
-    # Stops the subagent a step's call started, if it's still working, without telling the agent, as when its turn is
-    # dropped. What it changed so far counts as the turn's.
+    # Stops the subagent that a step's call started, if it's still working, without telling the agent, as when the
+    # agent's turn is dropped. What the subagent changed so far counts as the turn's changes.
     def drop(self, step):
         if self.working_on(step) is not None:
             step["ended"] = True

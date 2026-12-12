@@ -12,7 +12,7 @@ import gui.status
 import places
 
 FOLDER = places.DATA / "chats"
-# An attachment's id, which its file in its chat's folder is named: a hash of what's in it, and its kind's suffix.
+# An attachment's id, which is also its file's name in its chat's folder: the hash of its data and its kind's suffix.
 ATTACHMENT_ID = re.compile(r"[0-9a-f]{64}\.[a-z]+")
 
 
@@ -25,7 +25,7 @@ def attachments(chat):
     ]
 
 
-# What a chat is found by: its name, messages, replies and attachments' names, folded for case.
+# The text a chat is searched by: its name, messages, replies and attachments' names, casefolded.
 def searchable(chat):
     turns = [turn for turn in chat["turns"] if isinstance(turn, dict)]
     texts = [chat["name"], *(str(turn.get(key, "")) for turn in turns for key in ("message", "reply"))]
@@ -33,20 +33,19 @@ def searchable(chat):
     return "\n".join(texts).casefold()
 
 
-# The saved chats, as gui.saved keeps them, each with its instructions and turns. A chat's attachments are in a folder of
-# its own beside it, named as it is; one in several chats is in each one's folder.
+# The saved chats, kept as gui.saved keeps them. A chat's attachments are in a folder beside its file, with the same
+# name. An attachment in several chats is in each one's folder.
 class Chats(gui.saved.Saved):
-    # The chats changed, for rows, since a property can't be told of by a signal of the class it comes from.
+    # Repeats changed for rows, because a property can't be notified by a signal inherited from the base class.
     rows_changed = PySide6.QtCore.Signal()
 
     def __init__(self, parent=None):
-        # What each saved chat is found by, and the ids of the attachments it has, and the data of those not written
-        # yet, like those of incognito chats, which never are.
+        # Each saved chat's searchable text and its attachments' ids, by its path. _held is the data of attachments not
+        # written yet, by id. Those of incognito chats never are.
         self._texts = {}
         self._uses = {}
         self._held = {}
-        # Incognito chats, which are never saved, kept in memory for the new tab that opens each, like a fork's, by
-        # their target.
+        # Incognito chats, like forks, kept by their target for the new tab that opens each. They're never saved.
         self._kept = {}
         super().__init__(FOLDER, parent)
         self.changed.connect(self.rows_changed)
@@ -62,14 +61,14 @@ class Chats(gui.saved.Saved):
         self._texts.pop(path, None)
         self._forget(path, self._uses.pop(path, set()))
 
-    # The saved chats as rows for a list, like the start screen's: the pinned first, then the rest, each the last
-    # changed first. The last row deletes all but those pinned.
+    # The saved chats as rows for a list, like the start screen's: the pinned first, then the rest, both with the last
+    # changed first. The last row deletes all but the pinned.
     @PySide6.QtCore.Property(list, notify=rows_changed)
     def rows(self):
         return self.find("")
 
-    # The rows of the saved chats with every word of the query in them, ignoring case, but none to delete them all; or
-    # with no words, rows.
+    # The rows of the saved chats that have every word of the query, ignoring case, without the row that deletes them
+    # all. With no words, all the rows.
     @PySide6.QtCore.Slot(str, result=list)
     def find(self, query):
         words = query.casefold().split()
@@ -89,29 +88,29 @@ class Chats(gui.saved.Saved):
             rows.append(gui.status.row("item", text, "\uea81", "red", action="delete_all", confirm=confirm))
         return rows
 
-    # Keeps an incognito chat for a new tab to open, and gives the target that opens it. Its attachments are held, so
-    # it keeps them if the chat it was forked from is deleted.
+    # Keeps an incognito chat for a new tab to open, and returns the target that opens it. Its attachments' data is
+    # held, so it keeps them if the chat it was forked from is deleted.
     def keep(self, chat):
         for attachment in attachments(chat):
             if (data := self.attachment(attachment["id"])) is not None:
                 self._held.setdefault(attachment["id"], data)
         target = PySide6.QtCore.QUrl(f"incognito:{secrets.token_hex(4)}")
-        # A copy, as saving it would make, so the chat forked from shares nothing with it.
+        # A deep copy, so the fork shares nothing with the chat it was forked from.
         self._kept[target.toString()] = copy.deepcopy(chat)
         return target
 
-    # The incognito chat kept for target, which only the first tab to open it gets; None for a new one.
+    # The incognito chat kept for target, or None for a new one. Only the first tab to open it gets it.
     def take(self, target):
         return self._kept.pop(target.toString(), None)
 
-    # Keeps an attachment's data, as a chat that has it is saved, and gives the id it's kept by.
+    # Holds an attachment's data in memory, and returns the id it's kept by.
     def hold(self, data, kind):
         key = hashlib.sha256(data).hexdigest() + ai.attachments.SUFFIXES[kind]
         self._held.setdefault(key, data)
         return key
 
-    # An attachment's data by its id, from what's held or from a saved chat that has it, as a fork's are from the chat
-    # it was forked from; or None if it's gone.
+    # An attachment's data by its id, or None if it's gone. It comes from what's held, or from any saved chat that has
+    # it, which is how a fork gets those of the chat it was forked from.
     def attachment(self, key):
         if key in self._held:
             return self._held[key]
@@ -135,7 +134,7 @@ class Chats(gui.saved.Saved):
         super().save(path, chat, pin)
         self._forget(path, unused)
 
-    # A button in a list of the chats, or deleting all but those pinned, with no target.
+    # Handles a button in a list of the chats. delete_all takes no target, and deletes all but the pinned.
     @PySide6.QtCore.Slot(str, str)
     def act(self, name, target):
         if name != "delete_all":

@@ -10,12 +10,12 @@ import harness.files
 import harness.memories
 import harness.sandbox
 
-# The most of a file read gives at once, and of what listing or searching finds.
+# The most lines and bytes of a file that read_file returns at once, and the most results of listing or searching.
 READ_LINES = 2000
 READ_BYTES = 256_000
 FOUND = 500
 
-# What the model is told of each tool, by its name: what it does, and its parameters, as a JSON schema.
+# The tool definitions given to the model: each tool's name, what it does, and its parameters as a JSON schema.
 TOOLS = [
     {
         "name": "read_file",
@@ -165,7 +165,7 @@ TOOLS = [
         },
     },
 ]
-# Hands work to a subagent, which only the tab's own agent may do, so subagents start none of their own.
+# The tool that hands work to a subagent. Only the tab's own agent gets it, so subagents can't start their own.
 TASK = {
     "name": "task",
     "description": (
@@ -186,17 +186,16 @@ TASK = {
         "required": ["description", "prompt"],
     },
 }
-# The tools that only read, which never ask first, and those that change files, which ask in Ask mode.
+# READING tools only read, so they never ask first. EDITING tools change files, and ask first only in Ask mode.
 READING = {"read_file", "list_files", "search_files"}
-# Those that never ask: the reading ones, those for commands in the background, which only look at them or stop them,
-# handing work to a subagent, whose own calls ask in its tab, and those for the agent's own memories and artifacts,
-# even in Chat mode.
+# Tools that never ask first, even in Chat mode: the reading tools, the two that only watch or stop a background
+# command, task, since a subagent's own calls ask in its tab, and the tools for the agent's own memories and artifacts.
 UNASKED = READING | {"command_output", "kill_command", "task", harness.artifacts.TOOL["name"]} | harness.memories.NAMES
 EDITING = {"write_file", "edit_file", "replace"}
 
 
-# Gives the text with old replaced by new, and how many times old is there. A replacement character in old stands for
-# the bytes it was shown for, and each in new keeps them.
+# Returns the text with old replaced by new, and how many times old was found. A replacement character in old matches
+# the undecodable bytes it was shown in place of, and each one in new keeps those bytes.
 def edited(before, old, new, every):
     count = before.count(old)
     if count or "\ufffd" not in old:
@@ -213,8 +212,8 @@ def edited(before, old, new, every):
     return pattern.sub(replaced, before, count=0 if every else 1), len(pattern.findall(before))
 
 
-# Runs a file tool and gives {content, changed}: what the model is told, and (path, contents before) of the file it
-# changed; one that changes text gives diff too, which the tab shows. Raises ToolError.
+# Runs a file tool and returns {content, changed}: what the model is told, and (path, content before) for the file it
+# changed, or None. A tool that changes text also returns diff, which the tab shows. Raises ToolError.
 def run(files, name, arguments):
     def get(key, kind, default=None):
         value = arguments.get(key, default)
@@ -229,7 +228,7 @@ def run(files, name, arguments):
         data = files.data(path)
         if data is None:
             raise harness.files.ToolError(f"{path} doesn't exist.")
-        # One that isn't text is only described, but counts as read, for replace.
+        # A file that isn't text is only described, but it counts as read, so replace can change it.
         if not harness.files.textual(data):
             files.saw(path, data)
             kind = mimetypes.guess_type(path)[0]
@@ -347,8 +346,8 @@ def run(files, name, arguments):
     raise harness.files.ToolError(f"There's no tool named {name}.")
 
 
-# What a call that changes a file would change, as a diff, to show while it waits to be allowed; "" if that can't be
-# told, as when its old text isn't there.
+# The diff of what a call would change in a file, to show while the call waits to be allowed. "" if it can't be worked
+# out, as when old_text isn't in the file.
 def preview(files, name, arguments):
     try:
         path = arguments["path"]

@@ -9,21 +9,20 @@ ApplicationWindow {
     id: window
     required property var tabs
     required property url logo
-    // The app's own view for once every tab is closed, which asks for a tab with its newTab signal. One with a workspace
-    // property is given the window's, below, to offer a new tab in.
+    // The app's view for when every tab is closed, which asks for a tab with its newTab signal. If the view has a
+    // workspace property, it's given the window's workspace, to offer a new tab there.
     required property url start
-    // The app's own popups for its status bars, which their segments open, its other popups, like the terminal's for
-    // /ssh, and its own sections of the AI and Settings pages; each empty if it has none.
+    // The app's popups for its status bars, its other popups, like the terminal's for /ssh, and its sections of the AI
+    // and Settings pages. Each is empty if the app has none.
     required property url statusPopups
     required property url popups
     required property url aiSection
-    // The app's own rows below the AI page's default models, like the chat's voice for reading aloud; empty if it has
-    // none.
+    // The app's rows below the AI page's default models, like the chat's voice for reading aloud. Empty if it has none.
     required property url aiModels
     required property url settingsSection
-    // The target each of the app's own new-tab keybindings opens, like the chat's incognito tab, by its action.
+    // What each of the app's new-tab keybindings opens, as {action: target}, like the chat's incognito tab.
     required property var tabTargets
-    // The status bar popup each of the app's own popup keybindings opens or closes, like the chat's saved chats.
+    // The status bar popup each popup keybinding of the app toggles, as {action: popup}, like the chat's saved chats.
     required property var popupActions
     width: 900
     height: 600
@@ -32,26 +31,26 @@ ApplicationWindow {
     flags: Qt.Window | Qt.FramelessWindowHint
     font: Fonts.font
 
-    // With nothing focused, like after the focused block is gone, the tab's input is.
+    // When nothing has focus, like after the focused block is gone, the tab's input takes it.
     onActiveFocusItemChanged: {
         const page = pages.itemAt(tabBar.currentIndex);
         if (activeFocusItem === contentItem || activeFocusItem === page)
             page?.focusInput?.();
     }
 
-    // The place the window works in, like the harness's folder, which only some sessions give: the last current tab's
-    // location, and what a new tab there opens. It's kept once every tab is closed, so the window stays in it.
+    // Where the window works, like the harness's folder: the last current tab's location, and what a new tab there
+    // opens. Only some sessions give one. It's kept once every tab is closed, so the window stays in it.
     property string location
     property url workspace
 
-    // New tabs open right of the current one. With no target, one opens what the current tab's session gives for new
-    // tabs, like the harness's folder, or with no tab, the window's workspace.
+    // New tabs open right of the current one. Without a target, a new tab opens what the current tab's session gives
+    // for new tabs, like the harness's folder, or the window's workspace if there's no tab.
     function newTab(target) {
         const opened = target ?? (tabBar.currentItem ? window.session?.new_tab_target : window.workspace) ?? "";
         tabBar.currentIndex = window.tabs.add(tabBar.currentIndex + 1, opened);
     }
 
-    // A tab you close, which sounds, unlike one replaced or one whose session ended.
+    // For a tab the user closes, which plays a sound. A replaced tab or one whose session ended doesn't.
     function closeTab(row) {
         Sounds.play("closed");
         window.tabs.close(row);
@@ -68,21 +67,21 @@ ApplicationWindow {
         tabBar.currentIndex = window.tabs.open_page(kind, tabBar.currentIndex + 1);
     }
 
-    // The current tab's session, or null on a page, like Settings, which has none, or with no tab.
+    // The current tab's session, or null with no tab or on a page, like Settings.
     readonly property var session: tabBar.currentItem && tabBar.currentItem.kind === "session" ? tabBar.currentItem.session : null
-    // Whether the window's own keys work there: not while a program you work in, like vim or less, runs, so it gets
-    // them: Ctrl+F pages down in both.
+    // Whether the window's own keys work in the tab. They don't while an interactive program, like vim or less, runs,
+    // so the program gets them: Ctrl+F pages down in both.
     readonly property bool keysFree: !!session && !session.interactive
     // The session's tab that shows, or null on a page or with no tab.
     property Item tab: null
 
-    // Opens the find bar for the tab, or with it open, selects its text to type over.
+    // Opens the find bar for the tab. If it's open already, selects its text to type over.
     function find() {
         window.tab.finding = true;
         findBar.take();
     }
 
-    // Text is set for each group, since setting it for all at once would cover the disabled group's, below.
+    // Text colors are set per group, since setting them for all groups at once would override the disabled group's.
     palette {
         window: Theme.base
         active.windowText: Theme.text
@@ -114,8 +113,7 @@ ApplicationWindow {
             Layout.fillWidth: true
             logo: window.logo
             findable: !!window.session
-            // Only some sessions work in something to show, like the harness's folder, which stays once every tab is
-            // closed.
+            // Only some sessions have a location, like the harness's folder. It stays once every tab is closed.
             location: tabBar.currentItem ? window.session?.location ?? "" : window.location
             onOpenPage: kind => window.openPage(kind)
             onFind: window.find()
@@ -160,10 +158,11 @@ ApplicationWindow {
                         // "session", or a page's, like "settings".
                         required property string kind
                         required property int index
-                        // The exit status of a command that ended while you were in another tab, until you come back; -1 for none.
+                        // The exit status of a command that ended while another tab showed, kept until this tab shows
+                        // again, or -1 for none.
                         required property int unseen
-                        // Whether it's the tab shown, by the tab bar's index rather than checked, which can lag behind it,
-                        // as when a tab closes.
+                        // Whether it's the tab shown. This goes by the tab bar's index because checked can lag behind
+                        // it, like when a tab closes.
                         readonly property bool current: tabBar.currentIndex === index
                         text: session.name
                         width: tabBar.tabWidth
@@ -216,8 +215,8 @@ ApplicationWindow {
                         contentItem: RowLayout {
                             spacing: 4
 
-                            // A dot: pulsing grey while the tab is busy. Once it ends in a tab you're not in, it stays
-                            // until you come back: green, red if it failed, or blue for a reply.
+                            // A dot that pulses grey while the tab is busy. Once the work ends in a tab that isn't
+                            // shown, it stays until the tab is: green, red if it failed, or blue for a reply.
                             Rectangle {
                                 id: dot
                                 readonly property bool working: tabButton.session.busy ?? false
@@ -237,8 +236,7 @@ ApplicationWindow {
                                 }
                             }
 
-                            // The session's icons, if it has any, like a chat's while it's pinned: each {icon, style}, in
-                            // the style's color.
+                            // The session's badges, like a pinned chat's, each {icon, style}, in the style's color.
                             Repeater {
                                 model: tabButton.session.badges ?? []
 
@@ -274,7 +272,7 @@ ApplicationWindow {
 
             ToolButton {
                 id: newTab
-                // A start page is the new tab already, alone or in a tab.
+                // Hidden on a start page, which is a new tab already, alone or in a tab.
                 visible: tabBar.count > 0 && tabBar.currentItem?.kind !== "start"
                 Layout.topMargin: tabBar.topPadding
                 Layout.preferredHeight: tabBar.height - tabBar.topPadding - 4
@@ -347,8 +345,8 @@ ApplicationWindow {
                         }
                     }
 
-                    // A new tab of an app whose tabs need a target, like the harness's folder: its start view, which
-                    // opens what's picked in the tab's place, later, so the view isn't removed while it signals.
+                    // A new tab in an app whose tabs need a target, like the harness's folder, shows the app's start
+                    // view. What's picked there replaces the tab later, so the view isn't removed while it signals.
                     DelegateChoice {
                         roleValue: "start"
 
@@ -484,7 +482,7 @@ ApplicationWindow {
         onActivated: window.tab.scrollToBottom()
     }
 
-    // Zooming is the font size setting, a point at a time, within what the Settings page allows.
+    // Zooming changes the font size setting a point at a time, within the Settings page's limits.
     Shortcut {
         sequence: Keybindings.keys.zoom_in
         onActivated: Fonts.set_size(Math.min(32, Fonts.font.pointSize + 1))

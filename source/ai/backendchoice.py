@@ -5,8 +5,8 @@ import ai.backends.router
 import ai.llm
 
 
-# A model picked from the providers set up, and its effort. An app's default is in the settings under key; a tab's
-# follows its base until one is picked in the tab.
+# A model picked from the providers that are set up, and its effort. An app's default is kept in the settings under
+# key. A tab's choice follows its base until a model is picked in the tab.
 class Choice(PySide6.QtCore.QObject):
     changed = PySide6.QtCore.Signal()
 
@@ -62,8 +62,8 @@ class Choice(PySide6.QtCore.QObject):
     def set_effort(self, effort):
         self.write(effort=effort)
 
-    # Chooses the model with this id or name, its own provider's first, or else the only one with every word, as
-    # /model does. Gives whether it found one.
+    # Chooses the model whose id or name is words, the current provider's first, or else the only model with every
+    # word in it. /model uses this. Returns whether it found one.
     def pick(self, words):
         wanted = words.casefold()
         models = [
@@ -82,7 +82,7 @@ class Choice(PySide6.QtCore.QObject):
         self.choose(found[0][0], found[0][1])
         return True
 
-    # What was picked in the tab, to save with it, as a chat does, and to pick again once it's opened.
+    # What was picked in the tab, for a chat to save and restore.
     @property
     def picked(self):
         return dict(self._picked)
@@ -91,7 +91,7 @@ class Choice(PySide6.QtCore.QObject):
         self._picked = {name: value for name, value in picked.items() if name in ("provider", "model", "effort")}
         self.changed.emit()
 
-    # Picks, with None for what falls back.
+    # Sets provider, model or effort. None clears one, so it falls back to the default.
     def write(self, **values):
         for name, value in values.items():
             if self._base is None:
@@ -126,7 +126,7 @@ class Choice(PySide6.QtCore.QObject):
         if not self.model:
             raise ai.llm.AIError("No model is picked. Pick one from the model in the status bar.")
         effort, info = self.effort_used(), self._info()
-        # Without thinking, it's asked with the least effort the model takes, and no adaptive thinking.
+        # Without thinking, the model gets the lowest effort it takes and no adaptive thinking.
         if not thinking:
             efforts = [level for level in (info["efforts"] if info else []) if level != "default"]
             effort = efforts[0] if efforts else None

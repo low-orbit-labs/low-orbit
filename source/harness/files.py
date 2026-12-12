@@ -12,13 +12,12 @@ import time
 import harness.sandbox
 
 
-# Whether what a file holds is text, as for a file that has no zero bytes at its start.
+# Whether a file's data is text: it has no zero byte near its start.
 def textual(data):
     return b"\0" not in data[:8192]
 
 
-# A file's text, with its bytes that aren't UTF-8 kept as they are, each as a surrogate, so writing it back gives them
-# again; and that text as bytes.
+# A file's bytes as text, and back. Bytes that aren't UTF-8 become surrogates, so encoding the text gives them back.
 def decoded(data):
     return data.decode("utf-8", "surrogateescape")
 
@@ -32,8 +31,8 @@ def shown(text):
     return encoded(text).decode("utf-8", "replace")
 
 
-# What a file holds, as text or bytes, as a turn's changes keep it: its text, if it's UTF-8 text, or else {data}, in
-# base64, so it can be put back exactly; None for one that isn't there.
+# A file's contents, given as text or bytes, in the form a turn's changes keep: the text if it's UTF-8 text, or else
+# {"data": base64}, so it can be put back exactly. None means the file isn't there.
 def kept(held):
     if held is None:
         return None
@@ -46,7 +45,7 @@ def kept(held):
     return {"data": base64.b64encode(data).decode()}
 
 
-# What the agent saw of a file, its text or, for one that isn't text, its bytes, as it's kept.
+# The hash kept of what the agent saw of a file, given as its text or, if it isn't text, its bytes.
 def digest(held):
     return hashlib.sha256(encoded(held) if isinstance(held, str) else held).digest()
 
@@ -73,19 +72,19 @@ class _How(ctypes.Structure):
     _fields_ = [("flags", ctypes.c_uint64), ("mode", ctypes.c_uint64), ("resolve", ctypes.c_uint64)]
 
 
-# The files a tab's agent works on: only those in its workspace, its scratchpad and its artifacts, as the kernel
-# resolves their paths, and never its secrets; and it changes none that run commands later, like git's hooks.
+# The files a tab's agent works on. The kernel keeps each path inside the workspace or another folder the agent may
+# reach. Secrets are never shown, and files that run commands later, like git's hooks, are never changed.
 class Files:
     def __init__(self, policy):
         self.policy = policy
-        # What the agent last saw of each file it read or changed, by its path, as a hash of what it holds. It changes
-        # a file only as it last saw it, so it reads one again that something else changed since.
+        # A hash of what the agent last saw of each file it read or changed, by path. The agent can change a file only
+        # if it still matches, so it must read again a file that something else changed.
         self.seen = {}
-        # Whether files outside the workspace can be reached too, as outside mode lets them be.
+        # Whether files outside the workspace can be reached too, which outside mode allows.
         self.outside = False
 
-    # A path the model gave, relative to the workspace, or absolute inside it; or absolute, or from ~, in a folder
-    # added or the agent's own, or with outside mode, anywhere.
+    # A path the model gave, made relative to the workspace if it's inside it. A path elsewhere stays absolute, and
+    # raises ToolError unless it's in an added folder or one of the agent's own, or outside mode is on.
     def relative(self, path):
         path = (path or ".").strip()
         if path.startswith("~"):
@@ -103,14 +102,14 @@ class Files:
             return str(given)
         return path
 
-    # The agent's own folder an absolute path is in, its scratchpad or its artifacts, or else None.
+    # Which of the agent's own folders, the scratchpad or the artifacts, an absolute path is in, or None.
     def own(self, path):
         given = pathlib.PurePath(path)
         folders = (self.policy.scratch, self.policy.artifacts)
         return next((folder for folder in folders if folder is not None and given.is_relative_to(folder)), None)
 
-    # Opens path beneath the workspace, or raises ToolError. A file to write is checked before it's made, and isn't
-    # reached through a link or opened if it has other names. Nothing that waits, like a named pipe, is opened.
+    # Opens path beneath the workspace, or raises ToolError. A file to write is checked before it's made, and can't be
+    # a link or have other hard links. Opening never waits on something like a named pipe.
     def open(self, path, flags, mode=0o644):
         relative = self.relative(path)
         writing = bool(flags & (os.O_WRONLY | os.O_RDWR | os.O_CREAT))
@@ -133,8 +132,8 @@ class Files:
             flags |= os.O_NOFOLLOW
         if not flags & os.O_PATH:
             flags |= os.O_NONBLOCK
-        # One in a folder added, or the agent's own, is opened beneath it, as one in the workspace is beneath that; one
-        # outside them all, as outside mode reaches, has an absolute path, which may lead anywhere.
+        # A path in an added folder or one of the agent's own is opened beneath that folder, like one in the workspace.
+        # A path outside them all, which outside mode allows, is absolute and may lead anywhere.
         base, inside, resolve = self.policy.workspace, relative, RESOLVE_BENEATH | RESOLVE_NO_MAGICLINKS
         if os.path.isabs(relative):
             given = pathlib.Path(relative)
@@ -196,24 +195,24 @@ class Files:
     def contents(self, path):
         return kept(self.data(path))
 
-    # The agent saw what the file at path holds, as text, or as bytes for one that isn't text.
+    # Records what the agent saw of the file at path: its text, or its bytes if it isn't text.
     def saw(self, path, held):
         self.seen[os.path.normpath(self.relative(path))] = digest(held)
 
-    # The path of a file that may be written, relative to the workspace, or else ToolError saying why it can't be.
+    # The path of a file that may be written, relative to the workspace. Raises ToolError saying why if it can't be.
     def writable(self, path):
         relative = pathlib.PurePath(self.relative(path))
         if relative.name in ("", ".", ".."):
             raise ToolError(f"{path} isn't a file's path.")
-        # One outside the workspace has an absolute path, which joined to it stays as it was.
+        # A path outside the workspace is absolute, so joining it to the workspace leaves it unchanged.
         if harness.sandbox.protected(self.policy, self.policy.workspace / os.path.normpath(relative)):
             raise ToolError(
                 f"{path} is kept read-only: it's git's, which the user does, or it would run commands outside the sandbox."
             )
         return relative
 
-    # Raises ToolError unless the agent may change the file at path, what it holds given as saw takes it, or None if it
-    # doesn't exist: one that may be written, and that it has seen as it is.
+    # Raises ToolError unless the agent may change the file at path: it must be writable, and the agent must have seen
+    # it as it is now. held is its contents, as saw takes them, or None if it doesn't exist.
     def check_change(self, path, held):
         self.writable(path)
         if held is None:
@@ -224,12 +223,12 @@ class Files:
         if seen != digest(held):
             raise ToolError(f"{path} changed since you read it. Read it again before you change it.")
 
-    # Writes what's given to path, making the folders it's in, each beneath the one before: text, bytes, or what a
-    # turn's changes keep, as contents gives it.
+    # Writes given to path: text, bytes, or the form that contents returns. Makes the folders the path is in, each
+    # opened beneath the one before.
     def write(self, path, given):
         relative = self.writable(path)
-        # One with an absolute path, in a folder added, the agent's own or, with outside mode, anywhere, has its folders
-        # made from that folder's, or from the root.
+        # An absolute path's folders are made starting from the added folder or the agent's own folder that it's in,
+        # or from the root in outside mode.
         folder, parts = ".", relative.parent.parts
         if relative.is_absolute():
             root = self.own(relative) or pathlib.PurePath("/")
@@ -248,7 +247,7 @@ class Files:
                 os.close(descriptor)
         if isinstance(given, dict):
             given = base64.b64decode(given["data"])
-        # It's emptied only once it's been checked.
+        # The file is emptied only after open has checked it.
         descriptor = self.open(str(relative), os.O_WRONLY | os.O_CREAT)
         with os.fdopen(descriptor, "wb") as file:
             file.truncate(0)
@@ -267,8 +266,8 @@ class Files:
         finally:
             os.close(folder)
 
-    # The workspace's files under folder, as paths relative to the workspace, the folders above them first, without
-    # following links or going into the skipped folders.
+    # The workspace's files under folder, as paths relative to the workspace. Each folder's files come before its
+    # subfolders'. Links aren't followed and the SKIPPED folders aren't entered.
     def walk(self, folder="."):
         relative = self.relative(folder)
         descriptor = self.open(relative, os.O_RDONLY | os.O_DIRECTORY)
@@ -296,16 +295,16 @@ class Files:
         return ("folder", 0) if stat.S_ISDIR(found.st_mode) else ("file", found.st_size)
 
 
-# A workspace's files where the kernel can't resolve a path beneath a folder, as on Windows: each path is resolved, and
-# checked as open checks one, before it's used, so a link put in its way in between isn't caught.
+# A workspace's files where the kernel can't resolve a path beneath a folder, like on Windows. Each path is resolved
+# and checked, as Files.open checks one, before it's used, so a link swapped in between isn't caught.
 class PathFiles(Files):
     # The real path that path leads to, and whether it's there.
     def _real(self, path, writing=False):
         relative = self.relative(path)
         given = self.policy.workspace / relative
         real = pathlib.Path(os.path.realpath(given))
-        # One in a folder added, or the agent's own, has to stay in it, as one in the workspace does there; one outside
-        # them all, as outside mode reaches, may lead anywhere.
+        # A path in an added folder or one of the agent's own must stay in that folder, like one in the workspace. A
+        # path outside them all, which outside mode allows, may lead anywhere.
         base = self.policy.workspace
         if os.path.isabs(relative):
             base = next((folder for folder in self.policy.added if given.is_relative_to(folder)), self.own(given))
@@ -319,7 +318,7 @@ class PathFiles(Files):
             found = None
         except OSError as error:
             raise ToolError(f"Couldn't open {path}: {error.strerror}.") from None
-        # One that isn't there is only checked before it's made.
+        # A missing file is checked only when it's about to be made.
         if found is None and not writing:
             return real, False
         if harness.sandbox.hidden(self.policy, real) or harness.sandbox.secret_file(real):
@@ -364,7 +363,7 @@ class PathFiles(Files):
         except OSError as error:
             raise ToolError(f"Couldn't write {path}: {error.strerror}.") from None
 
-    # The name is deleted, not what it leads to, if it's a link.
+    # If path is a link, the link is deleted, not what it leads to.
     def delete(self, path):
         relative = self.relative(path)
         folder, there = self._real(os.path.dirname(relative) or ".")
@@ -396,7 +395,7 @@ def local(policy):
     return Files(policy) if sys.platform == "linux" else PathFiles(policy)
 
 
-# What RemoteFiles runs on the machine, by its first argument: resolve, kind, read, write, delete or walk.
+# The shell script RemoteFiles runs on the other machine. Its first argument names the operation.
 REMOTE_FILES = r"""
 operation=$1
 shift
@@ -425,17 +424,17 @@ walk)
     cd -- "$1" && find . \( -type d \( SKIPPED \) -prune \) -o -type f -print0 ;;
 esac
 """
-# How long what's at a path stays known, in seconds, as the input's highlighting asks again with each key.
+# Seconds that a path's kind stays cached, since the input's highlighting asks again on each key press.
 KNOWN = 3
 
 
-# A workspace's files on another machine. The machine resolves each path, which has to be in the workspace, but for
-# outside mode's.
+# A workspace's files on another machine. That machine resolves each path, which must be in the workspace unless
+# outside mode is on.
 class RemoteFiles(Files):
     def __init__(self, policy, host):
         super().__init__(policy)
         self.host = host
-        # What's at each path, by its path from the workspace, as (when it was found, what kind gives or raises).
+        # What kind found at each path, as {path from the workspace: (when, what kind returned or raised)}.
         self._known = {}
 
     def _run(self, *arguments, data=b""):
@@ -445,7 +444,7 @@ class RemoteFiles(Files):
             raise ToolError(f"Couldn't reach {self.host.name}.")
         return done
 
-    # The real path that path leads to on the machine, checked as open checks one here, and whether it's there.
+    # The real path that path leads to on the other machine, checked as Files.open checks one, and whether it's there.
     def _real(self, path, writing=False):
         relative = self.relative(path)
         given = relative if os.path.isabs(relative) else os.path.join(".", relative)
@@ -515,7 +514,7 @@ class RemoteFiles(Files):
         if there and self._run("delete", str(real)).returncode:
             raise ToolError(f"Couldn't delete {path}.")
 
-    # In the order Files.walk gives them: each folder's files, then its folders'.
+    # In Files.walk's order: each folder's files, then its subfolders'.
     def walk(self, folder="."):
         relative = self.relative(folder)
         real, there = self._real(folder)

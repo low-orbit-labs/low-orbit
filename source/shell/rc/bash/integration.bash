@@ -1,4 +1,4 @@
-# Low-Orbit's shell integration for bash, which starts with it in place of ~/.bashrc.
+# Low-Orbit's shell integration for bash, which bash reads in place of ~/.bashrc.
 [[ -r ~/.bashrc ]] && source ~/.bashrc
 
 # The app sends a command of several lines as a paste, for bash to take as one.
@@ -30,10 +30,10 @@ _low_orbit_precmd() {
 }
 PROMPT_COMMAND="_low_orbit_precmd${PROMPT_COMMAND:+;$PROMPT_COMMAND}"
 
-# The app's own commands start with a space, and aren't kept in the history.
+# The app's own commands start with a space. Keep those out of the history.
 [[ :$HISTCONTROL: == *:ignore@(space|both):* ]] || HISTCONTROL+=${HISTCONTROL:+:}ignorespace
 
-# The terminal's hidden bash for tab completion turns into one here, once the user's own startup files have run.
+# The terminal's hidden bash for tab completion loads its script here, once the user's own startup files have run.
 if [[ -n $LOW_ORBIT_COMPLETION ]]; then
     _low_orbit_completion=$LOW_ORBIT_COMPLETION
     unset LOW_ORBIT_COMPLETION

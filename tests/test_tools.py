@@ -24,8 +24,8 @@ CALL = {"id": "call_1", "name": "read", "arguments": {"path": "a.txt"}}
 RESULT = {"role": "tool", "results": [{"id": "call_1", "name": "read", "content": "hello", "failed": False}]}
 
 
-# A client of provider's whose server answers each request with the events, as server-sent events, and keeps the
-# requests' bodies in sent.
+# A client for provider whose fake server answers each request with the events, as server-sent events, and appends
+# each request's body to sent.
 def client(provider, events, sent, named=False, done=False):
     lines = []
     for event in events:
@@ -149,7 +149,7 @@ def test_anthropic_replays_its_own_thinking():
     sent = []
     ask("anthropic", client("anthropic", ANTHROPIC_CALL, sent, named=True), messages)
     assert sent[0]["messages"][1]["content"] == items
-    # Another model can't read its thinking, so it's sent only the call.
+    # Another model can't read this thinking, so it's sent only the call.
     sent = []
     ask("anthropic", client("anthropic", ANTHROPIC_CALL, sent, named=True), messages, model="other")
     assert [block["type"] for block in sent[0]["messages"][1]["content"]] == ["tool_use"]

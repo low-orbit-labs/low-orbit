@@ -33,7 +33,7 @@ def test_chats_save_pin_find_and_delete(qtbot, tmp_path, monkeypatch):
         "delete",
     ]
     assert [row["text"] for row in chats.find("about second")] == ["Second"]
-    # Read again, they're as they were.
+    # A new Chats reads the pin and the attachment back from disk.
     again = chat.chats.Chats()
     assert again.pinned(first) and again.attachment(key) == data
     with qtbot.waitSignal(chats.deleted):
@@ -53,8 +53,8 @@ def test_sessions_are_found_by_folder(saved_sessions):
     assert harness.sessions.Sessions().pinned(here)
 
 
-# A workspace's sessions can all be deleted but those pinned, as chats can, each with its scratchpad; and the
-# workspace's folder goes once nothing's left in it. One on another machine is found by the target a tab opens it by.
+# A workspace's sessions can all be deleted except the pinned ones, as chats can, each with its scratchpad. The
+# workspace's folder goes once it's empty. A session on another machine is found by the target its tab opens.
 def test_sessions_are_deleted_with_their_scratchpads(saved_sessions):
     sessions = harness.sessions.Sessions()
     named = {}
@@ -72,7 +72,7 @@ def test_sessions_are_deleted_with_their_scratchpads(saved_sessions):
     assert [row["text"] for row in sessions.find("/a")] == ["Kept"]
     assert not harness.sessions.scratchpad(named["Gone"]).exists()
     assert harness.sessions.scratchpad(named["Kept"]).exists() and named["Other"].exists()
-    # One deleted as it has nothing left, not by the user, keeps its folder.
+    # A session deleted because nothing is left in it, rather than by the user, keeps its folder.
     sessions.delete(named["Other"])
     assert harness.sessions.scratchpad(named["Other"]).exists()
     target = PySide6.QtCore.QUrl.fromLocalFile(str(named["Kept"])).toString()
@@ -84,8 +84,7 @@ def test_sessions_are_deleted_with_their_scratchpads(saved_sessions):
     assert [row["text"] for row in sessions.saved_in(PySide6.QtCore.QUrl(key), "")] == ["Remote", "Delete all"]
 
 
-# Starting the harness deletes nothing: a session's folder stays as it is, saved or not, as does the workspace's
-# memories.
+# A session's folder stays whether or not the session was saved, and so do the workspace's memories.
 def test_starting_deletes_nothing(saved_sessions):
     folder = harness.sessions.FOLDER / "workspace"
     left = folder / "sessions" / "left"
@@ -107,7 +106,7 @@ def test_open_tabs_are_kept_by_folder(saved_sessions, tmp_path):
     sessions.visit("/a")
     sessions.keep_tabs({"/a": [here, gone]})
     assert harness.sessions.reopened("/a") == [PySide6.QtCore.QUrl.fromLocalFile(here)]
-    # With its tabs closed, a folder opens none again, and another window's are left.
+    # Once a folder's tabs are closed, it reopens none. Another window's kept tabs are untouched.
     sessions.keep_tabs({})
     assert harness.sessions.reopened("/a") == []
     assert harness.sessions.reopened("/b") == [PySide6.QtCore.QUrl.fromLocalFile(there)]

@@ -10,7 +10,7 @@ import harness.subagents
 import harness.tools
 import harness.transcript
 
-# A waiting call's buttons, Codicons' check and close; and a message's, refresh and discard.
+# A waiting call's buttons, with Codicons' check and close, and a message's, with refresh, discard and repo-forked.
 APPROVE = {"name": "approve", "icon": "", "tip": "Allow", "shown": True, "style": "green"}
 DENY = {"name": "deny", "icon": "", "tip": "Don't allow", "shown": True, "style": "red"}
 MESSAGE_BUTTONS = [
@@ -39,9 +39,10 @@ def block(command="", output="", status=0, **fields):
     return empty | {"command": command, "output": output, "status": status} | fields
 
 
-# A conversation as a tab's blocks: a block for each turn's message, and after it, one for each reply, which shows the
-# steps that came between your messages. Start gives the row of the first message waiting to be sent, which every
-# other block comes before; printed gives what a step's command has printed so far, or None if that isn't known.
+# A conversation as a tab's blocks: one block for each turn's message, then one for each reply, which shows the steps
+# that came between two of the user's messages. start() returns the row of the first message waiting to be sent,
+# which every other block comes before. printed(step) returns what the step's command has printed so far, or None if
+# that isn't known.
 class View(PySide6.QtCore.QObject):
     def __init__(self, conversation, files, theme, fonts, start, printed, parent=None):
         super().__init__(parent)
@@ -54,17 +55,18 @@ class View(PySide6.QtCore.QObject):
         self.blocks = gui.response_blocks.ResponseBlocks(FIELDS, self)
         # The row of each turn's block.
         self.rows = []
-        # Where each step shows, by its id, as {step, row, expanded}: its block's row, None for one that shows nowhere,
-        # like the harness's notes, and whether its details show; and preview, for a call that waited to be allowed.
+        # Where each step shows, as {id(step): {step, row, expanded}}. row is its block's row, or None for a step that
+        # shows nowhere, like the harness's notes. expanded is whether its details show. A call that waited to be
+        # allowed has preview too.
         self._places = {}
-        # The row of the /compact that asked for the compacting, if one did; and the row of the /compact that compacted
-        # it last, which shows the divider in place of the next message.
+        # _compact_row is the row of a /compact while it compacts. _divider_row is the row of the /compact that last
+        # compacted the session, which shows the divider in place of the next message.
         self._compact_row = None
         self._divider_row = None
         # When the turn being worked on was asked, by time.monotonic.
         self._asked = 0.0
-        # The steps that changed since they were shown, by their ids, as what a command prints comes faster than it
-        # can be shown.
+        # The steps that changed since they were last shown, as {id(step): step}. What a command prints can come
+        # faster than it can be shown.
         self._unshown = {}
         self._show_timer = PySide6.QtCore.QTimer(self, singleShot=True)
         self._show_timer.timeout.connect(self._show_unshown)
@@ -73,7 +75,7 @@ class View(PySide6.QtCore.QObject):
         theme.changed.connect(self._show_replies)
         fonts.changed.connect(self._show_replies)
 
-    # Adds a block above those of the messages waiting, and gives its row.
+    # Adds a block above those of the waiting messages, and returns its row.
     def add(self, entry):
         row = self._start()
         self.blocks.insert(row, entry)
@@ -131,14 +133,14 @@ class View(PySide6.QtCore.QObject):
         self.blocks.update(row, "command_actions", [])
         self._clock_timer.start()
 
-    # Gives what the agent says or calls next its place in the turn being worked on: the reply block of the step
-    # before it, unless a message came after that, which a new one follows.
+    # Gives a new step of the turn being worked on its place: the reply block of the step before it, or a new block
+    # if the step follows a message of the user's.
     def place(self, step):
         if id(step) in self._places:
             return
         turn = self._conversation.turn
         before = turn["steps"][: next(index for index, other in enumerate(turn["steps"]) if other is step)]
-        # Your messages break a reply; the harness's notes don't.
+        # The user's messages break a reply. The harness's notes don't.
         steps = [other for other in before if other["kind"] != "message" or other.get("user")]
         if steps and steps[-1]["kind"] != "message":
             row = self._places[id(steps[-1])]["row"]
@@ -148,7 +150,7 @@ class View(PySide6.QtCore.QObject):
             row = self.add(block())
         self._places[id(step)] = {"step": step, "row": row, "expanded": False}
 
-    # A message given to the agent while it works shows in the block at row, or nowhere, with None.
+    # A message given to the agent while it works shows in the block at row, or nowhere if row is None.
     def sent(self, step, row):
         self._places[id(step)] = {"step": step, "row": row, "expanded": False}
 
@@ -159,13 +161,13 @@ class View(PySide6.QtCore.QObject):
         if place is not None and place["row"] is not None:
             self._show_reply(place["row"])
 
-    # Shows a step as it is now, or soon, if one was shown only just now.
+    # Shows a step as it is now, or a moment later if steps were shown only just now.
     def show_soon(self, step):
         self._unshown[id(step)] = step
         if not self._show_timer.isActive():
             self._show_unshown()
 
-    # The call with this id that shows in the block at row, if one does.
+    # The call with the id key that shows in the block at row, or None.
     def call_at(self, row, key):
         steps = [place["step"] for place in self._places.values() if place["row"] == row]
         return next((step for step in steps if step["kind"] == "call" and step["id"] == key), None)
@@ -181,7 +183,7 @@ class View(PySide6.QtCore.QObject):
         place["expanded"] = not place["expanded"]
         self._show_reply(place["row"])
 
-    # The turn at index ended: its block says how, and the replies these steps are in show again.
+    # The turn at index ended. Its block shows how, and the replies that hold the given steps are shown again.
     def end(self, index, steps):
         self._clock_timer.stop()
         self._show_timer.stop()
@@ -200,15 +202,15 @@ class View(PySide6.QtCore.QObject):
         if turn["error"]:
             self.add(block(output=html.escape(turn["error"]), status=1))
 
-    # The turn at index is asked again, with this message and these chips: what showed after its block goes.
+    # The turn at index is asked again, with this message and these chips. The blocks after its own are removed.
     def retry(self, index, message, chips):
         row = self.rows[index]
         self.blocks.keep(range(row + 1))
         self.blocks.update(row, "command", message)
         self.blocks.update(row, "attachments", chips)
 
-    # Keeps only the first count turns, as the conversation now has, and only what showed before the next, like a
-    # notice.
+    # Keeps only the first count turns, as the conversation now has, with the blocks that came before the next turn's,
+    # like a notice.
     def drop(self, count):
         if count < len(self.rows):
             if self._divider_row is not None and self._divider_row >= self.rows[count]:
@@ -217,15 +219,16 @@ class View(PySide6.QtCore.QObject):
             del self.rows[count:]
         self._forget()
 
-    # The turns up to count are being compacted. A /compact that asked for it shows so in a block of its own; or else
-    # the message waiting for it does.
+    # The turns up to count are being compacted. If a /compact asked for it, a block of its own says so. Otherwise the
+    # message that waits for it does.
     def compacting(self, count, asked):
         self._compact_row = self.add(block(status=-1, divider=COMPACTING)) if asked else None
         if not asked and count < len(self.rows):
             self.blocks.update(self.rows[count], "divider", COMPACTING)
 
-    # Shows how compacting ended. The block of the /compact that asked becomes the divider once it's done, or else shows
-    # why it isn't. One that came by itself says only if it failed, since the message waiting shows the divider.
+    # Shows how compacting ended. The block of a /compact that asked for it becomes the divider, or shows why it
+    # failed. Compacting that started by itself shows a notice only if it failed, since the waiting message shows the
+    # divider.
     def end_compacting(self, count, text, status):
         if status == 0:
             self._divider_row = None
@@ -258,7 +261,8 @@ class View(PySide6.QtCore.QObject):
         kept = {id(step) for turn in self._conversation.turns for step in turn["steps"]}
         self._places = {key: place for key, place in self._places.items() if key in kept}
 
-    # A reply's text shows as it comes, and a call's details while they're shown, as what it prints does.
+    # Shows the changed steps that are visible: a reply's text as it comes, and what a command prints while its details
+    # show.
     def _show_unshown(self):
         start = time.perf_counter()
         rows = set()
@@ -276,8 +280,8 @@ class View(PySide6.QtCore.QObject):
             took = gui.response_blocks.duration(time.monotonic() - self._asked)
             self.blocks.update(self.rows[self._conversation.replying], "duration", took)
 
-    # Shows the reply block at row as it is now: the text of its steps, with its calls as lines among it, and the
-    # details of those clicked, or waiting to be allowed, which it then has the buttons for.
+    # Shows the reply block at row as it is now: the text of its steps, with its calls as lines among the text, and the
+    # details of the calls that were clicked or wait to be allowed. A call that waits gives the block its buttons.
     def _show_reply(self, row):
         places = [place for place in self._places.values() if place["row"] == row]
         places = [place for place in places if place["step"]["kind"] != "message"]
@@ -329,7 +333,7 @@ class View(PySide6.QtCore.QObject):
         self.blocks.update(row, "output", output)
         self.blocks.update(row, "output_actions", [APPROVE, DENY] if asking else [])
 
-    # Replies are shown again in a new theme's colors.
+    # Replies are rendered again when the theme or the fonts change.
     def _show_replies(self):
         rows = {place["row"] for place in self._places.values() if place["step"]["kind"] != "message"}
         for row in rows:

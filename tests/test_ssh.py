@@ -15,9 +15,9 @@ import harness.sessions
 import shell.ssh
 import terminal.status
 
-# Stands in for ssh: runs the remote command with sh, as the machine's own shell would, in a home of its own, with none
-# of this machine's zsh setup, as a login there has none. The shared login's own commands do nothing, but its check fails
-# for the destination in FAKE_ENDED.
+# Stands in for ssh. It runs the remote command with sh, in a home folder of its own and without this machine's zsh
+# setup, as a login on another machine would. The shared login's commands do nothing, except that its check fails for
+# the destination in FAKE_ENDED.
 FAKE_SSH = """#!/bin/sh
 for last; do :; done
 for argument; do
@@ -102,7 +102,8 @@ def test_instructions_come_from_the_host(tmp_path, host):
     assert f"Instructions from box:{repository}/AGENTS.md" in told
 
 
-# A harness session on the stand-in host, which ran a command and read what it wrote: what the model was told of it.
+# Runs a harness session on the stand-in host: the agent runs command, then reads where.txt. Returns the session and
+# the scripted model, which holds what it was told.
 def work_on(qtbot, workspace, host, command, mode=None):
     answers = [
         fakes.reply("", fakes.call(1, "run", command=command)),
@@ -151,7 +152,7 @@ def test_a_password_is_given_to_ssh_once(host):
     askpass = shell.ssh.SOCKETS / "askpass"
     given = subprocess.run([askpass, "Password:"], env={"LOW_ORBIT_PASSWORD": secret}, capture_output=True, check=False)
     assert given.stdout == b"it's secret" and not pathlib.Path(secret).exists()
-    # Without a password, nothing waits to be typed: it logs in with keys or not at all.
+    # Without a password, ssh never prompts: it logs in with keys or not at all.
     program, secret = shell.ssh.login(["me@box"])
     assert secret is None and "-oBatchMode=yes" in program
 
@@ -174,7 +175,7 @@ def test_connections_last_as_long_as_their_logins(host, monkeypatch):
     shell.ssh.remember(["-p", "2222", "me@gone"])
     monkeypatch.setenv("FAKE_ENDED", "me@gone")
     assert shell.ssh.connections() == [["me@box"]]
-    # Once forgotten, it isn't found again, though its machine answers now.
+    # A forgotten connection isn't found again, even once its machine answers.
     monkeypatch.delenv("FAKE_ENDED")
     assert shell.ssh.connections() == [["me@box"]]
 

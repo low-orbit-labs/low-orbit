@@ -32,8 +32,8 @@ EDITING = {
 }
 
 
-# Actions are the app's own, besides those every app has, like the chat's new incognito tab. Commands are the
-# meta-commands run by keys, which none has until set, by "commands." and their name. Each is (label, default keys).
+# actions are the app's own, added to those every app has, like the chat's new incognito tab. commands are the
+# meta-commands that keys can run, each under "commands." and its name. Both are {action: (label, default keys)}.
 class Keybindings(PySide6.QtCore.QObject):
     changed = PySide6.QtCore.Signal()
 
@@ -53,7 +53,7 @@ class Keybindings(PySide6.QtCore.QObject):
     def commands(self):
         return [action.removeprefix("commands.") for action in self._sections["Meta-commands"]]
 
-    # The input box's edits, by the keys set for them.
+    # The input box's edits, as {keys: action}.
     @PySide6.QtCore.Property(dict, notify=changed)
     def edits(self):
         keys = self.keys
@@ -73,8 +73,8 @@ class Keybindings(PySide6.QtCore.QObject):
             for title, actions in self._sections.items()
         ]
 
-    # Keys taken from another action leave it unbound, since Qt runs neither of two shortcuts with the same keys. In the
-    # app's own bindings a default is written out, or the shared binding would show through.
+    # Keys taken from another action leave that action unbound, since Qt runs neither of two shortcuts with the same
+    # keys. In the app's own table a default is written out, or the shared binding would show through.
     @PySide6.QtCore.Slot(str, str)
     def bind(self, action, keys):
         own = self._settings.overridden(f"keys.{action}")

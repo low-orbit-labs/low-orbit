@@ -5,10 +5,10 @@ import QtQuick.Layouts
 import gui
 import harness
 
-// Once every tab is closed: a folder to work in, picked or one worked in before. With the keyboard, opening a folder is
-// picked at first, and the arrows go to the rest. Once the window works in a folder, a new session there, or one of
-// those saved there, the pinned first, each with buttons to pin and delete it, as the chatbot's start screen has its
-// chats.
+// The page shown once every tab is closed. Until the window works in a folder, it offers a folder to open: a picked
+// one, one on another machine, or one worked in before. After that, it offers a new session in the folder or one
+// saved there, the pinned first, each with buttons to pin and delete it. The keyboard starts on the first button, and
+// the arrows reach the rest.
 Item {
     id: start
     signal newTab(url folder)
@@ -38,7 +38,7 @@ Item {
             Layout.fillWidth: true
             Layout.preferredHeight: savedColumn.implicitHeight + 8
             visible: {
-                // Read so it follows the sessions changing, like the last being deleted.
+                // Read so this updates when the sessions change, like when the last is deleted.
                 Sessions.folders;
                 return start.first === newSession && Sessions.saved_in(start.workspace, "").some(row => row.target);
             }
@@ -68,7 +68,7 @@ Item {
                     id: savedSessions
                     above: sessionSearch
                     rows: {
-                        // Read so the rows follow the sessions changing, like one being deleted.
+                        // Read so the rows update when the sessions change, like when one is deleted.
                         Sessions.folders;
                         return start.first === newSession ? Sessions.saved_in(start.workspace, sessionSearch.text) : [];
                     }
@@ -110,7 +110,7 @@ Item {
             }
         }
 
-        // Why the folder picked can't be worked in, like the home folder.
+        // Why the picked folder can't be worked in, as when it's the home folder.
         Label {
             id: problemLabel
             Layout.fillWidth: true
@@ -132,7 +132,8 @@ Item {
                 anchors.fill: parent
                 anchors.margins: 4
 
-                // One on another machine logs in first, with no password, which shows the login box only if one's needed.
+                // A folder on another machine logs in first, with no password. The login box shows meanwhile, and
+                // stays open if that fails.
                 RowList {
                     id: recent
                     above: openFolder
@@ -161,8 +162,8 @@ Item {
         }
     }
 
-    // The machines logged in to, then the login box. The box stays open while it logs in; closed before, it gives the
-    // login up.
+    // The list of machines logged in to, then the login box. The box stays open while it logs in, and closing it
+    // cancels the login.
     CenteredPopup {
         id: hostList
         onAboutToShow: hostRows.rows = Hosts.connections()

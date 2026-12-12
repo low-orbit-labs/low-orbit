@@ -1,8 +1,8 @@
 # Turns a hidden fish into one that reports how it would complete a command line, for the app's tab completion.
 # It's sourced after the user's own config, so their completions apply.
 #
-# A request comes on the file descriptor LOW_ORBIT_REQUESTS names, ending with a NUL: its number, the directory, a match
-# to pick or nothing, then the command line up to the cursor. The answer is as zsh's completion.zsh gives it.
+# A request comes on the file descriptor that LOW_ORBIT_REQUESTS names, ending with a NUL: its number, the directory, a
+# match to pick or nothing, then the command line up to the cursor. The answer has the format completion.zsh describes.
 
 set -g _low_orbit_requests /dev/fd/$LOW_ORBIT_REQUESTS
 set -e LOW_ORBIT_REQUESTS
@@ -24,7 +24,7 @@ function _low_orbit_quote --argument-names text quote
 end
 
 function _low_orbit_complete --argument-names line pick
-    # The token to complete, which a match replaces: the last, unless the line ends with a blank.
+    # The token to complete, which a match replaces: the line's last token, or an empty one after a trailing blank.
     set -l token (string match -r -- '(?:\\\\.|\'(?:\\\\.|[^\'\\\\])*\'?|"(?:\\\\.|[^"\\\\])*"?|[^\\s;|&<>()\'"\\\\])*$' $line)
     set token "$token"
     set -l before (string sub -l (math (string length -- $line) - (string length -- $token)) -- $line)
@@ -82,7 +82,7 @@ function _low_orbit_complete --argument-names line pick
         else
             set -g _low_orbit_line "$before$quote"(_low_orbit_quote $insert "$quote")
         end
-        # One match is done: a folder gets nothing more, and anything else its closing quote and a space.
+        # A single match is complete, so it gets its closing quote and a space, unless it's a folder or ends with =.
         if test (count $words) -eq 1; and not string match -q -- '*/' $insert; and not string match -q -- '*=' $insert
             set -g _low_orbit_line "$_low_orbit_line$quote "
         end

@@ -5,8 +5,8 @@ import QtQuick.Layouts
 import gui
 import harness
 
-// The harness's own settings on the Settings page: the program that /git opens a session's changes in, from those
-// found installed or any other picked with Other….
+// The harness's section of the Settings page: the program that /git opens a session's changes in, picked from those
+// found installed, or any other with Other….
 PageSection {
     title: "Apps"
 
@@ -28,7 +28,7 @@ PageSection {
             currentIndex: options.findIndex(option => option.id === DiffApps.diff_app)
             onActivated: currentValue === null ? dialog.open() : DiffApps.set_diff_app(currentValue)
 
-            // Picking Other… moved it there, away from the program set.
+            // Picking Other… moved the box off the program that's set, so this binds it to that program again.
             function follow() {
                 currentIndex = Qt.binding(() => options.findIndex(option => option.id === DiffApps.diff_app));
             }

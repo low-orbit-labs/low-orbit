@@ -5,8 +5,8 @@ def segment(icon, text, style, action=""):
     return {"icon": icon, "text": text, "style": style, "action": action}
 
 
-# A row of a list, like a status bar popup's or a start page's: a "heading", a "note" or an "item". Style names a theme
-# color; expanded is a tree folder's, None for none. Anything extra is passed back when it's clicked.
+# A row of a list, like a status bar popup's or a start page's. kind is "heading", "note" or "item", and style names a
+# theme color. expanded is whether a tree folder is open, None for other rows. Extras are passed back on a click.
 def row(kind, text, icon="", style="", chosen=False, current=False, depth=0, expanded=None, **extra):
     return {
         "kind": kind,
@@ -28,11 +28,12 @@ def count(number):
     return str(number)
 
 
-# The assistant's model and effort, as worded, if the app has one, then the model and its effort, and the tokens used.
+# The usage segments: the assistant's summary, if the app has an assistant, then the model with its effort, then the
+# tokens used.
 def usage(choice, tokens, assistant=None):
     effort = choice.effort_used()
     text = f"{choice.model} · {effort}" if effort else choice.model
-    # Codicons' sparkle for the assistant, and Material Design's robot.
+    # Codicons' sparkle for the assistant, and Material Design's robot for the model.
     segments = [segment("\uec10", assistant.summary, "muted", "assistant")] if assistant and assistant.summary else []
     return [*segments, segment("\U000f06a9", text, "accent2", "model"), segment("", f"{count(tokens)} tokens", "muted")]
 

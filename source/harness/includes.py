@@ -16,14 +16,14 @@ INCLUDE = re.compile(r"@\[([^\]\n]*)\]")
 # An @ being typed, at the start or after a space, up to the cursor: @[ and a path, which can have spaces, or @ and one
 # without.
 TYPING = re.compile(r"(?:^|(?<=\s))@(?:\[([^\]\n]*)|([^\s\[\]]*))$")
-# The most of the workspace listed for completing, and of a folder's files included.
+# The most workspace files listed for completing, files listed for an included folder, and matches shown.
 LISTED = 20_000
 FOLDER_FILES = 2_000
 SHOWN = 50
 
 
-# The files and folders a message includes, each as {name, type, data}, its data as base64, as a turn keeps them; and why
-# any can't be.
+# The files and folders a message includes, each {name, type, data} with its data as base64, as a turn keeps them.
+# Also returns why any couldn't be included.
 def collect(files, text):
     included = []
     problems = []
@@ -50,12 +50,11 @@ def collect(files, text):
     return included, problems
 
 
-# A turn's included files as a message's attachments, as answer in ai.backends.router takes them.
+# A turn's included files as a message's attachments, in the form that answer in ai.backends.router takes.
 def attachments(included):
     return [{"name": item["name"], "type": item["type"], "data": base64.b64decode(item["data"])} for item in included]
 
 
-# A turn's included files as chips on its message.
 def exists(files, path):
     try:
         files.kind(path.strip())
@@ -78,8 +77,8 @@ class Highlighter(gui.markdown.Highlighter):
             self.setFormat(match.start(), match.end() - match.start(), style)
 
 
-# Completes an @ being typed with the workspace's files: those starting with it first, then by name, then any that have
-# it. A folder picked is gone into; picked again, it's included.
+# Completes an @ being typed with the workspace's files: first the paths that start with what's typed, then those
+# whose name does, then those that contain it. Picking a folder goes into it, and picking it again includes it.
 class Completer(PySide6.QtCore.QObject):
     ghost_changed = PySide6.QtCore.Signal()
     options_changed = PySide6.QtCore.Signal()
@@ -90,11 +89,11 @@ class Completer(PySide6.QtCore.QObject):
         self._files = files
         self._text = ""
         self._cursor = 0
-        # Where the @ being typed starts, and what's typed after it.
+        # (where the @ being typed starts, what's typed after it), or None.
         self._typing = None
         self._paths = None
         self._matches = []
-        # The text the list was dismissed for, as by Escape, which hides it until the text changes.
+        # The text for which the list was dismissed, as by Escape. The list stays hidden until the text changes.
         self._dismissed = None
 
     @PySide6.QtCore.Property(str, notify=ghost_changed)

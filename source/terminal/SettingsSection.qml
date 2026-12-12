@@ -5,8 +5,8 @@ import QtQuick.Layouts
 import gui
 import terminal
 
-// The terminal's own settings on the Settings page: the shell that new tabs run and the programs that /editor and
-// /harness open, from those found installed or any other picked with Other….
+// The terminal's settings on the Settings page: the shell that new tabs run and the programs that /editor and /harness
+// open. Each is one of those found installed, or any program picked with Other….
 PageSection {
     title: "Apps"
 
@@ -33,7 +33,7 @@ PageSection {
             currentIndex: options.findIndex(option => option.id === row.chosen)
             onActivated: currentValue === null ? dialog.open() : row.chose(currentValue)
 
-            // Picking Other… moved it there, away from the program set.
+            // Picking Other… left the box on that entry, so this puts it back on the program that's set.
             function follow() {
                 currentIndex = Qt.binding(() => options.findIndex(option => option.id === row.chosen));
             }

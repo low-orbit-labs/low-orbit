@@ -10,12 +10,12 @@ import PySide6.QtCore
 import shell.shell
 import terminal.shells
 
-# The editors looked for, as their names and the commands they may have, in this order. With no editor set, it's the
-# first found.
+# The editors looked for, in this order, as (name, the commands it may be installed as). With no editor set, the first
+# one found is used.
 EDITORS = (("Zed", ("zed", "zeditor")), ("VS Code", ("code",)))
-# The harnesses looked for, by their desktop apps' commands. With none set, it's Low-Orbit's own.
+# The harnesses looked for, as {desktop app's command: name}. With none set, Low-Orbit's own is used.
 HARNESSES = {"claude-desktop": "Claude", "chatgpt": "Codex", "grok-build": "Grok Build"}
-# The harnesses that take a folder only by a link, by their programs' names, lowercased: the link, for the folder's
+# Harnesses that take a folder only as a link, as {program's name, lowercased: link}, where {} is the folder's
 # percent-encoded path. The rest take the folder itself.
 LINKS = {"claude-desktop": "claude://code/new?folder={}", "chatgpt": "codex://threads/new?path={}"}
 
@@ -24,14 +24,14 @@ def start(program, folder):
     return bool(program[0]) and PySide6.QtCore.QProcess.startDetached(program[0], program[1:], str(folder))[0]
 
 
-# A setting's program as its path, when it names one on PATH, like code; else as it's set.
+# A setting's program as its full path when it's a bare name found on PATH, like code. Otherwise as it's set.
 def resolved(program):
     if program and pathlib.Path(program).name == program:
         return shutil.which(program) or program
     return program
 
 
-# The shell that tabs run and the apps that /editor and /harness open: the programs the settings name, as paths, or those
+# The shell that tabs run and the apps that /editor and /harness open: the ones the settings name, or else the ones
 # found installed.
 class Apps(PySide6.QtCore.QObject):
     changed = PySide6.QtCore.Signal()
@@ -40,7 +40,7 @@ class Apps(PySide6.QtCore.QObject):
         super().__init__(parent)
         self._settings = settings
 
-    # zsh, or on Windows Git's bash, unless the settings name another of the shells there are integrations for.
+    # The shell the settings name, if there's an integration for it. Otherwise zsh, or on Windows Git's bash.
     @PySide6.QtCore.Property(str, notify=changed)
     def shell(self):
         program = resolved(str(self._settings.get("shell", "")))
@@ -70,7 +70,7 @@ class Apps(PySide6.QtCore.QObject):
     def editor(self):
         return resolved(str(self._settings.get("editor", "")))
 
-    # The choices on the Settings page: those found installed, and the one set, if it's another.
+    # The choices on the Settings page: the editors found installed, plus the one set if it isn't among them.
     @PySide6.QtCore.Property(list, notify=changed)
     def editors(self):
         found = [(name, shutil.which(command)) for name, commands in EDITORS for command in commands]

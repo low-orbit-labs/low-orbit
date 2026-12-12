@@ -45,8 +45,8 @@ needs_pending = pytest.mark.skipif(
 )
 
 
-# Runs script in zsh over a fresh layer, as the harness runs a command, and gives what it printed, without the shell
-# integration's marks, and the policy it was run under, which applying its layer takes.
+# Runs script in zsh over a fresh layer, as the harness runs a command. Returns what it printed, without the shell
+# integration's marks, and the layered policy, which pending.apply takes.
 def run(pending, policy, script, saves=True):
     layered = pending.policy(policy, saves)
     environment = os.environ | {"HOME": str(policy.home), "ZDOTDIR": str(shell.shell.INTEGRATION)}
@@ -76,7 +76,7 @@ def test_commands_change_the_workspace_once_applied(policy):
     assert (policy.workspace / "a.txt").read_text() == "one\n2\n"
     assert os.access(policy.workspace / "b.txt", os.X_OK)
     assert not (policy.workspace / "gone.txt").exists()
-    # What tools make, and what isn't text, is applied but not counted as changed.
+    # Generated files and files that aren't text are applied but not counted as changed.
     assert (policy.workspace / "__pycache__" / "c.pyc").read_text() == "x\n"
     assert (policy.workspace / "data.bin").read_bytes() == b"bin\0"
     # The layer is gone once it's applied.
@@ -115,8 +115,8 @@ def test_git_is_read_only(policy):
     assert not (policy.workspace / ".git" / "hooks" / "pre-commit").exists()
 
 
-# A repository a command makes, as by cloning one, is kept, but for what could make git run programs, as the terminal's
-# status bar runs git in the folder you're in; an existing one stays as it is.
+# A repository made by a command, like a clone, is kept, except for what could make git run programs, because the
+# terminal's status bar runs git in the current folder. An existing repository stays as it is.
 @needs_pending
 def test_a_new_repository_is_kept_without_what_runs_programs(policy, tmp_path):
     pending = harness.pending.Pending(policy.home.parent / "pending")
@@ -157,14 +157,14 @@ def test_the_folder_and_variables_carry_over(policy, monkeypatch):
     pending = harness.pending.Pending(policy.home.parent / "pending")
     _, layered = run(pending, policy, "cd dir; export FOO='a b'; unset LOW_ORBIT_TEST_GONE; echo kept > /tmp/kept\n")
     pending.apply(layered, time.time_ns())
-    # One that doesn't save its state, as in the background, starts from it, but leaves it as it was.
+    # A command that doesn't save its state, like a background one, starts from the saved state but leaves it as it was.
     _, layered = run(pending, policy, "cd ..; export FOO=background\n", saves=False)
     pending.apply(layered, time.time_ns())
     output, layered = run(pending, policy, 'pwd; echo "$FOO|${LOW_ORBIT_TEST_GONE-unset}"; cat /tmp/kept\n')
     assert output.splitlines() == [str(policy.workspace / "dir"), "a b|unset", "kept"]
     pending.apply(layered, time.time_ns())
-    # What it carries is kept in the session's pending folder, so the session goes on from it when it's opened again;
-    # each command's layer is gone once applied.
+    # The state is kept in the session's pending folder, so a reopened session carries on from it. Each command's
+    # layer is gone once applied.
     again = harness.pending.Pending(pending.root)
     output, layered = run(again, policy, 'pwd; echo "$FOO"; cat /tmp/kept\n')
     assert output.splitlines() == [str(policy.workspace / "dir"), "a b", "kept"]
@@ -172,8 +172,8 @@ def test_the_folder_and_variables_carry_over(policy, monkeypatch):
     assert sorted(path.name for path in pending.root.iterdir()) == ["state", "tmp"]
 
 
-# In Dangerous mode, it reaches everything, and git's files are written as they are, but the workspace only through its
-# layer.
+# In Dangerous mode a command reaches everything and writes git's files directly, but it writes the rest of the
+# workspace only through its layer.
 @needs_pending
 def test_unconfined_commands_have_a_layer_only(policy, monkeypatch):
     monkeypatch.setenv("LOW_ORBIT_TEST_TOKEN", "secret")

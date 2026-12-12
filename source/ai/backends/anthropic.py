@@ -7,13 +7,13 @@ import ai.llm
 
 # The most web searches a model makes for one answer, since each costs extra.
 MAX_SEARCHES = 5
-# The most tokens an answer may have while its model's own limit isn't known, as before its models are listed.
+# An answer's token limit while its model's own isn't known, like before the models are listed.
 MAX_TOKENS = 16000
-# What lets a request say what's done with thinking replayed from a conversation that has since changed.
+# The beta that lets a request say what happens to replayed thinking blocks that no longer fit the conversation.
 THINKING_BINDING = "thinking-binding-controls-2026-08-01"
 
 
-# Asks one of Anthropic's models, through its Messages API, and gives the answer's text.
+# Asks one of Anthropic's models, through its Messages API, and returns the answer's text.
 def ask(request, reply):
     def content(message):
         text, files = ai.backends.exchange.split(message)
@@ -33,8 +33,8 @@ def ask(request, reply):
             given = message.get("native")
             asked = message.get("calls") or []
             text = message.get("content", "")
-            # A user's message that follows the tools' results, as one sent while they ran, goes in the same turn as
-            # them, since those are sent as the user's.
+            # Tool results are sent as a user's turn, so a user's message right after them, like one sent while the
+            # tools ran, joins that turn.
             if role == "user" and number and request.messages[number - 1]["role"] == "tool":
                 parts = content(message)
                 if isinstance(parts, list):
@@ -70,14 +70,14 @@ def ask(request, reply):
         return sent
 
     arguments = {}
-    # It keeps the conversation so far for the next question to read again for less.
+    # Anthropic caches the conversation so far, so the next question reads it again for less.
     if request.cache:
         arguments["cache_control"] = {"type": "ephemeral"}
     if request.effort:
         arguments["output_config"] = {"effort": request.effort}
-    # A thinking block is bound to the instructions, tools and messages it came after, which can change between turns,
-    # as when AGENTS.md is edited, the mode is switched or web search is turned on, or since a saved session was made.
-    # Blocks that no longer fit are dropped, and the model thinks again, in place of the request failing.
+    # A thinking block is bound to the instructions, tools and messages before it. Those can change between turns, like
+    # when AGENTS.md is edited, the mode is switched or web search is turned on, or since a session was saved. Blocks
+    # that no longer fit are dropped and the model thinks again, so the request doesn't fail.
     if request.info and request.info["adaptive"]:
         arguments["thinking"] = {"type": "adaptive", "block_binding": {"prefix_mismatch_behavior": "drop_block"}}
         arguments["betas"] = [THINKING_BINDING]
@@ -89,9 +89,9 @@ def ask(request, reply):
         offered.append({"type": "web_search_20250305", "name": "web_search", "max_uses": MAX_SEARCHES})
     if offered:
         arguments["tools"] = offered
-    # What the answer has said so far, sent back for it to go on when it pauses partway through its searches.
+    # The answer so far, sent back so the model can go on after it pauses partway through its searches.
     said = []
-    # The titles of the pages it cites, by their addresses, which it gives apart from its text.
+    # The cited pages as {address: title}. The model gives them apart from its text.
     sources = {}
     sent = conversation()
     while True:
@@ -106,7 +106,7 @@ def ask(request, reply):
             for event in stream:
                 if request.stopped():
                     return reply.text()
-                # A search starts once its query has come, and ends as its results do.
+                # A search starts once its whole query has arrived, and ends when its results begin.
                 if event.type == "content_block_stop" and event.content_block.type == "server_tool_use":
                     reply.after_search = True
                     request.searched(str(event.content_block.input.get("query", "")), False)
@@ -134,7 +134,7 @@ def ask(request, reply):
     blocks = [*said, *response.content]
     items = [block.to_dict(mode="json") for block in blocks]
     reply.native = {"provider": request.provider, "model": request.model, "items": items}
-    # Or it stops once the conversation fills the model's context window. Its last call may be cut off then.
+    # An answer is also cut short when the conversation fills the model's context window. Its last call may be cut off.
     if response.stop_reason in ("max_tokens", "model_context_window_exceeded"):
         request.truncated()
     elif response.stop_reason == "tool_use":
@@ -153,7 +153,7 @@ def client(key, url):
     return anthropic.Anthropic(api_key=key, timeout=60.0)
 
 
-# Its models that can still be asked, each with what it says it can do.
+# Anthropic's models that aren't deprecated or retired, each with the capabilities it reports.
 def models(client):
     models = []
     for info in client.models.list(limit=1000):

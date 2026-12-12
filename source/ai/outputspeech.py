@@ -10,8 +10,8 @@ import ai.backends.router
 import ai.backends.xai
 import ai.llm
 
-# OpenAI's voices are shut down on 2027-01-06, so it isn't one.
-# Kokoro, the default, and the system's voices speak on this computer.
+# OpenAI's voices are shut down on 2027-01-06, so it isn't listed. Kokoro, the default, and the system's voices speak
+# on this computer.
 OUTPUTS = {
     "kokoro": "Kokoro, on this computer",
     "system": "System voice",
@@ -19,7 +19,7 @@ OUTPUTS = {
     "grok": "Grok",
     "custom": "Custom",
 }
-# What each provider speaks with, unless speech.output_models names another for it.
+# Each provider's speech model, unless speech.output_models names another.
 OUTPUT_MODELS = {"gemini": "gemini-3.8-flash-tts", "custom": "tts-1"}
 VOICES = {
     "gemini": ai.backends.gemini.VOICES,
@@ -27,11 +27,11 @@ VOICES = {
     "custom": ai.backends.openaispeech.VOICES,
 }
 DEFAULT_VOICES = {"gemini": "Kore", "grok": "eve", "custom": "alloy"}
-# How much is asked to be said at once, after the first piece, which goes alone so it's heard soon.
+# The most characters sent to be said at once. The first piece goes alone, so it's heard soon.
 BATCH = 600
 
 
-# What's said of a reply's Markdown: its prose, without its code, math or links' addresses.
+# The part of a reply's Markdown that's read aloud: its prose, without code, math or link addresses.
 def speakable(markdown):
     text = re.sub(r"(?ms)^ {0,3}(`{3,}|~{3,}).*?(?:^ {0,3}\1\s*$|\Z)", "\n", markdown)
     text = re.sub(r"(?s)\$\$.*?(?:\$\$|\Z)", " ", text)
@@ -41,23 +41,23 @@ def speakable(markdown):
     text = re.sub(r"!?\[([^\]]*)\]\([^)]*\)", r"\1", text)
     text = re.sub(r"<[^>\n]+>", "", text)
     text = re.sub(r"https?://\S+", "", text)
-    # Tables' rules, and their rows as cells said in a list.
+    # Drops a table's rule lines, and turns each row into its cells, separated by commas.
     text = re.sub(r"(?m)^[ \t]*\|?[ \t:|-]*-{3,}[ \t:|-]*$", "", text)
     text = re.sub(
         r"(?m)^[ \t]*\|(.*)\|[ \t]*$", lambda row: ", ".join(cell.strip() for cell in row[1].split("|")), text
     )
-    # Rules, then the marks that start headings, quotes and lists' items.
+    # Drops horizontal rules, then the marks that start headings, quotes and list items.
     text = re.sub(r"(?m)^ {0,3}([-*_][ \t]*){3,}$", "", text)
     text = re.sub(r"(?m)^[ \t]*(#{1,6}|>|[-*+]|\d+[.)])[ \t]+", "", text)
     return re.sub(r"\*\*|__|~~|[*`]", "", text)
 
 
-# A reply's speakable text as the pieces it's said in: its lines, each in sentences. Each ends as a sentence does, so
-# a heading or a list's item is paused after.
+# A reply's speakable text as the pieces it's said in: the sentences of each line. Each piece ends with punctuation, so
+# there's a pause after a heading or a list item.
 def pieces(markdown):
     found = []
     for line in speakable(markdown).splitlines():
-        # What was taken out, like math, can leave a gap before punctuation.
+        # What was taken out, like math, can leave a space before punctuation.
         line = re.sub(r"\s+(?=[.,!?;:])", "", " ".join(line.split()))
         for sentence in re.split(r"(?<=[.!?])\s+", line):
             if re.search(r"\w", sentence):
@@ -71,15 +71,15 @@ def output_provider(settings):
     return provider if provider in OUTPUTS else "kokoro"
 
 
-# A provider's voice picked, or its default, as for one it no longer has.
+# The voice picked for a provider, or its default if the provider no longer has that voice.
 def voice(settings, provider):
     picked = settings.get(f"speech.voices.{provider}", "")
     return picked if picked in VOICES.get(provider, ()) else DEFAULT_VOICES.get(provider, "")
 
 
-# What speaks as the settings pick it: given text, it gives its sound as mono 16-bit samples and their rate. It's made
-# where the providers' clients are, and used on another thread. Kokoro is the ai.backends.kokoro.Kokoro that speaks on this
-# computer. None for the system's voices, which aren't a model's: the speaker has them.
+# A function that says text with the provider the settings pick, returning mono 16-bit samples and their rate. It's made
+# on the thread that has the providers' clients, and called on another. kokoro is the ai.backends.kokoro.Kokoro. Returns
+# None for the system's voices, which the Speaker's own engine speaks.
 def saying(settings, accounts, kokoro):
     provider = output_provider(settings)
     if provider == "system":
@@ -94,13 +94,13 @@ def saying(settings, accounts, kokoro):
     return functools.partial(ai.backends.router.say, provider, client, key, model, spoken)
 
 
-# Reads replies aloud, one at a time across the chat's tabs, in the voice picked on the AI page. What it reads is given
-# in pieces, or followed as a reply comes, and then it's told the reply has ended. Player plays what's said: mono 16-bit
-# samples at a rate, with play, stop and playing, telling finished once it has.
+# Reads replies aloud, one at a time across the chat's tabs, in the voice picked on the AI page. add gives it pieces to
+# read, or follow reads a reply as it comes, and end says the reply is over. player plays mono 16-bit samples at a
+# rate: it has play, stop and playing, and emits finished once it's done.
 class Speaker(PySide6.QtCore.QObject):
     changed = PySide6.QtCore.Signal()
     voices_changed = PySide6.QtCore.Signal()
-    # Why it couldn't go on reading, for the session it was reading for.
+    # The session it was reading for, and why it couldn't go on.
     failed = PySide6.QtCore.Signal(PySide6.QtCore.QObject, str)
     _said = PySide6.QtCore.Signal(int, object, str)
 
@@ -110,23 +110,23 @@ class Speaker(PySide6.QtCore.QObject):
         self._accounts = accounts
         self._player = player
         self._player.finished.connect(self._end_if_done)
-        # The system's own voice, made once it's used.
+        # The system's speech engine, made on first use.
         self._system = None
-        # The session it reads for, and what of it, like a reply's turn.
+        # The session it reads for, and which part of it, like a reply's turn.
         self._owner = None
         self._key = None
         self._waiting = []
-        # How many pieces of a reply it follows it has had.
+        # How many pieces it has taken of the reply it follows.
         self._had = 0
         self._ended = True
         self._saying = False
-        # What says the pieces, or None for the system's voices.
+        # The function that says the pieces, or None for the system's voices.
         self._say = None
-        # Counts the times it started, so what's said for one stopped is dropped.
+        # Counts starts and stops, so sound that comes back for a reading that was stopped is dropped.
         self._count = 0
         self._said.connect(self._take)
         self._kokoro = ai.backends.kokoro.Kokoro()
-        # Which providers are set up changes what it lists.
+        # The listing depends on which providers are set up.
         accounts.changed.connect(self.voices_changed)
 
     # What reads aloud, as the AI page shows it, like "Kokoro · Heart".
@@ -137,7 +137,7 @@ class Speaker(PySide6.QtCore.QObject):
         names = {entry["id"]: entry["name"] for entry in self._voices(provider)}
         return f"{OUTPUTS[provider].split(',')[0]} · {names.get(voice, voice)}"
 
-    # What can read aloud, as the AI page's picker lists it, each {id, name}: Kokoro and the system's voice, then each
+    # The choices in the AI page's voice output picker, each {id, name}: Kokoro and the system's voice, then each
     # provider that's set up.
     @PySide6.QtCore.Property(list, notify=voices_changed)
     def models(self):
@@ -156,8 +156,8 @@ class Speaker(PySide6.QtCore.QObject):
         self._settings.set("speech.output", provider)
         self.voices_changed.emit()
 
-    # The voices of the one picked, each {id, name, tip}: its name, like Heart, and all it's called by, like "Heart,
-    # American woman".
+    # The picked provider's voices, each {id, name, tip}. name is short, like Heart, and tip is the full one, like
+    # "Heart, American woman".
     @PySide6.QtCore.Property(list, notify=voices_changed)
     def voices(self):
         return self._voices(self.model)
@@ -171,11 +171,11 @@ class Speaker(PySide6.QtCore.QObject):
         self._settings.set(f"speech.voices.{self.model}", voice)
         self.voices_changed.emit()
 
-    # Whether it's reading for the session, and if key is given, that of it.
+    # Whether it's reading for the session and, if key is given, that part of it.
     def reading(self, owner, key=None):
         return self._owner is owner and (key is None or self._key == key)
 
-    # Why the voice picked can't be used, like without its provider's key, or "".
+    # Why the picked voice can't be used, like a missing provider key, or "".
     def problem(self):
         try:
             saying(self._settings, self._accounts, self._kokoro)
@@ -183,7 +183,7 @@ class Speaker(PySide6.QtCore.QObject):
             return str(error)
         return ""
 
-    # Starts reading for the session, in place of what it read before. Gives why it couldn't, or "".
+    # Starts reading for the session, stopping what it read before. Returns why it couldn't, or "".
     def start(self, owner, key):
         self.stop()
         provider = output_provider(self._settings)
@@ -213,8 +213,8 @@ class Speaker(PySide6.QtCore.QObject):
             self._waiting += pieces
             self._next()
 
-    # Reads a reply as it comes, given all that has come of it: the pieces it hasn't had, but for the last, which may not
-    # have all come, unless the text is complete, as once the reply has ended.
+    # Reads a reply as it comes. text is all of the reply so far. The last piece is held back, since it may be
+    # unfinished, unless complete says the reply has ended.
     def follow(self, text, complete=False):
         found = pieces(text)
         if not complete:
@@ -240,8 +240,7 @@ class Speaker(PySide6.QtCore.QObject):
         if reading:
             self.changed.emit()
 
-    # A provider's voices, each {id, name}: the system's are those for the desktop's language, or all if it has none
-    # for it.
+    # A provider's voices, each {id, name, tip}.
     def _voices(self, provider):
         if provider == "kokoro":
             return [
@@ -254,15 +253,15 @@ class Speaker(PySide6.QtCore.QObject):
             names = VOICES[provider]
         return [{"id": name, "name": name, "tip": name} for name in names]
 
-    # The system's voices for the desktop's language, or all if it has none for it. eSpeak NG lists each again in each
-    # of its variants, like "English (America)+Adam", which are left out.
+    # The system's voices for the desktop's language, or all of them if there are none for it. eSpeak NG lists each
+    # voice again in each of its variants, like "English (America)+Adam", which are left out.
     def _system_voices(self):
         voices = self._engine().availableVoices()
         language = PySide6.QtCore.QLocale.system().language()
         voices = [voice for voice in voices if voice.locale().language() == language] or voices
         return [voice for voice in voices if "+" not in voice.name()] or voices
 
-    # A provider's voice picked, or its default, as for one it no longer has.
+    # The voice picked for a provider, or its default if the provider no longer has that voice.
     def _voice(self, provider):
         if provider == "kokoro":
             picked = self._settings.get("speech.voices.kokoro", "")
@@ -289,7 +288,7 @@ class Speaker(PySide6.QtCore.QObject):
             self._system.stateChanged.connect(follow)
         return self._system
 
-    # The first piece goes alone, so it's heard soon; later ones together, while the one before plays.
+    # The first piece goes alone, so it's heard soon. Later pieces go together, while the one before plays.
     def _next(self):
         if self._saying or not self._waiting:
             return

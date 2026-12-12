@@ -9,11 +9,11 @@ import harness.bubblewrap
 import places
 import shell.shell
 
-# What enforces the policy on commands. Another backend, like nono, gives the same three functions: available(),
-# layers(workspace, folder) and command(policy, program).
+# What enforces the policy on commands. Another backend, like nono, must offer the same functions: available, layers,
+# command and remote.
 BACKEND = harness.bubblewrap
 
-# Folders that listing and searching skip, which hold what tools made, not what was written.
+# Folders of generated files, which listing and searching skip.
 SKIPPED = {
     ".git",
     "node_modules",
@@ -25,10 +25,10 @@ SKIPPED = {
     ".pytest_cache",
     "target",
 }
-# The system's folders, read-only. Those that are links, like /bin to usr/bin on most systems, stay links.
+# System folders, read-only in the sandbox. A link among them, like /bin to usr/bin, stays a link.
 SYSTEM = ["/usr", "/bin", "/sbin", "/lib", "/lib32", "/lib64", "/libx32", "/etc", "/opt", "/nix", "/sys"]
-# Folders in the home folder where tools are kept, read-only, and where they keep caches, writable. Settings can replace
-# either list, as harness.sandbox.read and harness.sandbox.write.
+# Home folders the sandbox can read, which hold tools, and write, which hold their caches. The settings
+# harness.sandbox.read and harness.sandbox.write replace these lists.
 READ = [
     ".local/bin",
     ".local/share/uv",
@@ -43,7 +43,7 @@ READ = [
     ".sdkman",
 ]
 WRITE = [".cargo/registry", ".npm"]
-# Secrets, never seen, even in a workspace that has them, like the home folder.
+# Secrets in the home folder, hidden from commands and the file tools even when the workspace contains them.
 HIDDEN = [
     ".ssh",
     ".gnupg",
@@ -66,11 +66,11 @@ HIDDEN = [
     ".zsh_history",
     ".bash_history",
 ]
-# Never seen outside the workspace, as outside mode reaches: the system's views of processes and devices, which hold
-# other programs' secrets.
+# Hidden from the file tools when they reach outside the workspace: the system's views of processes and devices, which
+# expose other programs' secrets.
 SYSTEM_HIDDEN = [pathlib.Path("/proc"), pathlib.Path("/sys"), pathlib.Path("/dev"), pathlib.Path("/run")]
-# What runs code later is read-only too, by its path in the home folder: shell startup files, autostart, programs, git's
-# settings, the tools' folders and the app.
+# Home paths that run code later, so the agent can't change them: shell startup files, autostart, programs, git's
+# settings and the app's.
 RUNS_CODE = [
     ".bashrc",
     ".bash_profile",
@@ -98,11 +98,11 @@ RUNS_CODE = [
     ".gitconfig",
     ".config/git",
     ".config/low-orbit",
-    # Each workspace's own settings, among its sessions and their scratchpads.
+    # Holds each workspace's settings, beside its sessions and their scratchpads.
     ".local/share/low-orbit/harness",
 ]
 APP = [pathlib.Path(__file__).resolve().parents[1], pathlib.Path(sys.prefix).resolve()]
-# The same on Windows, where commands aren't sandboxed yet, so only the file tools keep to these.
+# The same for Windows. Commands aren't sandboxed there yet, so only the file tools keep to these.
 if sys.platform == "win32":
     HIDDEN += [
         "AppData/Roaming/gcloud",
@@ -121,12 +121,12 @@ if sys.platform == "win32":
         "AppData/Roaming/Microsoft/Windows/Start Menu/Programs/Startup",
     ]
     APP += [places.CONFIG, places.DATA / "harness"]
-# Files in a workspace kept read-only: git's, since you do git, and among them its hooks and config, which run commands
-# later, outside the sandbox, as .envrc does. Those deeper in it are too, like a submodule's.
+# Read-only at any depth in a workspace. The user does the git work, and git's hooks and config run commands later,
+# outside the sandbox, as .envrc does.
 PROTECTED = [".git", ".envrc"]
-# Secrets in a workspace, by their names, which neither the file tools nor commands ever see, but for examples of them.
+# Names of files that hold secrets. Neither the file tools nor commands see them, except for the EXAMPLES.
 SECRET_FILES = [
-    # Environment files, direnv's among them.
+    # Environment files.
     ".env",
     ".env.*",
     ".envrc",
@@ -159,7 +159,7 @@ SECRET_FILES = [
     ".dockercfg",
     "kubeconfig",
     "*.ovpn",
-    # Cloud credentials, and files named for secrets.
+    # Cloud credentials and files named for secrets.
     "credentials.json",
     "client_secret*.json",
     "service-account*.json",
@@ -167,15 +167,16 @@ SECRET_FILES = [
     "secrets.yaml",
     "secrets.yml",
     "secrets.toml",
-    # Terraform's state, which holds secrets as they are.
+    # Terraform's state, which stores secrets in plain text.
     "*.tfstate",
     "*.tfstate.backup",
 ]
 EXAMPLES = [".env.example", ".env.sample", ".env.template", ".env.dist"]
-# Environment variables that hold secrets, or lead to the session bus and with it the keyring.
+# Environment variables the sandbox unsets: those named like secrets, and those that lead to the session bus and so to
+# the keyring.
 SECRET_VARIABLES = re.compile(r"KEY|TOKEN|SECRET|PASSW|CREDENTIAL|AUTH", re.IGNORECASE)
 UNSET = ["DBUS_SESSION_BUS_ADDRESS", "XDG_RUNTIME_DIR", "GPG_AGENT_INFO"]
-# The sandbox's own caches, in place of the home folder's, so nothing it caches is used outside it.
+# The sandbox gets its own ~/.cache, so nothing cached inside it is used outside.
 CACHE = pathlib.Path.home() / ".cache" / "low-orbit" / "sandbox"
 
 
@@ -190,34 +191,31 @@ class Policy:
     protected: list
     unset: list
     network: bool = True
-    # Folders mounted in place of others, as {inside: outside}, like the sandbox's caches.
+    # Folders mounted over others, as {inside: outside}.
     replaced: dict = dataclasses.field(default_factory=dict)
-    # A layer over the workspace, as its folders (upper, work): with one, what's written in the workspace goes to it
-    # instead, for the harness to apply once the command ends.
+    # An overlay's (upper, work) folders. With a layer, writes to the workspace go to it instead, and the harness
+    # applies them once the command ends.
     layer: tuple = None
-    # Folders added besides the workspace, as /add-dir adds them, which commands and the file tools reach as they do
-    # the workspace; and a layer over each, by its folder, as layer is over the workspace.
+    # Folders added by /add-dir, reached like the workspace, and their layers as {folder: (upper, work)}.
     added: list = dataclasses.field(default_factory=list)
     added_layers: dict = dataclasses.field(default_factory=dict)
-    # Variables set in the sandbox, as {name: value}, and the folder it starts in, the workspace if None.
+    # Environment variables to set, as {name: value}, and the folder a command starts in, the workspace if None.
     variables: dict = dataclasses.field(default_factory=dict)
     directory: pathlib.Path = None
-    # Whether it's confined to the workspace; one that isn't, as once /sandbox turns it off, reaches everything you
-    # can, and only has a layer over the workspace.
+    # False once /sandbox turns the sandbox off. Commands then reach everything the user can, except secrets.
     confined: bool = True
-    # The tab's scratchpad, which commands and the file tools reach as they do the workspace, but for what's written
-    # there being the agent's own, or None; and whether commands in it reach the network.
+    # The tab's scratchpad, or None. It's reached like the workspace, but what's written there is the agent's own.
+    # scratch_network is whether commands in it reach the network.
     scratch: pathlib.Path = None
     scratch_network: bool = False
-    # The session's artifacts, which commands, in the scratchpad too, and the file tools reach as they do the
-    # scratchpad.
+    # The session's artifacts folder, reached like the scratchpad.
     artifacts: pathlib.Path = None
-    # Whether the workspace and the folders added can only be read, as by a command in the scratchpad.
+    # Whether the workspace and the added folders are read-only, as they are for a command in the scratchpad.
     read_only: bool = False
 
 
-# The policy for commands in a workspace, with the folders added besides it, and the tab's scratchpad, unless it's in
-# one of them. Settings is gui.settings.Settings, or None for the defaults.
+# The policy for commands in a workspace. settings is a gui.settings.Settings, or None for the defaults. A scratchpad
+# or artifacts folder inside the workspace or an added folder is treated as part of it.
 def policy(workspace, settings=None, added=(), scratch=None, artifacts=None):
     home = pathlib.Path.home()
     workspace = pathlib.Path(workspace).resolve()
@@ -227,7 +225,7 @@ def policy(workspace, settings=None, added=(), scratch=None, artifacts=None):
         value = settings.get(f"harness.sandbox.{name}") if settings is not None else None
         return [str(entry) for entry in value] if isinstance(value, list) else default
 
-    # The shell integration, which the agent's zsh starts from, is read like the system's.
+    # The agent's zsh starts from the shell integration, so it's readable like a system folder.
     extra = [str(shell.shell.INTEGRATION.resolve())]
     variables = [name for name in os.environ if secret(name)]
     network = settings.get("harness.sandbox.network", True) is not False if settings is not None else True
@@ -241,7 +239,7 @@ def policy(workspace, settings=None, added=(), scratch=None, artifacts=None):
         system=[*SYSTEM, *extra, *resolver()],
         read=[home / entry for entry in setting("read", READ)],
         write=[home / entry for entry in setting("write", WRITE)],
-        # The session bus and the keyring's socket lead to the keyring, so they're secrets too.
+        # The session bus and the keyring's socket lead to the keyring, so they're hidden too.
         hidden=[*(home / entry for entry in HIDDEN), *runtime_secrets()],
         protected=[folder / entry for folder in [workspace, *added] for entry in PROTECTED],
         unset=sorted(set(variables)),
@@ -254,16 +252,14 @@ def policy(workspace, settings=None, added=(), scratch=None, artifacts=None):
     )
 
 
-# The policy for commands with the sandbox off, from a workspace's: confined to nothing and protecting nothing, but
-# still hiding secrets, so it's only good with a layer, which keeps a record of what they change in the workspace.
+# A workspace's policy with the sandbox off. It still hides secrets but protects nothing, so it needs a layer to record
+# what commands change in the workspace.
 def unconfined(policy):
     return dataclasses.replace(policy, confined=False, protected=[])
 
 
-# The policy for a command in the scratchpad, from a workspace's: confined even with the sandbox off, it writes only the
-# scratchpad and the artifacts, and only reads the workspace, the folders added and the tools' caches. Its home folder,
-# caches and all, and its /tmp are its own, and go with it; it starts in the scratchpad, carries nothing from other
-# commands, and reaches the network only if the settings say.
+# A workspace's policy for a command in the scratchpad. It's confined even with the sandbox off, and writes only the
+# scratchpad and the artifacts. Its home folder and /tmp are temporary, and it inherits nothing from earlier commands.
 def in_scratch(policy):
     return dataclasses.replace(
         policy,
@@ -280,8 +276,8 @@ def in_scratch(policy):
     )
 
 
-# The policy for a workspace on another machine. Its commands are sandboxed there only if it has bubblewrap; the file
-# tools keep to the workspace either way.
+# The policy for a workspace on another machine. Commands are sandboxed there only if that machine has bubblewrap. The
+# file tools keep to the workspace either way.
 def remote(workspace, home, settings=None):
     workspace, home = pathlib.Path(workspace), pathlib.Path(home)
 
@@ -292,7 +288,7 @@ def remote(workspace, home, settings=None):
     return Policy(
         workspace=workspace,
         home=home,
-        # Where systemd's resolver keeps the name lookups' settings, which /etc/resolv.conf may lead to.
+        # /etc/resolv.conf may link into systemd's resolver folder.
         system=[*SYSTEM, "/run/systemd/resolve"],
         read=[home / entry for entry in setting("read", READ)],
         write=[home / entry for entry in setting("write", WRITE)],
@@ -303,26 +299,26 @@ def remote(workspace, home, settings=None):
     )
 
 
-# Whether a variable holds secrets, or leads to the session bus and with it the keyring, so the sandbox unsets it.
+# Whether the sandbox unsets an environment variable.
 def secret(name):
     return bool(SECRET_VARIABLES.search(name)) or name in UNSET
 
 
-# The folder the system's name lookups are set up in, when /etc/resolv.conf leads outside /etc, like to systemd's.
+# The folder /etc/resolv.conf links into, when that's outside /etc, like systemd's resolver folder.
 def resolver():
     found = pathlib.Path("/etc/resolv.conf").resolve()
     return [str(found.parent)] if found.exists() and not found.is_relative_to("/etc") else []
 
 
-# A name in a path as the file system takes it: on Windows, in any case, and without the dots, spaces and stream's name
-# that it drops from the end, so .GIT. is .git.
+# A path part as Windows' file system reads it: in lowercase, without the trailing dots, spaces and stream name that
+# it ignores, so .GIT. is .git. Other systems read it as it is.
 def named(part):
     if sys.platform != "win32" or part.endswith(("\\", "/")):
         return part
     return part.partition(":")[0].rstrip(". ").lower() or part
 
 
-# Whether path is one the agent mustn't see, or else mustn't change, as a path that's already resolved.
+# Whether the agent mustn't see a path (hidden) or mustn't change it (protected). The path is already resolved.
 def hidden(policy, path):
     return any(path == entry or path.is_relative_to(entry) for entry in [*policy.hidden, *SYSTEM_HIDDEN])
 
@@ -333,27 +329,27 @@ def protected(policy, path):
         return True
     if not policy.confined:
         return False
-    # In the workspace, or a folder added, only git's and direnv's files.
+    # In the workspace or an added folder, only git's and direnv's files are protected.
     for folder in [policy.workspace, *policy.added]:
         if path.is_relative_to(folder):
             return any(part in PROTECTED for part in path.relative_to(folder).parts)
     kept = [*(policy.home / entry for entry in RUNS_CODE), *policy.read, *policy.write, *APP]
     if any(part in PROTECTED for part in path.parts):
         return True
-    # The tab's scratchpad and artifacts are its own, though they're among the app's files.
+    # The scratchpad and artifacts are the agent's to change, though they sit among the app's files.
     if any(folder is not None and path.is_relative_to(folder) for folder in (policy.scratch, policy.artifacts)):
         return False
     return any(path == entry or path.is_relative_to(entry) for entry in kept)
 
 
-# Whether a file holds secrets by its name, like .env or a private key, which the file tools never show.
+# Whether a file's name says it holds secrets, like .env or a private key.
 def secret_file(path):
     name = named(pathlib.PurePath(path).name)
     return name not in EXAMPLES and any(fnmatch.fnmatch(name, pattern) for pattern in SECRET_FILES)
 
 
-# Why folder can't be worked in, if it can't: the home folder, or one it's in, would put your shell's startup files
-# and the app's own settings, the sandbox's among them, in reach.
+# Why a folder can't be a workspace, or None if it can. The home folder, or a folder that contains it, would put the
+# shell's startup files and the app's settings within the agent's reach.
 def unusable(folder):
     folder = pathlib.Path(folder).resolve()
     if pathlib.Path.home().resolve().is_relative_to(folder):
@@ -372,7 +368,7 @@ def layers(workspace, folder):
     return BACKEND.layers(workspace, folder)
 
 
-# The secrets of the user's runtime folder: the session bus, and the keyring's socket.
+# The session bus and the keyring's socket, in the user's runtime folder.
 def runtime_secrets():
     if sys.platform == "win32":
         return []
@@ -380,8 +376,8 @@ def runtime_secrets():
     return [runtime / "bus", runtime / "keyring"]
 
 
-# The files in the workspace and the folders added that hold secrets by their names, as a command's sandbox covers
-# them when it starts; but not those in the folders of what tools made, like node_modules, nor links.
+# The secret files in the workspace and the added folders, for a command's sandbox to hide. Skips links and the
+# SKIPPED folders.
 def secret_files(policy):
     found = []
     for folder in [policy.workspace, *policy.added]:
@@ -394,11 +390,11 @@ def secret_files(policy):
     return found
 
 
-# A command never sees secrets, sandboxed or not: those of its policy, and the files in its folders that hold them.
+# Sandboxed or not, a command never sees its policy's hidden paths or the secret files in its folders.
 def command(policy, program):
     return BACKEND.command(dataclasses.replace(policy, hidden=[*policy.hidden, *secret_files(policy)]), program)
 
 
-# The arguments that confine zsh on another machine to its policy, for shell.ssh.Host.program.
+# The arguments that confine zsh on another machine, for shell.ssh.Host.program.
 def remote_command(policy):
     return BACKEND.remote(policy)

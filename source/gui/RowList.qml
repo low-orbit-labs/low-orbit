@@ -2,8 +2,8 @@ import QtQuick
 import QtQuick.Controls
 import QtQuick.Layouts
 
-// A list of rows, as status.py's row makes them, for a status bar popup or in a page, like the start page's saved
-// chats. An item can have buttons, each {name, icon, tip}, and one with confirm, {text, button}, asks first.
+// A list of rows, as status.py's row makes them, for a status bar popup or a page, like the start page's saved chats.
+// An item can have buttons, each {name, icon, tip}. An item or a button with confirm, {text, button}, asks first.
 ListView {
     id: list
     property var rows: []
@@ -26,9 +26,9 @@ ListView {
     Component.onCompleted: model = rows
     // What Up from the first item goes to, like a search field over the list.
     property Item above
-    // With the keyboard, which it has in a popup unless something else there takes it, like a search field: the first
-    // item is current, Up and Down go between items, the current one stands out as hovering does, and Enter picks it.
-    // In a tree, Right opens the current folder, Left closes it, and Tab does either.
+    // In a popup the list has the keys unless something else there takes them, like a search field. With the keys, the
+    // first item is current, Up and Down move between items, the current item is raised like a hovered one, and Enter
+    // picks it. In a tree, Right opens the current folder, Left closes it, and Tab does either.
     focus: true
     keyNavigationEnabled: false
     onActiveFocusChanged: {
@@ -53,7 +53,7 @@ ListView {
         for (let index = currentIndex + by; index >= 0 && index < rows.length; index += by) {
             if (rows[index].kind === "item") {
                 currentIndex = index;
-                // The first item shows with the headings above it, even before the list has its height, as it opens.
+                // The first item shows with the headings above it, even while the list opens and has no height yet.
                 if (rows.slice(0, index).some(row => row.kind === "item"))
                     positionViewAtIndex(index, ListView.Contain);
                 else
@@ -71,8 +71,8 @@ ListView {
             list.picked(data);
     }
 
-    // Set here rather than bound, so new rows, like when a folder in a tree opens, keep the scroll and the current
-    // item where they were instead of going back to the top.
+    // The model is set here rather than bound, so new rows, like when a folder in a tree opens, keep the scroll and
+    // the current item instead of going back to the top.
     onRowsChanged: {
         const y = contentY;
         const current = currentIndex;
@@ -140,7 +140,7 @@ ListView {
             ToolTip.visible: iconHover.hovered
             ToolTip.delay: 500
 
-            // Like the buttons'.
+            // The same hover background as the buttons'.
             background: Rectangle {
                 anchors.fill: parent
                 anchors.margins: -iconHover.margin

@@ -11,7 +11,7 @@ def pack(pcm, rate):
     return struct.pack("<4sI4s4sIHHIIHH4sI", *header) + pcm
 
 
-# A WAV file's sound as mono 16-bit samples, and their rate. A server that streams it may give it no sizes.
+# A WAV file's sound as mono 16-bit samples, and their rate. A server that streams the file may not fill in its sizes.
 def read(data):
     if data[:4] != b"RIFF" or data[8:12] != b"WAVE":
         raise ai.llm.AIError("The voice came in a form that can't be played.")

@@ -3,11 +3,11 @@ import QtQuick.Layouts
 import gui
 import chat
 
-// Once every tab is closed: a new chat, or an incognito one, or one of those saved, the pinned first, each with buttons
-// to pin and delete it. With the keyboard, the new chat is picked at first, and the arrows go to the rest.
+// Shown once every tab is closed. It offers a new chat, an incognito one, or a saved one, the pinned first, each with
+// buttons to pin and delete it. New Chat has the keyboard focus at first, and the arrows reach the rest.
 Item {
     id: start
-    // An empty target is a new chat, and incognito: an incognito one.
+    // An empty target opens a new chat, and "incognito:" an incognito one.
     signal newTab(url target)
     onVisibleChanged: if (visible) newChat.forceActiveFocus()
     Component.onCompleted: Qt.callLater(() => { if (visible) newChat.forceActiveFocus() })
@@ -17,7 +17,7 @@ Item {
         width: Math.min(420, parent.width - 32)
         spacing: 16
 
-        // Codicons' add, and eye-closed for a chat that's never saved; both as wide as the wider.
+        // Codicons' add, and eye-closed for a chat that's never saved. Both buttons are as wide as the wider one.
         RowLayout {
             Layout.alignment: Qt.AlignHCenter
             spacing: 16
@@ -73,7 +73,7 @@ Item {
                     id: saved
                     above: search
                     rows: {
-                        // Read so the rows follow the chats changing, like one being deleted.
+                        // Read so this binding updates when the chats change, like when one is deleted.
                         Chats.rows;
                         return Chats.find(search.text);
                     }

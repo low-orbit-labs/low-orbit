@@ -1,4 +1,4 @@
-# Low-Orbit's shell integration for fish, which runs it once the user's own config has.
+# Low-Orbit's shell integration for fish, which fish runs after the user's own config.
 set -e LOW_ORBIT_INTEGRATION
 
 # Mark where each command's output starts (OSC 133 C) and where it ends, with its exit status (OSC 133 D), then tell the
@@ -16,7 +16,7 @@ function _low_orbit_prompt --on-event fish_prompt
     printf '\e]7;file://%s%s\a' $hostname (string escape --style=url -- $PWD)
 end
 
-# The terminal's hidden fish for tab completion turns into one here, once the user's own config has run.
+# The terminal's hidden fish for tab completion loads its script here, once the user's own config has run.
 if set -q LOW_ORBIT_COMPLETION
     set -l script $LOW_ORBIT_COMPLETION
     set -e LOW_ORBIT_COMPLETION

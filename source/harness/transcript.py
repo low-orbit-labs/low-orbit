@@ -5,8 +5,8 @@ import re
 import harness.memories
 import harness.tools
 
-# Each kind of call's icon on its line in a reply: Codicons' file, folder, search and edit; commands have the
-# terminal's, and subagents their own.
+# The icon on each kind of call's line in a reply: Codicons' file, folder, search and edit. Commands have
+# TERMINAL_ICON, and subagents SUBAGENT_ICON.
 CALL_ICONS = {
     "read_file": "\uea7b",
     "list_files": "\uea83",
@@ -26,7 +26,7 @@ CHEVRON = "\ueab6"
 CHEVRON_OPEN = "\ueab4"
 # The most lines of a call's details shown.
 DETAIL_LINES = 60
-# What the model is told of a command's output at most: its start and end, without what's between.
+# How many characters of the start and of the end of a command's output the model is told. The middle is cut.
 OUTPUT_HEAD = 10_000
 OUTPUT_TAIL = 20_000
 ANSI = re.compile(rb"\x1b\[[0-?]*[ -/]*[@-~]|\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)|\x1b[@-Z\\-_]")
@@ -38,7 +38,7 @@ def fenced(text, language=""):
     return f"{fence}{language}\n{text}\n{fence}"
 
 
-# The text files among those given, each under its name, for where files can't be attached.
+# The given files that are text, joined into one text with each under its name, for where files can't be attached.
 def attached_text(files, most=4000):
     texts = []
     for file in files:
@@ -52,7 +52,8 @@ def text_file(name, text):
     return {"name": name, "type": "text/plain", "data": base64.b64encode(text.encode()).decode()}
 
 
-# What a command printed, as text, without its colors, and with only what was last written over a line.
+# A command's output as plain text: without escape sequences, with only what was last written over each line, and
+# with its middle cut if it's long.
 def plain(data):
     text = ANSI.sub(b"", data).decode(errors="replace").replace("\r\n", "\n")
     text = "\n".join(line.rsplit("\r", 1)[-1] for line in text.split("\n")).strip("\n")
@@ -62,7 +63,6 @@ def plain(data):
     return text
 
 
-# What a command printed, as text, without its colors, and with only what was last written over a line.
 # What the agent said last in a turn.
 def last_text(turn):
     return next((step["text"] for step in reversed(turn["steps"]) if step["kind"] == "text" and step["text"]), "")
@@ -73,9 +73,9 @@ def changed(turn, path, before, after):
     turn["changes"].setdefault(path, {"before": before})["after"] = after
 
 
-# A call as a line in its reply, as (parts, style, href), with parts as gui.markdown.render takes them: red if it
-# failed, yellow while it waits to be allowed. Printed and preview are as details takes them; shown is whether its
-# details show, which its chevron points to.
+# A call as a line in its reply, as (parts, style, href), with parts in the form gui.markdown.render takes. The style
+# is red if the call failed, and yellow while it waits to be allowed. printed and preview are as details takes them.
+# shown is whether the line's details show, which its chevron reflects.
 def line(step, subagents, printed=None, preview=None, shown=False):
     arguments = step["arguments"] or {}
     state = step["state"]
@@ -86,7 +86,8 @@ def line(step, subagents, printed=None, preview=None, shown=False):
     background = bool(arguments.get("background"))
     where = " in the scratchpad" if arguments.get("scratch") is True else ""
     name = step["name"]
-    # What it's done to, which is code unless said otherwise, what's said after that, and once done, after that.
+    # kind is how the subject is shown, as code unless set otherwise. after is the text that follows the subject, and
+    # ended is the text that follows that once the call is done.
     kind, after, ended = "code", "", ""
     if name in harness.tools.EDITING:
         verbs = {
@@ -127,14 +128,14 @@ def line(step, subagents, printed=None, preview=None, shown=False):
             "memorize": ("Memorizing", "Memorized", arguments.get("name", "")),
             "forget": ("Forgetting", "Forgot", arguments.get("name", "")),
         }.get(name, (name, name, ""))
-        # Recalling them for nothing gives them all.
+        # recall without a query lists every memory.
         if name == "recall" and not words[2]:
             words = ("Recalling memories", "Recalled memories", "")
         doing, done, subject = words
         wants = f"Wants to {name}"
         kind = "prose" if name == "recall" else kind
     icon = SUBAGENT_ICON if name == "task" else CALL_ICONS.get(name, TERMINAL_ICON)
-    # One that couldn't be checked says why.
+    # A call that the checker turned down or couldn't check says why.
     if state == "asking":
         verb, note, style = wants, f" — {step['doubt']}" if step.get("doubt") else "", "yellow"
     elif state in ("waiting", "checking", "running"):
@@ -157,8 +158,8 @@ def line(step, subagents, printed=None, preview=None, shown=False):
     return parts, style, href
 
 
-# What a call's line shows when it's clicked, as Markdown, or "" for nothing. Printed is what its command has printed so
-# far, if that's known; preview is what a call waiting to be allowed would change, as a diff.
+# What a call's line shows when it's clicked, as Markdown, or "" for nothing. printed is what the call's command has
+# printed so far, if that's known. preview is the diff of what a call waiting to be allowed would change.
 def details(step, printed=None, preview=None):
     arguments = step["arguments"] or {}
     name = step["name"]
@@ -191,7 +192,8 @@ def details(step, printed=None, preview=None):
 def exported(name, location, turns):
     lines = [f"# {name}", "", f"In `{location}`"]
 
-    # Your message, or the harness's note with what it told of, then the agent's heading, whose work follows it.
+    # The user's message, or the harness's note with the text it attached, then the agent's heading, which the
+    # agent's work follows.
     def said(message, files, turn, note=False):
         if note:
             told = attached_text(files)
@@ -231,7 +233,7 @@ def exported(name, location, turns):
     return "\n".join(lines) + "\n"
 
 
-# Turns as text for the assistant to summarize, a part for each side of each.
+# Turns as text for the assistant to summarize: for each turn, one part for what was asked and one for the agent's work.
 def summarized(turns):
     def worked(turn):
         parts = []

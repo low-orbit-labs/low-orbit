@@ -5,8 +5,8 @@ import QtQuick.Layouts
 ToolBar {
     id: bar
     required property var status
-    // The tab's own model, which the model picker changes, and its assistant's, for an app with one, like the chat, or
-    // else the app's default assistant.
+    // The tab's own model, which the model picker changes, and the tab's own assistant model in an app that has one,
+    // like the chat. Without one, the picker changes the app's default assistant.
     property var choice: null
     property var assistantChoice: null
     // The app's own popups, which its segments open with open(action, segment, query). They're given the bar.
@@ -15,10 +15,9 @@ ToolBar {
     signal runCommand(string command)
     signal insertText(string text)
     signal openTab(url target)
-    // A segment that runs a meta-command was clicked, like the chat's while its replies are read aloud, which runs /voice
-    // to stop.
+    // A segment that runs a meta-command was clicked, like the chat's read-aloud segment, which runs /voice to stop.
     signal pressCommand(string name)
-    // One of its popups closed, like after something in it was picked, for the tab to give its input the keys back.
+    // One of the bar's popups closed, so the tab can give its input the keys back.
     signal popupClosed()
     position: ToolBar.Footer
     leftPadding: 8
@@ -43,11 +42,11 @@ ToolBar {
         required property string icon
         required property string text
         required property string style
-        // What clicking it opens: "model" for the model picker, "assistant" for the assistant's, another for one of the
-        // app's own popups, like the terminal's "files" for its file explorer, or empty for nothing. One with a slash runs
-        // that meta-command instead, as its keys would, like the chat's "/voice".
+        // What clicking it opens: "model" for the model picker, "assistant" for the assistant's, any other name for one
+        // of the app's popups, like the terminal's "files", or empty for nothing. An action that starts with a slash
+        // runs that meta-command instead, like the chat's "/voice".
         required property string action
-        // By the theme's name for it, so it follows a change of theme, or else as given, like a hex code.
+        // style is the theme's name for a color, so it follows a change of theme, or a color itself, like a hex code.
         readonly property color tone: Theme[style] ?? Theme.color(style)
         signal activated()
         spacing: 6
@@ -88,8 +87,8 @@ ToolBar {
         appPopups.item?.open(segment.action, segment, query ?? "");
     }
 
-    // As if the segment with this action were clicked, like the chat's /resume, which opens the saved chats, searched for
-    // the query, if it's given one.
+    // Acts as if the segment with this action were clicked. The chat's /resume opens the saved chats this way,
+    // searched for the query if there is one.
     function openAction(action, query) {
         for (const segments of [leftSegments, rightSegments]) {
             for (let index = 0; index < segments.count; index++) {

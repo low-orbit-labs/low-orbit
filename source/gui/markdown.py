@@ -10,7 +10,7 @@ import gui.commands
 import gui.font
 import gui.latex
 
-# Codicons' search, which starts the line a search shows in, in a reply.
+# Codicons' search icon, which starts the line that shows a search in a reply.
 SEARCH_ICON = ""
 # Prose's line height, as a percentage of its font's.
 LINE_HEIGHT = 140
@@ -19,7 +19,7 @@ CODE_PADDING = 8
 CELL_PADDING = 6
 # Shows in a muted line at the end of a reply that stopped at its length limit.
 TRUNCATED = "The reply hit its length limit."
-# Opens a code block, with its language after it. One of backticks can't have any after it.
+# The fence that opens a code block, with its language after it. A fence of backticks can't have a backtick after it.
 FENCE = re.compile(r" {0,3}(`{3,}(?!.*`)|~{3,})[ \t]*(\S*).*")
 RULE = re.compile(r" {0,3}([-*_])(?:[ \t]*\1){2,}[ \t]*")
 QUOTE = re.compile(r"(?: {0,3}>[ \t]?)+")
@@ -42,27 +42,26 @@ EMPHASIS = (
 )
 MUTED = {"color": "muted"}
 MARKER = {"color": "purple"}
-# Code, and the marks around it, which are in the code font where it's given.
+# Code and the marks around it, which show in the code font when one is given.
 CODE_STYLE = {"code": True}
 CODE_MARK = MUTED | CODE_STYLE
 
 
-# How a highlighter colors Markdown, one block at a time: its marks are muted, and what they mark is styled.
+# Colors Markdown for a highlighter, one block at a time. Marks are muted, and what they mark is styled.
 class Styles:
     def __init__(self):
         self._text = None
-        # The document's styles, as where each starts and ends, in UTF-16 units as Qt counts, in order and apart.
+        # The document's styles as (start, end, style), in UTF-16 units as Qt counts, in order and without overlap.
         self._styles = []
-        # The colors of its code blocks, by language and code, so typing outside a long one doesn't color it again.
+        # Each code block's colors, by (language, code), so typing outside a long block doesn't color it again.
         self._code = {}
 
-    # The formats in the document's block, as where each starts in it and how long it is, in the theme's colors, with
-    # code in the code format.
+    # Yields the block's formats as (start in the block, length, format). code is the format that code gets.
     def formats(self, document, block, theme, code):
-        # What each line's inline Markdown makes, as where each starts and ends in it, past its block marks before start.
+        # A line's inline styles as (start, end, style). The block marks before start are skipped.
         def inline(line, start):
             styles = []
-            # Marks already taken are hidden from those after, like a * in code or a URL.
+            # What's already matched is hidden from the patterns after it, like a * in code or a URL.
             hidden = "\0" * start + line[start:]
 
             def hide(begin, end):
@@ -89,7 +88,7 @@ class Styles:
                     hide(*match.span(3))
             return styles
 
-        # Lines are read in order, so a code block runs on until it's closed, as it's being typed.
+        # Lines are read in order, so an unclosed code block runs to the end, as it does while being typed.
         def find(document):
             offsets = list(itertools.accumulate((2 if ord(c) > 0xFFFF else 1 for c in document), initial=0))
             found = []
@@ -100,7 +99,7 @@ class Styles:
             def code(language, start, end):
                 key = (language, document[start:end])
                 colored[key] = self._code[key] if key in self._code else list(gui.code.colors(*key))
-                # All of it is code, colored or not.
+                # The uncolored stretches get the code style too.
                 at = offsets[start]
                 for first, last, name in colored[key]:
                     if offsets[start] + first > at:
@@ -133,7 +132,7 @@ class Styles:
                     if HEADING.fullmatch(line, start):
                         styles.append((start, len(line), {"color": "blue", "bold": True}))
                     styles.extend(inline(line, start))
-                # Marks inside others, like italic in bold, add to them, in the order they were found.
+                # Nested styles, like italic in bold, are merged in the order they were found.
                 edges = sorted({edge for first, last, _ in styles for edge in (first, last)})
                 for first, last in itertools.pairwise(edges):
                     style = {}
@@ -171,8 +170,8 @@ class Styles:
             yield start - first, end - start, form
 
 
-# Colors Markdown in the input box, for apps whose input is it, like the chat's. Sent, it keeps its colors in its block;
-# see search.py's Highlighter.
+# Colors Markdown in the input box, for apps whose input is Markdown, like the chat. A sent message keeps its colors in
+# its block; see search.py's Highlighter.
 class Highlighter(gui.commands.Highlighter):
     def __init__(self, theme, parent=None, fonts=None):
         super().__init__(theme, parent, fonts)
@@ -183,12 +182,12 @@ class Highlighter(gui.commands.Highlighter):
             self.setFormat(start, length, form)
 
 
-# Markdown as rich text in the theme's colors. Searches, as {query, at}, show in muted lines where they were made; a
-# line given as {line, at, style, href} shows as it is, in its style's color: the line as parts, each (text, kind), of
-# kind prose, code, which stands out, or icon, which is muted, like prose.
+# Markdown as rich text in the theme's colors. Each of searches adds a muted line at its position, at. A {query, at}
+# shows the search. A {line, at, style, href} shows line, a list of (text, kind) parts, in the theme color style and as
+# a link to href, where given. The kinds are prose, code, which stands out, and icon, which is muted like prose.
 def render(markdown, theme, fonts, searches=(), searching=False, truncated=False):
-    # Each search's place is marked by a paragraph of its own, which its line then takes the place of. They're put
-    # in from the last, so the places of those before stay where they are.
+    # Each search's place is marked by a paragraph of its own, which its line later replaces. The marks go in from the
+    # last, so the positions before them stay valid.
     lines = {}
     length = len(markdown)
     for number in reversed(range(len(searches))):
@@ -208,10 +207,10 @@ def render(markdown, theme, fonts, searches=(), searching=False, truncated=False
     document = PySide6.QtGui.QTextDocument()
     document.setMarkdown(markdown)
     surface = theme.color("surface")
-    # The block shows it in the prose font, so code needs the code font named.
+    # The block shows the text in the prose font, so code has to name the code font.
     code = gui.font.char_format(fonts.code)
-    # Qt puts a line's added height below it, so prose after one of the given lines or a piece of code gets it above
-    # too, to sit as far from it as what's before does.
+    # Qt adds a line's extra height below it. Prose after a search's line or a piece of code gets the same space above,
+    # so it sits as far from that as the prose before it does.
     leading = PySide6.QtGui.QFontMetricsF(fonts.prose).lineSpacing() * (LINE_HEIGHT - 100) / 100
     blocks = []
     fragments = []
@@ -224,7 +223,7 @@ def render(markdown, theme, fonts, searches=(), searching=False, truncated=False
         if style.nonBreakableLines():
             style.setNonBreakableLines(False)
             style.setBackground(surface)
-        # A run of lines, like calls, stays close together.
+        # The searches' lines get no extra height, so a run of them, like calls, stays close together.
         elif block.text() not in lines:
             style.setLineHeight(LINE_HEIGHT, PySide6.QtGui.QTextBlockFormat.LineHeightTypes.ProportionalHeight.value)
             if block.previous().text() in lines:
@@ -251,8 +250,8 @@ def render(markdown, theme, fonts, searches=(), searching=False, truncated=False
         cursor.setPosition(position + length, PySide6.QtGui.QTextCursor.MoveMode.KeepAnchor)
         cursor.setCharFormat(style)
     gui.code.highlight(document, theme)
-    # A table's cells are padded and ruled, their text in their middle, and its first row, the header, shaded. A
-    # shown cell's background stops at its padding, so its text's margins pad it instead.
+    # A table's cells are ruled and padded, with their text in the middle, and its header row is shaded. A cell's
+    # background doesn't cover its padding, so the text's margins pad the cell instead.
     for frame in document.rootFrame().childFrames():
         if isinstance(frame, PySide6.QtGui.QTextTable):
             style = frame.format()
@@ -287,8 +286,8 @@ def render(markdown, theme, fonts, searches=(), searching=False, truncated=False
         cursor.setPosition(position)
         cursor.setPosition(position + size, PySide6.QtGui.QTextCursor.MoveMode.KeepAnchor)
         cursor.removeSelectedText()
-        # One given as a line of its own can have a color by the theme's name, for all its parts, and be a link. Icons
-        # are in the code font, which has them.
+        # A given line can name a theme color for all its parts, and can be a link. Icons use the code font, which has
+        # them.
         for part, kind in parts:
             style = PySide6.QtGui.QTextCharFormat(muted)
             if kind != "prose":
@@ -301,8 +300,8 @@ def render(markdown, theme, fonts, searches=(), searching=False, truncated=False
                 style.setAnchor(True)
                 style.setAnchorHref(given["href"])
             cursor.insertText(part, style)
-    # Each piece of code is boxed in a table of one cell, since only a table pads its background. Qt makes each of its
-    # lines a block with the background. From the last, so the places of those before stay where they are.
+    # Each piece of code is boxed in a one-cell table, since only a table pads its background. Qt makes each line of
+    # code a block with the background. They're boxed from the last, so the positions before them stay valid.
     pieces = []
     block = document.begin()
     while block.isValid():
@@ -320,7 +319,7 @@ def render(markdown, theme, fonts, searches=(), searching=False, truncated=False
     box.setCellPadding(CODE_PADDING)
     box.setBackground(surface)
     box.setWidth(PySide6.QtGui.QTextLength(PySide6.QtGui.QTextLength.Type.PercentageLength, 100))
-    # Qt leaves an empty block before the table, which is made as good as nothing.
+    # Qt leaves an empty block before the table, so it's shrunk to one pixel high.
     gap = PySide6.QtGui.QTextBlockFormat()
     gap.setLineHeight(1, PySide6.QtGui.QTextBlockFormat.LineHeightTypes.FixedHeight.value)
     for start, end, first in reversed(pieces):
@@ -330,7 +329,7 @@ def render(markdown, theme, fonts, searches=(), searching=False, truncated=False
         cursor.removeSelectedText()
         table = cursor.insertTable(1, 1, box)
         cursor.insertFragment(piece)
-        # The cell's first block keeps its own format, not that of the code's first line.
+        # The cell's first block doesn't take the format of the code's first line, so it's set here.
         cursor.setPosition(table.firstPosition())
         cursor.setBlockFormat(first)
         spacer = table.firstCursorPosition().block().previous()
@@ -338,8 +337,8 @@ def render(markdown, theme, fonts, searches=(), searching=False, truncated=False
             spacer.textList().remove(spacer)
         cursor.setPosition(spacer.position())
         cursor.setBlockFormat(gap)
-    # Qt lays out the empty block after a table beside it, and a table's own margins show nowhere, so what's below
-    # gets the added height the prose above has between it and the table.
+    # Qt lays out the empty block after a table beside it, and a table's own margins don't show. So what's below gets
+    # the same extra height that separates the table from the prose above.
     for frame in document.rootFrame().childFrames():
         below = frame.lastCursorPosition().block().next().next()
         if below.isValid():
@@ -347,8 +346,8 @@ def render(markdown, theme, fonts, searches=(), searching=False, truncated=False
             style.setTopMargin(style.topMargin() + leading)
             cursor.setPosition(below.position())
             cursor.setBlockFormat(style)
-    # It's a paragraph of its own, though the reply may have stopped partway through a list or a piece of code. The
-    # empty line a table ends with is taken for it.
+    # The notice is a paragraph of its own, even if the reply stopped partway through a list or a piece of code. It
+    # takes the empty line that a table ends with.
     if truncated:
         paragraph = PySide6.QtGui.QTextDocument()
         paragraph.setMarkdown(TRUNCATED)
@@ -359,11 +358,11 @@ def render(markdown, theme, fonts, searches=(), searching=False, truncated=False
         else:
             cursor.setBlockFormat(style)
         cursor.insertText(TRUNCATED, muted)
-    # The document's own font, which the block's replaces.
+    # The body's style holds the document's own font, which is dropped so the block's applies.
     text = gui.latex.to_html(document, maths, fonts.prose, theme.color("text"))
     text = re.sub(r'<body style="[^"]*">', "<body>", text, count=1)
-    # A line that's a link isn't underlined, so it reads as the other lines do; the HTML has to say so, since Qt doesn't
-    # write it.
+    # A line that's a link isn't underlined, so it reads like the other lines. Qt doesn't write that in the HTML, so
+    # it's added here.
     for href in {line["href"] for line in searches if line.get("href")}:
         text = text.replace(f'<a href="{href}"><span style="', f'<a href="{href}"><span style=" text-decoration: none;')
     return text

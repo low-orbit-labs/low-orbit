@@ -9,9 +9,8 @@ SOURCE = pathlib.Path(__file__).parent.parent / "source"
 NERD_FONTS = "https://github.com/ryanoasis/nerd-fonts/raw/v3.5.1/patched-fonts"
 INTER = "https://github.com/rsms/inter/releases/download/v4.1/Inter-4.1.zip"
 KOKORO = "https://github.com/thewh1teagle/kokoro-onnx/releases/download/model-files-v1.1"
-# The files the apps need that aren't in the repository, in groups. Each is keyed by where it goes in source, which is
-# also where it goes in a built app, and has where it's downloaded from and its SHA-256, and, for one that comes in a
-# zip, where it is in the zip.
+# The files the apps need that aren't in the repository, in groups, as {path: (URL, SHA-256)}. The path is where the
+# file goes in source and in a built app. A file from a zip has a third value, its path in the zip.
 FILES = {
     "fonts": {
         "gui/fonts/FiraCodeNerdFont-Regular.ttf": (
@@ -94,15 +93,15 @@ FILES = {
 }
 
 
-# Downloads the groups' files that aren't in source yet, or aren't the files expected, and gives where each is, keyed
-# as in FILES.
+# Downloads the groups' files that are missing from source or don't match their hash, and returns where each file is,
+# keyed as in FILES.
 def fetch(groups):
     def hashed(path):
         with path.open("rb") as file:
             return hashlib.file_digest(file, "sha256").hexdigest()
 
     paths = {}
-    # The zips downloaded, by where they're from, so each is downloaded once.
+    # Downloaded zips by URL, so each is downloaded once.
     zips = {}
     for group in groups:
         for target, (url, digest, *member) in FILES[group].items():

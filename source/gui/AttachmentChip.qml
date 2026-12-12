@@ -1,7 +1,7 @@
 import QtQuick
 import QtQuick.Controls
 
-// An attachment, by its icon and name. One that can be taken off has a button that signals removed.
+// An attachment's icon and name. A removable one has a button that signals removed.
 Rectangle {
     id: chip
     required property string name

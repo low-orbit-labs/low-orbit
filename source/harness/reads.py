@@ -1,8 +1,8 @@
 import re
 import shlex
 
-# Commands that only read, which run in Auto mode without being checked, each with the options that would make it do
-# more. Git's are by subcommand. Sed only prints lines, as sed -n 1,20p does, and uniq only reads what's piped to it.
+# Commands that only read, so Auto mode runs them unchecked, each with the options that would make it do more. Git's
+# are listed by subcommand. sed may only print lines, like sed -n 1,20p, and uniq may only read what's piped to it.
 CLEARED = {
     "[": (),
     "basename": (),
@@ -74,10 +74,10 @@ REDIRECTS = (">", ">>", "&>", "&>>", ">&", "<")
 PUNCTUATION = set("();<>|&")
 
 
-# Whether a command runs only commands that read: each is cleared and given none of the options that would make it do
-# more, and nothing is written but to /dev/null.
+# Whether a command line runs only commands that read. Each must be in CLEARED, without the options that would make it
+# do more, and nothing may be written except to /dev/null.
 def cleared(command):
-    # What the shell reads as more than text: what isn't quoted, and $ in double quotes.
+    # The characters the shell reads as more than text: unquoted ones, and $ in double quotes.
     def live():
         found, quote, escaped = [], "", False
         for char in command:
@@ -93,7 +93,7 @@ def cleared(command):
                 found.append(char)
         return found
 
-    # The words of each command joined, or None when they can't be told apart or something is written to a file.
+    # Each joined command's words, or None when the commands can't be told apart or something is written to a file.
     def split():
         lexer = shlex.shlex(command, posix=True, punctuation_chars=True)
         lexer.whitespace_split = True
@@ -121,7 +121,7 @@ def cleared(command):
                 commands[-1].append(token)
         return commands
 
-    # Whether a command, as its words, is cleared.
+    # Whether a command, given as its words, is cleared.
     def reads(words):
         # Whether a word gives an option. Long options may be shortened, and short ones given together.
         def gives(word, option):
@@ -152,7 +152,7 @@ def cleared(command):
             return all(word.startswith("-") for word in given)
         return not any(gives(word, option) for word in given for option in CLEARED[name])
 
-    # Substitutions, and anything over more than a line, are checked.
+    # Substitutions, and anything longer than one line, are never cleared.
     if not isinstance(command, str) or "\n" in command or re.search(r"\$[({\[]|`", command):
         return False
     risky = bool(set(live()) & set("$*?[{^#"))

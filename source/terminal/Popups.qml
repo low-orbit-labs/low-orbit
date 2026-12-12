@@ -9,7 +9,7 @@ Item {
     required property var tab
     readonly property var status: tab.session.status
 
-    // Whether the action is one of its own.
+    // Opens the action's popup. Returns false for an action that isn't one of its own.
     function open(action, query) {
         if (action !== "ssh")
             return false;
@@ -17,8 +17,8 @@ Item {
         return true;
     }
 
-    // /ssh's machines, then the login box in their place. Each stays open while it logs in; closed before, it gives the
-    // login up.
+    // /ssh's list of machines. Picking "New connection" swaps it for the login box. Each popup stays open while it logs
+    // in, and closing it then cancels the login.
     CenteredPopup {
         id: connections
         onAboutToShow: {
@@ -46,8 +46,8 @@ Item {
         }
     }
 
-    // A new connection: user @ server, where the server may end with :port, and the password, empty to log in with keys.
-    // Enter logs in.
+    // The login box for a new connection. The server may end with :port, and an empty password logs in with keys. Enter
+    // logs in.
     CenteredPopup {
         id: login
         width: 400

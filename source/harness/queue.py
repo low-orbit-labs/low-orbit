@@ -3,33 +3,33 @@ import PySide6.QtCore
 import ai.llm
 import harness.transcript
 
-# What the assistant is told, to judge whether a message sent while the agent works is given to it at once, or waits
-# for its work to end.
+# The assistant's instructions for judging whether a message sent while the agent works is given to the agent at once
+# or waits for the work to end.
 JUDGING = (
     "An agent is working on a request, and the user sent another message while it works. Reply with only now if the "
     "message is about the work in progress, like a correction, a change of plan, more detail or a question about it, "
     "so the agent should see it right away; or with only wait if it's a separate request, for once the agent is done."
 )
-# A message waiting's button, Codicons' send, which gives it to the agent at once.
+# The button on a waiting message that gives it to the agent at once. Its icon is Codicons' send.
 SEND_NOW = {"name": "send", "icon": "\uec0f", "tip": "Send now", "shown": True}
 
 
-# The messages you sent while the agent works, which wait for it, each as {text, attached, included, send}: send is
-# whether it's given to the agent with its calls' next results, as the assistant judges or you choose, or None until
-# that's judged. They show as the last blocks, in order. Working gives the turn the agent works on, or None.
+# The messages the user sent while the agent works, which wait, each {text, attached, included, send}. send is whether
+# the message goes to the agent with its calls' next results, as the assistant judged or the user chose, or None until
+# it's judged. Their blocks are the last ones, in order. working() returns the turn the agent is working on, or None.
 class Queue(PySide6.QtCore.QObject):
     def __init__(self, blocks, choice, working, parent=None):
         super().__init__(parent)
         self._blocks = blocks
         self._working = working
         self.items = []
-        # Judges them one at a time: the one it's judging. One it can't judge waits.
+        # Judges the messages one at a time. _judging is the one being judged. A message it can't judge waits.
         self.judge = ai.llm.LLM(choice, JUDGING, self)
         self.judge.answered.connect(lambda answer: self._take_judgment(answer.strip().lower().startswith("now")))
         self.judge.failed.connect(lambda error: self._take_judgment(False))
         self._judging = None
 
-    # The row of the first, which every other block comes before.
+    # The row of the first waiting message. Every other block comes before it.
     @property
     def start(self):
         return self._blocks.rowCount() - len(self.items)
@@ -41,7 +41,7 @@ class Queue(PySide6.QtCore.QObject):
         self._blocks.append(entry | {"command_actions": actions})
         self._judge_next()
 
-    # The agent started on a turn, so they can now be given to it.
+    # The agent started on a turn, so the waiting messages can now be given to it.
     def offer(self):
         for position in range(len(self.items)):
             self._blocks.update(self.start + position, "command_actions", [SEND_NOW])
@@ -53,7 +53,7 @@ class Queue(PySide6.QtCore.QObject):
         if self._working() is not None and 0 <= position < len(self.items):
             self._mark(self.items[position], True)
 
-    # Takes out those to be sent now, their blocks moved up above the rest, and gives each with its row.
+    # Removes the messages to be sent now, moving their blocks above the rest, and returns each as (item, row).
     def take_sent(self):
         sent = []
         for item in [item for item in self.items if item["send"]]:
@@ -66,7 +66,7 @@ class Queue(PySide6.QtCore.QObject):
             sent.append((item, start))
         return sent
 
-    # The agent's turn ended, so they're judged again in the next.
+    # The agent's turn ended, so the waiting messages are judged again in the next one.
     def hold(self):
         self.judge.cancel()
         self._judging = None
@@ -74,13 +74,13 @@ class Queue(PySide6.QtCore.QObject):
             item["send"] = None
             self._blocks.update(self.start + position, "command_actions", [])
 
-    # Takes out the first, to start a turn, and gives it with its row.
+    # Removes the first waiting message, to start a turn with it, and returns (item, row).
     def pop(self):
         row = self.start
         self._blocks.update(row, "status", 0)
         return self.items.pop(0), row
 
-    # Takes them all out, with their blocks, and gives them.
+    # Removes all the waiting messages, with their blocks, and returns the messages.
     def clear(self):
         waiting, self.items = self.items, []
         self.judge.cancel()
@@ -89,8 +89,8 @@ class Queue(PySide6.QtCore.QObject):
             self._blocks.keep(range(self._blocks.rowCount() - len(waiting)))
         return waiting
 
-    # Asks the assistant whether the first that isn't judged yet is to be sent now, from what the agent was asked and
-    # said last.
+    # Asks the assistant whether the first message not yet judged should be sent now, given what the agent was asked
+    # and what it said last.
     def _judge_next(self):
         turn = self._working()
         if self._judging is not None or turn is None:
@@ -111,7 +111,7 @@ class Queue(PySide6.QtCore.QObject):
         if item is not None:
             self._mark(item, now)
 
-    # One to be sent now has no Send now button.
+    # A message to be sent now loses its Send now button.
     def _mark(self, item, now):
         position = next((position for position, queued in enumerate(self.items) if queued is item), None)
         if position is None:

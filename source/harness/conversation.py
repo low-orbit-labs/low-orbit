@@ -4,18 +4,18 @@ import copy
 STOPPED = "The user stopped this."
 
 
-# A turn as it starts, with these of its fields.
+# A new turn with its default fields, overridden by the given ones.
 def new_turn(**fields):
     turn = {"note": False, "message": "", "steps": [], "messages": [], "error": None, "duration": "", "model": ""}
     turn |= {"tokens": 0, "truncated": False, "changes": {}, "attached": [], "included": [], "context": 0}
     return turn | fields
 
 
-# A session's turns, and the one the agent works on. A turn is {message, steps, messages, error, duration, model,
-# tokens, truncated, changes, attached, included, context, note}: messages are what later turns are sent, changes are
-# {path: {before, after}}. A step is {kind: "text", text, searches}, {kind: "call", id, name, arguments, state, content,
-# failed, reason, duration}, or {kind: "message", text, attached, included, user}, a message given with the calls'
-# results.
+# A session's turns, and the one the agent is working on. A turn is {message, steps, messages, error, duration, model,
+# tokens, truncated, changes, attached, included, context, note}. Its messages are what later turns send the agent,
+# and its changes are {path: {before, after}}. A step is {kind: "text", text, searches}, {kind: "call", id, name,
+# arguments, state, content, failed, reason, duration} or {kind: "message", text, attached, included, user}, which is
+# a message given to the agent with the calls' results.
 class Conversation:
     def __init__(self):
         self.turns = []
@@ -30,13 +30,12 @@ class Conversation:
     def load(self, turns):
         self.turns = [new_turn(**turn) for turn in turns if isinstance(turn, dict)]
 
-    # A turn keeps what it was sent with: the files attached, and those its message includes, as they were then. Gives
-    # its index.
+    # Adds a turn, which keeps its attached and included files as they were when it was sent. Returns its index.
     def begin(self, text, attached, included, note=False):
         self.turns.append(new_turn(note=note, message=text, attached=attached, included=included))
         return len(self.turns) - 1
 
-    # The agent starts on the turn at index, in place of what came of it before.
+    # The agent starts on the turn at index. What an earlier try at it produced is cleared.
     def start(self, index):
         self.turns[index].update(
             steps=[], messages=[], error=None, duration="", model="", tokens=0, truncated=False, context=0
@@ -44,7 +43,7 @@ class Conversation:
         self.replying = index
         self.text = None
 
-    # Each of these gives the step it changed, or made, if it did.
+    # say, search and answer each return the step they changed or made, or None.
     def say(self, piece):
         if self.replying is None or (self.text is None and not piece.strip()):
             return None
@@ -65,8 +64,8 @@ class Conversation:
                 searches[-1]["query"] = query
         return step
 
-    # An answer's text ends as it was given, which lacks the space it came with at its start, so its searches move up
-    # as much.
+    # Ends the text step with the answer's final content. That lacks the leading whitespace the streamed text had, so
+    # the searches' positions move back by as much.
     def answer(self, content):
         step, self.text = self.text, None
         if step is None:
@@ -78,7 +77,7 @@ class Conversation:
         step["text"] = content
         return step
 
-    # The calls of an answer, each as {id, name, arguments}, as their steps.
+    # Adds an answer's calls, each {id, name, arguments}, as steps, and returns the steps.
     def call(self, calls):
         if self.replying is None:
             return []
@@ -98,13 +97,13 @@ class Conversation:
         self.turn["steps"] += steps
         return steps
 
-    # A message given to the agent while it works: yours, or else the harness's note.
+    # Adds a message given to the agent while it works. user is whether the user sent it, rather than the harness.
     def tell(self, text, attached, included, user):
         step = {"kind": "message", "text": text, "attached": attached, "included": included, "user": user}
         self.turn["steps"].append(step)
         return step
 
-    # Each request's tokens, which the last of says how much of the model's context the session fills.
+    # Adds a request's tokens to the turn's. The latest request's count is how much of the model's context is filled.
     def spend(self, count):
         if self.replying is not None:
             self.turn["tokens"] += count
@@ -114,13 +113,13 @@ class Conversation:
         if self.replying is not None:
             self.turn["truncated"] = True
 
-    # Ends the turn being worked on, with an error if it failed, and gives it. Sent is what the agent was sent and
-    # answered since it started; batch is its last answer's calls. An answer whose calls didn't all run, as when it
-    # was stopped, is given that, so the conversation can go on from it.
+    # Ends the turn being worked on, with an error if it failed, and returns it. sent is the messages exchanged with
+    # the agent since the turn started, and batch is the steps of its last answer's calls. A call that didn't run, as
+    # when the turn was stopped, gets STOPPED as its result, so the conversation can go on from there.
     def end(self, error, took, model, sent, batch):
         turn = self.turn
         self.replying = None
-        # The messages sent while it worked are kept without their files, which their steps keep.
+        # The messages are kept without their attachments, since the message steps keep those.
         messages = [{key: value for key, value in message.items() if key != "attachments"} for message in sent]
         if self.text is not None and self.text["text"].strip():
             messages.append({"role": "assistant", "content": self.text["text"].strip()})
@@ -140,8 +139,8 @@ class Conversation:
         turn.update(messages=messages, error=error, duration=took, model=model)
         return turn
 
-    # The files the turns from index on changed, each as {before, after}: what it had before the first, and after the
-    # last.
+    # The files changed by the turns from index on, as {path: {before, after}}: each file's content before its first
+    # change and after its last.
     def changes(self, index=0):
         changes = {}
         for turn in self.turns[index:]:
@@ -159,8 +158,8 @@ class Conversation:
     def last_error(self):
         return next((turn["error"] for turn in reversed(self.turns) if turn["error"]), None)
 
-    # The message of the turn at index with those sent while it worked, and all their files, as (message, attached,
-    # included).
+    # The message of the turn at index joined with those the user sent while the agent worked, and all their files, as
+    # (message, attached, included).
     def merged(self, index):
         turn = self.turns[index]
         sent = [step for step in turn["steps"] if step["kind"] == "message" and step.get("user")]
@@ -169,12 +168,12 @@ class Conversation:
         included = [*turn["included"], *(file for step in sent for file in step["included"])]
         return message, attached, included
 
-    # These of its turns as they're saved.
+    # A copy of the given turns, for saving.
     def saved(self, turns):
         return copy.deepcopy(turns)
 
-    # The messages the agent starts the turn at index on: the turns from start that came before it, and then its own
-    # message, if it has one yet.
+    # The messages the agent is sent to start the turn at index: those of the turns from start up to it, then its own
+    # message, if that turn exists yet.
     def messages(self, start, index):
         def files(items):
             return [
@@ -185,7 +184,7 @@ class Conversation:
             attachments = files([*earlier["attached"], *earlier["included"]])
             return {"role": "user", "content": earlier["message"], "attachments": attachments}
 
-        # What came of an earlier turn, with the files of the messages sent while it worked, which their steps keep.
+        # An earlier turn's messages. Those sent while the agent worked get their attachments back from their steps.
         def followed(earlier):
             sent = iter(step for step in earlier["steps"] if step["kind"] == "message")
             messages = []

@@ -3,8 +3,8 @@ import PySide6.QtCore
 import PySide6.QtMultimedia
 
 RATE = 44100
-# Each sound's notes, as (frequency, start, length), in seconds: two rising for work done in another tab, two falling
-# for a failure, one short and low for a tab you close, and the same high one twice for work that waits on you.
+# Each sound's notes as (frequency, start, length), with times in seconds: two rising for work done in another tab, two
+# falling for a failure, one short and low for a closed tab, and one high note twice for work that waits on the user.
 SOUNDS = {
     "done": ((784, 0.0, 0.3), (1047, 0.09, 0.4)),
     "failed": ((392, 0.0, 0.2), (311, 0.11, 0.35)),
@@ -55,11 +55,11 @@ class Player(PySide6.QtCore.QObject):
         self._buffer.open(PySide6.QtCore.QIODevice.OpenModeFlag.ReadOnly)
         self._sink = PySide6.QtMultimedia.QAudioSink(device, sound, self)
         self._sink.setVolume(self.volume)
-        # PySide can't give the state it changed to, so it's asked for.
+        # PySide can't pass the new state along, so _follow asks the sink for it.
         self._sink.stateChanged.connect(lambda: self._follow())
         self._sink.start(self._buffer)
 
-    # It's idle once it has played all it was given, and stopped if it couldn't play it.
+    # The sink is idle once it has played everything it was given, and stopped if it couldn't play it.
     def _follow(self):
         State = PySide6.QtMultimedia.QtAudio.State
         if self._sink is not None and self._sink.state() in (State.IdleState, State.StoppedState):
@@ -75,7 +75,7 @@ class Player(PySide6.QtCore.QObject):
             buffer.deleteLater()
 
 
-# The sound effects, made once each, like for a command that failed, and the settings for them.
+# The sound effects, like the one for a failed command, each made once, and their settings.
 class Sounds(PySide6.QtCore.QObject):
     changed = PySide6.QtCore.Signal()
 
@@ -105,7 +105,7 @@ class Sounds(PySide6.QtCore.QObject):
         self._settings.set("sounds.volume", volume)
         self.changed.emit()
 
-    # A sound by its name in SOUNDS, in place of one that's playing.
+    # Plays a sound by its name in SOUNDS, cutting off any that's playing.
     @PySide6.QtCore.Slot(str)
     def play(self, name):
         if not self.enabled:

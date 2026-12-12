@@ -2,8 +2,8 @@ import os
 import pathlib
 import sys
 
-# Where the apps keep what's the user's: their settings, what's saved, and what's only remembered. On Windows, settings
-# roam with the user and the rest stays on the machine.
+# Where the apps keep the user's settings (CONFIG), saved data (DATA), remembered state (STATE) and caches (CACHE). On
+# Windows, settings roam with the user and the rest stays on the machine.
 if sys.platform == "win32":
     _home = pathlib.Path.home()
     _local = pathlib.Path(os.environ.get("LOCALAPPDATA") or _home / "AppData" / "Local") / "low-orbit"

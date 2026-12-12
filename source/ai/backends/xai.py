@@ -8,7 +8,7 @@ import ai.llm
 URL = "https://api.x.ai/v1"
 
 
-# Sends a request to xAI by itself, since OpenAI's library doesn't know its speech, and gives its response.
+# Sends a request straight to xAI, since OpenAI's library doesn't cover xAI's speech, and returns the response.
 def call(send):
     try:
         response = send()
@@ -59,7 +59,7 @@ VOICES = [
 
 # What was said in a WAV file.
 def hear(client, key, model, language, data):
-    # The file has to come last, which it does, after the fields.
+    # xAI needs the file to come last, and it does: the fields are sent before it.
     fields = {"model": model} | ({"language": language} if language else {})
     response = call(
         lambda: httpx2.post(
@@ -88,7 +88,7 @@ def say(client, key, model, voice, text):
             timeout=60,
         )
     )
-    # It comes as the file itself, or else in JSON.
+    # The sound comes as the WAV file itself, or else inside JSON.
     if response.headers.get("content-type", "").startswith("application/json"):
         return ai.backends.wav.read(base64.b64decode(response.json().get("audio", "")))
     return ai.backends.wav.read(response.content)

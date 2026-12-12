@@ -7,8 +7,7 @@ MODELS = pathlib.Path(__file__).resolve().parent / "models"
 REPAIR = "Reinstall the app, or if it's run from source, run buildtools/fetch.py."
 
 
-# Where a model's file is, in its folder, like whisper. What is whose it is, as the error names it, like "Whisper's
-# model".
+# The path of a model's file in its folder, like whisper. what names the model in the error, like "Whisper's model".
 def model_path(folder, name, what):
     path = MODELS / folder / name
     if not path.exists():

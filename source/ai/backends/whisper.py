@@ -20,7 +20,7 @@ class Whisper:
         with self._lock:
             segments = self._load().transcribe(samples.astype(numpy.float32), language=language or "auto")
         texts = [segment.text.strip() for segment in segments]
-        # It marks what isn't speech in brackets, like [BLANK_AUDIO] or (music).
+        # Whisper marks what isn't speech in brackets, like [BLANK_AUDIO] or (music).
         return " ".join(text for text in texts if text and not re.fullmatch(r"[\[(*♪].*[\])*♪]", text))
 
     def prepare(self):
@@ -31,7 +31,7 @@ class Whisper:
         if self._model is None:
             # Given a path that isn't a file, pywhispercpp would take it for a model's name and download it.
             path = ai.backends.local.model_path("whisper", MODEL, "Whisper's model")
-            # Only once it's used, since loading it takes a moment that every app would wait for as it starts.
+            # Imported on first use, since loading it would slow every app's start.
             import pywhispercpp.model
 
             try:

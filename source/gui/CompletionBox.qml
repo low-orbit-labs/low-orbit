@@ -5,7 +5,7 @@ import QtQuick.Controls
 Popup {
     id: box
     required property Item input
-    // Each has a word and a description.
+    // Each {word, description}.
     property var options: []
     readonly property real rowHeight: Math.ceil(metrics.height) + 8
     readonly property real wordWidth: Math.min(width / 2, options.reduce((widest, option) => Math.max(widest, metrics.advanceWidth(option.word)), 0))

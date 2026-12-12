@@ -8,7 +8,7 @@ import ai.backends.exchange
 import ai.llm
 
 
-# Asks a custom server's model, like LM Studio's, and gives the answer's text. Such servers mostly have only Chat
+# Asks a custom server's model, like LM Studio's, and returns the answer's text. Such servers mostly have only Chat
 # Completions, which can't search.
 def ask(request, reply):
     def content(message):
@@ -63,7 +63,7 @@ def ask(request, reply):
         **({"reasoning_effort": request.effort} if request.effort else {}),
         **({"tools": offered} if offered else {}),
     )
-    # Each call comes in pieces, by its place among them. Some servers give no ids.
+    # Each tool call arrives in pieces, keyed by its index. Some servers give no ids.
     coming = {}
     length = False
     with stream:
@@ -108,8 +108,8 @@ def client(key, url):
     return openai.OpenAI(api_key=key or "none", base_url=url, timeout=60.0)
 
 
-# Every model the server has, the newest first, though some servers, like LM Studio, don't say when a model was made.
-# None is taken to search.
+# Every model the server has, newest first. Some servers, like LM Studio, don't say when a model was made. No model is
+# assumed to search.
 def models(client):
     listed = sorted(client.models.list(), key=lambda model: getattr(model, "created", 0) or 0, reverse=True)
     return [

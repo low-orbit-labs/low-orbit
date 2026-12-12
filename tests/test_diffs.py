@@ -10,8 +10,8 @@ class Settings(dict):
         return dict.get(self, key, default)
 
 
-# An app that can't stage compares the session's files as they were with how they are now, in two folders in the
-# session's, which replace those made before.
+# For a diff app that can't stage, the session's files as they were and as they are now are copied into two folders in
+# the session's folder, replacing any earlier copies.
 def test_copies_for_an_app_that_compares(tmp_path):
     workspace = tmp_path / "project"
     workspace.mkdir()

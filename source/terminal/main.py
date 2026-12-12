@@ -29,8 +29,8 @@ def main():
         parser.error(f"{directory} is not a directory")
     made = {}
 
-    # A tab opens in the folder it's given, or else the home folder. One opened from a tab on another machine logs in to
-    # it the same way, and goes on there.
+    # A tab opens in the folder it's given, or else the home folder. One opened from a tab on another machine logs in
+    # to that machine with the same arguments.
     def new_session(target, theme, fonts, accounts, parent):
         directory = pathlib.Path(target.toLocalFile()) if target.isLocalFile() else pathlib.Path.home()
         session = terminal.session.Session(directory, made["apps"], theme, accounts, parent)

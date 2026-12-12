@@ -1,8 +1,8 @@
 import contextlib
 import sys
 
-# A program in a pseudo-terminal, as Process.spawn starts it: read and written as bytes, with fd to watch for what it
-# prints. On Windows, fd is a socket, and files can't be passed to the program.
+# A program in a pseudo-terminal, started by Process.spawn. It's read and written as bytes, and fd is watched for what
+# it prints. On Windows, fd is a socket, and files can't be passed to the program.
 if sys.platform == "win32":
     import winpty
 
@@ -11,9 +11,9 @@ if sys.platform == "win32":
         def spawn(cls, command, cwd, env, dimensions=(24, 80), pass_fds=()):
             return super().spawn(command, cwd=str(cwd), env=env, dimensions=dimensions)
 
-        # winpty's own read gives text, and waits for the rest of a character cut by where a read ended.
+        # winpty's own read returns text, and waits for the rest of a character that a read cut in two.
         def read(self, size):
-            # Watching the socket makes it one that doesn't wait, and it may be told to read with nothing there.
+            # Watching the socket makes it non-blocking, and a read may be asked for with nothing there.
             try:
                 data = self.fileobj.recv(size)
             except BlockingIOError:
@@ -22,7 +22,7 @@ if sys.platform == "win32":
                 data = b""
             if not data:
                 raise EOFError
-            # What its reader sends when it had nothing to.
+            # What winpty's reader sends when it had nothing to send.
             return b"" if data == b"0011Ignore" else data
 
         def write(self, data):
