@@ -7,7 +7,7 @@ import gui
 Item {
     id: popups
     required property var tab
-    readonly property var status: tab.session.status
+    readonly property var session: tab.session
 
     // Opens the action's popup. Returns false for an action that isn't one of its own.
     function open(action, query) {
@@ -22,27 +22,27 @@ Item {
     CenteredPopup {
         id: connections
         onAboutToShow: {
-            popups.status.forget_problem();
-            connectionList.rows = popups.status.connections();
+            popups.session.forget_problem();
+            connectionList.rows = popups.session.connections();
         }
         onOpened: connectionList.forceActiveFocus()
-        onClosed: if (popups.status.connecting) popups.status.cancel_login()
+        onClosed: if (popups.session.connecting) popups.session.cancel_login()
 
         RowList {
             id: connectionList
-            enabled: !popups.status.connecting
+            enabled: !popups.session.connecting
             onPicked: row => {
                 if (row.new) {
                     connections.close();
                     login.open();
                 } else {
-                    popups.status.go_to(row.arguments);
+                    popups.session.go_to(row.arguments);
                 }
             }
         }
 
         LoginNote {
-            status: popups.status
+            session: popups.session
         }
     }
 
@@ -52,19 +52,19 @@ Item {
         id: login
         width: 400
         onAboutToShow: {
-            popups.status.forget_problem();
+            popups.session.forget_problem();
             user.clear();
             server.clear();
             password.clear();
         }
         onOpened: user.forceActiveFocus()
-        onClosed: if (popups.status.connecting) popups.status.cancel_login()
+        onClosed: if (popups.session.connecting) popups.session.cancel_login()
 
         ColumnLayout {
             Layout.fillWidth: true
             Layout.margins: 8
             spacing: 8
-            enabled: !popups.status.connecting
+            enabled: !popups.session.connecting
 
             RowLayout {
                 Layout.fillWidth: true
@@ -76,7 +76,7 @@ Item {
                     Layout.fillWidth: true
                     Layout.preferredWidth: 2
                     placeholderText: "username"
-                    onAccepted: popups.status.log_in(user.text, server.text, password.text)
+                    onAccepted: popups.session.log_in(user.text, server.text, password.text)
                 }
 
                 Label {
@@ -89,7 +89,7 @@ Item {
                     Layout.fillWidth: true
                     Layout.preferredWidth: 3
                     placeholderText: "server"
-                    onAccepted: popups.status.log_in(user.text, server.text, password.text)
+                    onAccepted: popups.session.log_in(user.text, server.text, password.text)
                 }
             }
 
@@ -98,29 +98,29 @@ Item {
                 Layout.fillWidth: true
                 placeholderText: "password"
                 echoMode: TextInput.Password
-                onAccepted: popups.status.log_in(user.text, server.text, password.text)
+                onAccepted: popups.session.log_in(user.text, server.text, password.text)
             }
         }
 
         LoginNote {
-            status: popups.status
+            session: popups.session
         }
     }
 
     // How a login goes: muted while it's under way, and red with why it failed.
     component LoginNote: Label {
-        required property var status
+        required property var session
         Layout.fillWidth: true
         Layout.margins: 8
         Layout.topMargin: 0
         visible: text !== ""
-        text: status.connecting ? "Connecting…" : status.login_problem
-        color: status.connecting ? Theme.muted : Theme.red
+        text: session.connecting ? "Connecting…" : session.login_problem
+        color: session.connecting ? Theme.muted : Theme.red
         wrapMode: Text.Wrap
     }
 
     Connections {
-        target: popups.status
+        target: popups.session
 
         function onLogged_in() {
             connections.close();

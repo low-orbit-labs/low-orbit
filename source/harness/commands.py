@@ -49,22 +49,21 @@ class Commands(PySide6.QtCore.QObject):
     changed = PySide6.QtCore.Signal()
     # A command printed something. Carries its step.
     printed = PySide6.QtCore.Signal(object)
-    # A call is done: its step, what the agent is told, why it failed, and its status.
-    finished = PySide6.QtCore.Signal(object, str, str, int)
+    # A call is done: its step, what the agent is told, and whether it failed.
+    finished = PySide6.QtCore.Signal(object, str, bool)
     # ended: a background command ended, given as its step. applied: its layer was applied to the given turn.
     ended = PySide6.QtCore.Signal(object)
     applied = PySide6.QtCore.Signal(object)
     # A message for the agent, with files, sent when a background command ends.
     told = PySide6.QtCore.Signal(str, list)
 
-    # root is the workspace's folder in the app's data. What's pending of the tab's commands is kept under it, in the
-    # session's pending folder, which keep_pending_in sets.
-    def __init__(self, workspace, host, policy, theme, assistant_choice, root, parent=None):
+    # policy() returns the sandbox's policy as it is now. root is the workspace's folder in the app's data. What's
+    # pending of the tab's commands is kept under it, in the session's pending folder, which keep_pending_in sets.
+    def __init__(self, workspace, host, policy, assistant_choice, root, parent=None):
         super().__init__(parent)
         self._workspace = workspace
         self._host = host
-        self._theme = theme
-        self.policy = policy
+        self._policy = policy
         # Why commands can't be sandboxed, or None if they can. Another machine sandboxes them if it has bubblewrap.
         self.problem = harness.sandbox.available() if host is None else host.sandbox
         # Whether /sandbox turned the sandbox off.
@@ -122,13 +121,6 @@ class Commands(PySide6.QtCore.QObject):
     def keep_pending_in(self, folder):
         if self._pending is not None:
             self._pending.root = folder
-
-    # The tab's zsh, if it's idle, starts again under the new policy.
-    def set_policy(self, policy):
-        self.policy = policy
-        if self._shell is not None and self._command is None:
-            self._shell.close()
-            self._shell = None
 
     def resize(self, columns, lines):
         self._columns = max(20, columns)
@@ -191,41 +183,40 @@ class Commands(PySide6.QtCore.QObject):
     def _scratch_problem(self):
         if self.problem:
             return f"Nothing can run in the scratchpad: {self.problem}"
-        if self.policy.scratch is None:
+        if self._policy().scratch is None:
             return "There's no scratchpad here."
         return ""
 
     def run(self, step, turn):
         command = step["arguments"].get("command")
         if not isinstance(command, str) or not command.strip():
-            self.finished.emit(step, "It needs a command.", "It needs a command.", 1)
+            self.finished.emit(step, "It needs a command.", True)
             return
         scratch = step["arguments"].get("scratch") is True
         if scratch and (problem := self._scratch_problem()):
-            self.finished.emit(step, problem, problem, 1)
+            self.finished.emit(step, problem, True)
             return
-        # With layers, each command runs in its own zsh over a fresh layer. Without them, commands share the tab's zsh.
-        # A command in the scratchpad gets its own zsh either way, and the tab's is set aside until it ends.
-        sandboxed = self.sandboxed
+        # With layers, each command runs in its own zsh over a fresh layer. Without them, commands share the tab's zsh,
+        # until the policy changes or /sandbox turns the sandbox on or off. A command in the scratchpad gets its own
+        # zsh either way, and the tab's is set aside until it ends.
+        policy, sandboxed = self._policy(), self.sandboxed
         run = Run(step, turn, time.monotonic(), time.time_ns(), scratch=scratch)
         if scratch:
             run.tab_shell = self._shell
             self._shell = None
         elif self._pending is not None:
-            run.layered = self._pending.policy(self.policy if sandboxed else harness.sandbox.unconfined(self.policy))
-            if self._shell is not None:
-                self._shell.close()
-                self._shell = None
+            run.layered = self._pending.policy(policy if sandboxed else harness.sandbox.unconfined(policy))
+        if self._shell is not None and (run.layered is not None or self._shell.started_under != (policy, sandboxed)):
+            self._shell.close()
+            self._shell = None
         if self._shell is None:
-            self._shell = self._new_shell(harness.sandbox.in_scratch(self.policy) if scratch else run.layered)
-            self._shell.sandboxed = sandboxed
+            self._shell = self._new_shell(harness.sandbox.in_scratch(policy) if scratch else run.layered)
+            self._shell.started_under = (policy, sandboxed)
             self._shell.output.connect(self._take_output)
             self._shell.finished.connect(self._end_command)
             self._shell.exited.connect(self._lose_shell)
         self._command = run
-        run.screen = shell.output.Output(
-            self._columns, self._lines, shell.output.palette(self._theme), self._shell.write
-        )
+        run.screen = shell.output.Output(self._columns, self._lines, {}, self._shell.write)
         self._command_timer.start()
         self.changed.emit()
         self._shell.run(command)
@@ -235,7 +226,7 @@ class Commands(PySide6.QtCore.QObject):
         if self._host is not None:
             made = shell.shell.Shell(pathlib.Path.home(), self, wrap=self._remote_program)
         else:
-            policy = given or self.policy
+            policy = given or self._policy()
             confined = self.sandboxed or given
             wrap = (lambda program: harness.sandbox.command(policy, program)) if confined else None
             made = shell.shell.Shell(self._workspace, self, wrap=wrap)
@@ -276,8 +267,8 @@ class Commands(PySide6.QtCore.QObject):
                 self._shell.close()
                 self._shell.deleteLater()
             self._shell = run.tab_shell
-        self.renew()
-        self.finished.emit(step, content, "", code if code else 0)
+        # A command that ran doesn't fail its call, whatever its exit status.
+        self.finished.emit(step, content, False)
 
     # Applies a command's layer to the workspace, under the policy it ran with. What it changed counts as the turn's
     # changes, like the file tools' changes. Returns the changes that weren't kept, one "path: why" per line, or "".
@@ -290,15 +281,8 @@ class Commands(PySide6.QtCore.QObject):
 
     # The command line that starts zsh in the workspace, on its machine. A shell runs it in place of its own.
     def _remote_program(self, program):
-        confine = harness.sandbox.remote_command(self.policy) if self.sandboxed else None
+        confine = harness.sandbox.remote_command(self._policy()) if self.sandboxed else None
         return self._host.program(self._workspace, confine)
-
-    # Closes an idle shell whose sandboxing no longer matches, like after /sandbox, so the next command starts a new
-    # one. A shell that's running a command is closed once the command is done.
-    def renew(self):
-        if self._shell is not None and self._command is None and self._shell.sandboxed != self.sandboxed:
-            self._shell.close()
-            self._shell = None
 
     def _time_out(self):
         if self._command is not None and self._shell is not None:
@@ -315,23 +299,23 @@ class Commands(PySide6.QtCore.QObject):
     def run_background(self, step, turn):
         command = step["arguments"].get("command")
         if not isinstance(command, str) or not command.strip():
-            self.finished.emit(step, "It needs a command.", "It needs a command.", 1)
+            self.finished.emit(step, "It needs a command.", True)
             return
         scratch = step["arguments"].get("scratch") is True
         if scratch and (problem := self._scratch_problem()):
-            self.finished.emit(step, problem, problem, 1)
+            self.finished.emit(step, problem, True)
             return
         name = f"bg-{len(self._background) + 1}"
         # It writes to its own layer, applied as the turn's changes once it ends. A direct command writes straight to
         # the workspace instead, like a server or a watcher whose writes other commands must see at once. A command in
         # the scratchpad needs no layer, since it writes nowhere else.
-        sandboxed = self.sandboxed
+        policy = self._policy()
         since = time.time_ns()
         layered = None
         if self._pending is not None and not scratch and step["arguments"].get("direct") is not True:
-            open_policy = self.policy if sandboxed else harness.sandbox.unconfined(self.policy)
+            open_policy = policy if self.sandboxed else harness.sandbox.unconfined(policy)
             layered = self._pending.policy(open_policy, saves=False)
-        background = self._new_shell(harness.sandbox.in_scratch(self.policy) if scratch else layered)
+        background = self._new_shell(harness.sandbox.in_scratch(policy) if scratch else layered)
         step.update(background=name, code=None)
         run = Run(step, turn, time.monotonic(), since, layered, shell=background)
         self._background[name] = run
@@ -344,7 +328,7 @@ class Commands(PySide6.QtCore.QObject):
             f"It's running in the background as {name}. Read what it prints with command_output, and stop it with "
             "kill_command."
         )
-        self.finished.emit(step, told, "", 0)
+        self.finished.emit(step, told, False)
 
     # Keeps only the last megabyte printed, since a background command can run for long.
     def _take_background(self, run, data):
@@ -405,18 +389,16 @@ class Commands(PySide6.QtCore.QObject):
         found = self._background_run(name) if isinstance(name, str) else None
         if found is None:
             told = f"There's no command in the background called {name}."
-            self.finished.emit(step, told, told, 1)
+            self.finished.emit(step, told, True)
             return
         if step["name"] == "kill_command":
             ended = found.step.get("code") is not None
             self._end_background(found, 137, "The agent killed it.")
-            told = "It had already ended." if ended else "Killed it."
-            self.finished.emit(step, told, told, 0)
+            self.finished.emit(step, "It had already ended." if ended else "Killed it.", False)
             return
         if found.step.get("code") is None:
             state = "(It's still running.)"
         else:
             note = found.step["note"]
             state = f"(It ended with exit status {found.step['code']}.{' ' + note if note else ''})"
-        text = harness.transcript.plain(found.data)
-        self.finished.emit(step, f"{text}\n\n{state}".strip(), "\n".join(text.split("\n")[-40:]), 0)
+        self.finished.emit(step, f"{harness.transcript.plain(found.data)}\n\n{state}".strip(), False)

@@ -81,8 +81,8 @@ class View(PySide6.QtCore.QObject):
         self.blocks.insert(row, entry)
         return row
 
-    def notice(self, text, failed):
-        self.add(block(output=gui.response_blocks.notice(text), status=int(failed)))
+    def notice(self, text):
+        self.add(block(output=gui.response_blocks.notice(text), status=1))
 
     # Shows the conversation from its start, as when a session is opened. Covered is how many turns are compacted.
     def open(self, covered):
@@ -246,7 +246,7 @@ class View(PySide6.QtCore.QObject):
         elif status:
             if count < len(self.rows):
                 self.blocks.update(self.rows[count], "divider", "")
-            self.notice(text, True)
+            self.notice(text)
 
     # The summary that covered this many turns no longer stands, so nothing shows the divider.
     def forget_summary(self, covered):

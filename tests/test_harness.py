@@ -712,8 +712,8 @@ def test_messages_include_and_attach_files(qtbot, places, tmp_path):
     outside = tmp_path / "picked.txt"
     outside.write_text("Picked by you.")
     session, choice, _ = start(qtbot, places, [fakes.reply("Read them.")])
-    session.attach([PySide6.QtCore.QUrl.fromLocalFile(str(outside))])
-    assert [chip["name"] for chip in session.attachments] == ["picked.txt"]
+    session.attachments.attach([PySide6.QtCore.QUrl.fromLocalFile(str(outside))])
+    assert [chip["name"] for chip in session.attachments.chips] == ["picked.txt"]
     with qtbot.waitSignal(session.finished, timeout=5000):
         session.submit("Follow @[AGENTS.md]")
     sent = choice.asked[0][-1]
@@ -721,7 +721,7 @@ def test_messages_include_and_attach_files(qtbot, places, tmp_path):
         ("picked.txt", b"Picked by you."),
         ("AGENTS.md", b"Use tabs."),
     ]
-    assert session.attachments == []
+    assert session.attachments.chips == []
     assert [chip["name"] for chip in session.blocks.get(0, "attachments")] == ["picked.txt", "AGENTS.md"]
 
 

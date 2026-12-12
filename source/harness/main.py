@@ -137,25 +137,21 @@ def main():
         targets = [resumed]
     elif picking is not None or given.prompt is not None:
         targets = [folder]
-    made = {}
-
-    def setup(settings, accounts):
-        PySide6.QtQml.qmlRegisterSingletonInstance(harness.sessions.Sessions, "harness", 1, 0, "Sessions", sessions)
-        defaults = harness.session.Defaults(settings)
-        PySide6.QtQml.qmlRegisterSingletonInstance(harness.session.Defaults, "harness", 1, 0, "Harness", defaults)
-        hosts = harness.hosts.Hosts()
-        PySide6.QtQml.qmlRegisterSingletonInstance(harness.hosts.Hosts, "harness", 1, 0, "Hosts", hosts)
-        diff_apps = harness.diffs.DiffApps(settings)
-        PySide6.QtQml.qmlRegisterSingletonInstance(harness.diffs.DiffApps, "harness", 1, 0, "DiffApps", diff_apps)
-        made.update(settings=settings, sessions=sessions, defaults=defaults, diff_apps=diff_apps, hosts=hosts)
+    app = gui.app.App("Low-Orbit Harness", "harness", pathlib.Path(__file__).parent, assistant=True)
+    PySide6.QtQml.qmlRegisterSingletonInstance(harness.sessions.Sessions, "harness", 1, 0, "Sessions", sessions)
+    defaults = harness.session.Defaults(app.settings)
+    PySide6.QtQml.qmlRegisterSingletonInstance(harness.session.Defaults, "harness", 1, 0, "Harness", defaults)
+    hosts = harness.hosts.Hosts()
+    PySide6.QtQml.qmlRegisterSingletonInstance(harness.hosts.Hosts, "harness", 1, 0, "Hosts", hosts)
+    diff_apps = harness.diffs.DiffApps(app.settings)
+    PySide6.QtQml.qmlRegisterSingletonInstance(harness.diffs.DiffApps, "harness", 1, 0, "DiffApps", diff_apps)
 
     # A tab's target is a folder or a saved session, either of which may be on another machine. Returns None for
     # anything else, or for a folder that can't be used.
-    def new_session(target, theme, fonts, accounts, parent):
+    def new_session(target, parent):
         # A subagent's transcript, as long as its parent session still holds it.
         if target.scheme() == "subagent":
             return harness.subagents.SUBAGENTS.get(target.path())
-        sessions = made["sessions"]
         workspace = None
         path = None
         if target.scheme() == "ssh":
@@ -169,7 +165,7 @@ def main():
                 workspace = saved["workspace"]
         if workspace is None:
             return None
-        settings = made["settings"]
+        shared = (app.settings, app.theme, app.fonts, app.accounts, parent)
         if (remote := shell.ssh.parse(workspace)) is not None:
             host = shell.ssh.Host(remote[0])
             try:
@@ -177,17 +173,17 @@ def main():
             except OSError as error:
                 print(f"lo-harness: {error}", file=sys.stderr)
                 return None
-            return harness.session.Session(sessions, folder, path, settings, theme, fonts, accounts, parent, host=host)
+            return harness.session.Session(sessions, folder, path, *shared, host=host)
         folder = pathlib.Path(workspace)
         if not folder.is_dir() or harness.sandbox.unusable(folder):
             return None
-        return harness.session.Session(sessions, folder, path, settings, theme, fonts, accounts, parent)
+        return harness.session.Session(sessions, folder, path, *shared)
 
     starting = {target.toString() for target in targets}
 
     # Only the tabs the harness starts with take the command line's options.
-    def opened(target, theme, fonts, accounts, parent):
-        session = new_session(target, theme, fonts, accounts, parent)
+    def opened(target, parent):
+        session = new_session(target, parent)
         if session is None or target.toString() not in starting:
             return session
         starting.discard(target.toString())
@@ -208,13 +204,13 @@ def main():
         def begin():
             nonlocal waiting
             picked = given.model is None or session.choice.pick(given.model)
-            if not picked and any(provider["loading"] and not provider["problem"] for provider in accounts.listing):
+            if not picked and any(provider["loading"] and not provider["problem"] for provider in app.accounts.listing):
                 if not waiting:
-                    accounts.changed.connect(begin)
+                    app.accounts.changed.connect(begin)
                     waiting = True
                 return
             if waiting:
-                accounts.changed.disconnect(begin)
+                app.accounts.changed.disconnect(begin)
             if not picked:
                 print(f"lo-harness: no model matches {given.model!r}", file=sys.stderr)
             # If the model wasn't found, the prompt isn't sent to another one. It's left in the input.
@@ -228,26 +224,19 @@ def main():
         PySide6.QtCore.QTimer.singleShot(0, begin)
         return session
 
-    # Remembers the saved sessions open in tabs, by folder, to reopen next time. Subagents' transcripts aren't kept.
-    def quitting(open_sessions):
-        tabs = {}
-        for session in open_sessions:
-            if isinstance(session, harness.session.Session) and session.target.isLocalFile():
-                tabs.setdefault(session.key, []).append(session.target.toLocalFile())
-        made["sessions"].keep_tabs(tabs)
-
-    return gui.app.run(
-        "Low-Orbit Harness",
-        "harness",
-        pathlib.Path(__file__).parent,
+    code = app.run(
         opened,
         harness.session.COMMANDS,
         targets=targets,
-        assistant=True,
         popup_keys={"toggle_sessions": ("Toggle sessions", "Ctrl+O", "sessions")},
-        setup=setup,
-        quitting=quitting,
     )
+    # Remembers the saved sessions open in tabs, by folder, to reopen next time. Subagents' transcripts aren't kept.
+    tabs = {}
+    for session in app.tabs.sessions:
+        if isinstance(session, harness.session.Session) and session.target.isLocalFile():
+            tabs.setdefault(session.key, []).append(session.target.toLocalFile())
+    sessions.keep_tabs(tabs)
+    return code
 
 
 if __name__ == "__main__":

@@ -9,19 +9,12 @@ import PySide6.QtCore
 import shiboken6
 
 import gui.status
-import shell.ssh
 import terminal.toolchains
 
 
 class Status(PySide6.QtCore.QObject):
     entries_changed = PySide6.QtCore.Signal()
     changes_changed = PySide6.QtCore.Signal()
-    # /ssh's popups ask the tab's session for a login with log_in_asked(ssh's arguments, password or ""), and give one
-    # up with cancel_asked. login_changed tells them how the login goes, and logged_in closes them.
-    log_in_asked = PySide6.QtCore.Signal(list, str)
-    cancel_asked = PySide6.QtCore.Signal()
-    login_changed = PySide6.QtCore.Signal()
-    logged_in = PySide6.QtCore.Signal()
 
     def __init__(self, folder, parent=None):
         super().__init__(parent)
@@ -41,9 +34,6 @@ class Status(PySide6.QtCore.QObject):
         self._asking = set()
         # While the shell is on another machine: (user@host, folder, home), with None for a folder not known yet.
         self._remote = None
-        # Whether a login is under way, and why the last one failed, if it did.
-        self._connecting = False
-        self._login_problem = ""
 
     @PySide6.QtCore.Property(PySide6.QtCore.QObject, constant=True)
     def left(self):
@@ -171,53 +161,6 @@ class Status(PySide6.QtCore.QObject):
     def show_remote(self, host, folder=None, home=None):
         self._remote = (host, folder, home) if host else None
         self.refresh()
-
-    # The rows of /ssh's popup: the machines still logged in to, each with the arguments that reach it without a
-    # password, then "New connection", which opens the login box.
-    @PySide6.QtCore.Slot(result=list)
-    def connections(self):
-        # Font Awesome's globe, and Codicons' add.
-        rows = [
-            gui.status.row("item", shell.ssh.shown(arguments), "\uf0ac", "yellow", arguments=arguments)
-            for arguments in shell.ssh.connections()
-        ]
-        return [*rows, gui.status.row("item", "New connection", "\uea60", "muted", new=True)]
-
-    @PySide6.QtCore.Slot(list)
-    def go_to(self, arguments):
-        self.log_in_asked.emit(arguments, "")
-
-    @PySide6.QtCore.Property(bool, notify=login_changed)
-    def connecting(self):
-        return self._connecting
-
-    @PySide6.QtCore.Property(str, notify=login_changed)
-    def login_problem(self):
-        return self._login_problem
-
-    def show_login(self, connecting, problem):
-        self._connecting, self._login_problem = connecting, problem
-        self.login_changed.emit()
-
-    @PySide6.QtCore.Slot()
-    def cancel_login(self):
-        self.cancel_asked.emit()
-
-    @PySide6.QtCore.Slot()
-    def forget_problem(self):
-        self.show_login(self._connecting, "")
-
-    # Logs in from the login box. The server may end with :port, and the password is empty to log in with keys. Returns
-    # False, and shows why, when the user or server can't be used, like an empty server.
-    @PySide6.QtCore.Slot(str, str, str, result=bool)
-    def log_in(self, user, server, password):
-        try:
-            arguments = shell.ssh.arguments(user, server)
-        except ValueError as error:
-            self.show_login(False, str(error))
-            return False
-        self.log_in_asked.emit(arguments, password)
-        return True
 
     @PySide6.QtCore.Slot()
     def refresh(self):

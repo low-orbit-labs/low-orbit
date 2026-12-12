@@ -15,37 +15,26 @@ def main():
     argparse.ArgumentParser(prog="lo-chat", description="Chat with the AI model of your choice.").parse_args()
     chats = chat.chats.Chats()
     PySide6.QtQml.qmlRegisterSingletonInstance(chat.chats.Chats, "chat", 1, 0, "Chats", chats)
-    made = {}
-
+    app = gui.app.App("Low-Orbit Chat", "chat", pathlib.Path(__file__).parent, assistant=True)
     # One speaker reads replies aloud for every tab.
-    def setup(settings, accounts):
-        speaker = ai.outputspeech.Speaker(settings, accounts, gui.sounds.Player())
-        PySide6.QtQml.qmlRegisterSingletonInstance(ai.outputspeech.Speaker, "chat", 1, 0, "Speaker", speaker)
-        made.update(speaker=speaker)
+    speaker = ai.outputspeech.Speaker(app.settings, app.accounts, gui.sounds.Player())
+    PySide6.QtQml.qmlRegisterSingletonInstance(ai.outputspeech.Speaker, "chat", 1, 0, "Speaker", speaker)
 
     # A tab opens the saved chat at its target, or else a new one. An "incognito:" target opens an incognito chat: the
     # one kept for it, like a fork, or else a new one.
-    def new_session(target, theme, fonts, accounts, parent):
-        speaker = made["speaker"]
+    def new_session(target, parent):
+        shared = (app.theme, app.fonts, app.accounts, parent)
         if target.scheme() == "incognito":
-            kept = chats.take(target)
-            return chat.session.Session(chats, speaker, None, theme, fonts, accounts, parent, incognito=True, kept=kept)
+            return chat.session.Session(chats, speaker, None, *shared, incognito=True, kept=chats.take(target))
         path = pathlib.Path(target.toLocalFile()) if target.isLocalFile() else None
-        return chat.session.Session(chats, speaker, path, theme, fonts, accounts, parent)
+        return chat.session.Session(chats, speaker, path, *shared)
 
-    folder = pathlib.Path(__file__).parent
-    keys = {"new_incognito_tab": ("New incognito tab", "Ctrl+Shift+N", "incognito:")}
-    return gui.app.run(
-        "Low-Orbit Chat",
-        "chat",
-        folder,
+    return app.run(
         new_session,
         chat.session.COMMANDS,
-        assistant=True,
-        tab_keys=keys,
+        tab_keys={"new_incognito_tab": ("New incognito tab", "Ctrl+Shift+N", "incognito:")},
         popup_keys={"toggle_chats": ("Toggle saved chats", "Ctrl+O", "chats")},
         command_keys={"read": "Ctrl+Shift+R"},
-        setup=setup,
     )
 
 

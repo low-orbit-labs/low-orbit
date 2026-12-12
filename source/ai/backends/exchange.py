@@ -8,7 +8,7 @@ import re
 # are each {name, description, parameters}. An assistant's message that calls them has calls, each {id, name,
 # arguments}, and is followed by {role: "tool", results}, each result {id, name, content, failed}. The answer ends
 # early once stopped() is true. A search calls searched(query, False) when it starts and searched(query, True) when it
-# ends. An answer cut at its length limit calls truncated(). A Choice fills in who is asked, and the asker the rest.
+# ends. A Choice fills in who is asked, and the asker the rest.
 @dataclasses.dataclass
 class Request:
     provider: str
@@ -26,18 +26,19 @@ class Request:
     stopped: object = None
     spend: object = None
     searched: object = None
-    truncated: object = None
 
 
 # An answer as it arrives. Its text comes in pieces, each passed to show. calls are the tools it calls, each {id, name,
 # arguments}, with arguments None if they weren't valid JSON. native is the provider's own form of the answer,
-# {provider, model, items}, which is sent back to the same model so it keeps its thinking.
+# {provider, model, items}, which is sent back to the same model so it keeps its thinking. truncated is whether it was
+# cut at its length limit.
 class Reply:
     def __init__(self, show):
         self._show = show
         self.pieces = []
         self.calls = []
         self.native = None
+        self.truncated = False
         # Text that comes after a search starts a paragraph of its own.
         self.after_search = False
 

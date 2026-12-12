@@ -27,33 +27,26 @@ def main():
     directory = parser.parse_args().directory
     if not directory.is_dir():
         parser.error(f"{directory} is not a directory")
-    made = {}
+    app = gui.app.App("Low-Orbit Terminal", "terminal", pathlib.Path(__file__).parent)
+    apps = terminal.apps.Apps(app.settings)
+    PySide6.QtQml.qmlRegisterSingletonInstance(terminal.apps.Apps, "terminal", 1, 0, "Apps", apps)
 
     # A tab opens in the folder it's given, or else the home folder. One opened from a tab on another machine logs in
     # to that machine with the same arguments.
-    def new_session(target, theme, fonts, accounts, parent):
+    def new_session(target, parent):
         directory = pathlib.Path(target.toLocalFile()) if target.isLocalFile() else pathlib.Path.home()
-        session = terminal.session.Session(directory, made["apps"], theme, accounts, parent)
+        session = terminal.session.Session(directory, apps, app.theme, app.accounts, parent)
         if target.scheme() == "ssh":
             encoded = target.path(PySide6.QtCore.QUrl.ComponentFormattingOption.FullyEncoded)
             with contextlib.suppress(OSError, ValueError):
                 session.ssh(shlex.split(urllib.parse.unquote(encoded)))
         return session
 
-    def setup(settings, accounts):
-        apps = terminal.apps.Apps(settings)
-        PySide6.QtQml.qmlRegisterSingletonInstance(terminal.apps.Apps, "terminal", 1, 0, "Apps", apps)
-        made.update(apps=apps)
-
-    return gui.app.run(
-        "Low-Orbit Terminal",
-        "terminal",
-        pathlib.Path(__file__).parent,
+    return app.run(
         new_session,
         terminal.session.COMMANDS,
         targets=[PySide6.QtCore.QUrl.fromLocalFile(str(directory.resolve()))],
         popup_keys={"toggle_files": ("Toggle file explorer", "Ctrl+O", "files")},
-        setup=setup,
     )
 
 

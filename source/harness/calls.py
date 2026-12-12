@@ -43,6 +43,8 @@ class Calls(PySide6.QtCore.QObject):
     # A step's state changed.
     changed = PySide6.QtCore.Signal(object)
     waiting_changed = PySide6.QtCore.Signal()
+    # A call started waiting for the user to allow it.
+    asked = PySide6.QtCore.Signal()
     # Every call has run: their results, for the agent.
     done = PySide6.QtCore.Signal(list)
 
@@ -89,20 +91,17 @@ class Calls(PySide6.QtCore.QObject):
         if allowed:
             self._run(step)
         else:
-            self.finish(step, "The user didn't allow this. Ask them what to do instead.", "Not allowed", 1)
-        # Emitted only once the step no longer asks, or the next call that asks wouldn't be announced.
+            self.finish(step, "The user didn't allow this. Ask them what to do instead.", True, "Not allowed")
         self.waiting_changed.emit()
 
-    # Ends a call with content, which the agent is told. status is like an exit status: nonzero fails the call, and
-    # the first line of output is then shown as the reason.
-    def finish(self, step, content, output, status):
-        # A command that ran doesn't fail the call, whatever its exit status. One turned down or not allowed does.
-        ran = step["name"] == "run" and "code" in step
-        step["failed"] = bool(status) and not ran
-        step["state"] = "failed" if step["failed"] else "done"
+    # Ends a call with content, which the agent is told. A failed call shows the reason, or else the content's first
+    # line.
+    def finish(self, step, content, failed=False, reason=""):
+        step["failed"] = failed
+        step["state"] = "failed" if failed else "done"
         step["content"] = content
-        if step["failed"]:
-            step["reason"] = output.strip().split("\n")[0][:200]
+        if failed:
+            step["reason"] = (reason or content).strip().split("\n")[0][:200]
         self.changed.emit(step)
         PySide6.QtCore.QTimer.singleShot(0, self._next)
 
@@ -141,14 +140,13 @@ class Calls(PySide6.QtCore.QObject):
                 # Sleeping to wait for background work is turned down without asking, since the agent is told when
                 # the work ends.
                 if sleeps(step):
-                    step["state"] = "running"
-                    self.finish(step, WAITING, "Not waited: you're told when work in the background ends", 1)
+                    self.finish(step, WAITING, True, "Not waited: you're told when work in the background ends")
                 elif self.mode == "chat" and step["name"] not in harness.tools.UNASKED and not in_scratch(step):
-                    step["state"] = "running"
-                    self.finish(step, CHATTING, "Not done in Chat mode", 1)
+                    self.finish(step, CHATTING, True, "Not done in Chat mode")
                 elif self._asks(step):
                     step["state"] = "asking"
                     self.waiting_changed.emit()
+                    self.asked.emit()
                     self.changed.emit(step)
                 # In Auto mode, a command is checked before it runs, unless it only reads, or runs in the scratchpad.
                 elif (
@@ -187,8 +185,9 @@ class Calls(PySide6.QtCore.QObject):
             if not allowed:
                 step["doubt"] = why
             self.waiting_changed.emit()
+            self.asked.emit()
             self.changed.emit(step)
         elif allowed or self.mode != "auto":
             self._run(step)
         else:
-            self.finish(step, f"The checker didn't allow this command: {why} Do something else instead.", why, 1)
+            self.finish(step, f"The checker didn't allow this command: {why} Do something else instead.", True, why)

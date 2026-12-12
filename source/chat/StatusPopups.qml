@@ -1,5 +1,6 @@
 import QtQuick
 import gui
+import chat
 
 // The chat's popup for its status bar.
 Item {
@@ -24,17 +25,17 @@ Item {
             if (!chatList.visible)
                 return [];
             // Read so this binding updates when the chats change, like when one is deleted.
-            bar.status.chats;
+            Chats.rows;
             return bar.status.find(chatList.query);
         }
         onPicked: row => {
             if (row.action) {
-                bar.status.act(row.action, "");
+                Chats.act(row.action, "");
                 return;
             }
             chatList.close();
             bar.openTab(row.target);
         }
-        onActed: (row, name) => bar.status.act(name, row.target)
+        onActed: (row, name) => Chats.act(name, row.target)
     }
 }

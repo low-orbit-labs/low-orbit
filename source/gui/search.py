@@ -25,6 +25,10 @@ def spans(query, text):
         yield start, position
 
 
+# The fields searched in each block, in the order they show. The output is rich text, searched as its plain text.
+FIELDS = ("command", "output")
+
+
 class Search(PySide6.QtCore.QObject):
     changed = PySide6.QtCore.Signal()
     query_changed = PySide6.QtCore.Signal()
@@ -34,10 +38,8 @@ class Search(PySide6.QtCore.QObject):
     def __init__(self, parent=None):
         super().__init__(parent)
         self._blocks = None
-        self._fields = []
-        self._rich_fields = []
         self._query = ""
-        # Every match as (row, index of its field in fields, start), in the order they show.
+        # Every match as (row, index of its field in FIELDS, start), in the order they show.
         self._matches = []
         self._index = -1
         # Each rich field's (rich text, plain text) by (row, field), so the rich text is converted only once.
@@ -54,26 +56,6 @@ class Search(PySide6.QtCore.QObject):
         self._find(moved=False)
 
     blocks = PySide6.QtCore.Property(PySide6.QtCore.QObject, _get_blocks, _set_blocks)
-
-    # The fields searched in each block, in the order they show.
-    def _get_fields(self):
-        return self._fields
-
-    def _set_fields(self, fields):
-        self._fields = fields
-        self._find(moved=False)
-
-    fields = PySide6.QtCore.Property(list, _get_fields, _set_fields)
-
-    # The fields that hold rich text, which is searched as its plain text.
-    def _get_rich_fields(self):
-        return self._rich_fields
-
-    def _set_rich_fields(self, fields):
-        self._rich_fields = fields
-        self._find(moved=False)
-
-    rich_fields = PySide6.QtCore.Property(list, _get_rich_fields, _set_rich_fields)
 
     @PySide6.QtCore.Property(str, notify=query_changed)
     def query(self):
@@ -102,7 +84,7 @@ class Search(PySide6.QtCore.QObject):
 
     @PySide6.QtCore.Property(str, notify=changed)
     def field(self):
-        return self._fields[self._matches[self._index][1]] if self._matches else ""
+        return FIELDS[self._matches[self._index][1]] if self._matches else ""
 
     @PySide6.QtCore.Property(int, notify=changed)
     def start(self):
@@ -118,7 +100,7 @@ class Search(PySide6.QtCore.QObject):
 
     def _find(self, moved):
         def plain(row, field, text):
-            if field not in self._rich_fields:
+            if field != "output":
                 return text
             source, converted = self._plain.get((row, field), (None, ""))
             if source != text:
@@ -134,7 +116,7 @@ class Search(PySide6.QtCore.QObject):
             roles = {bytes(name).decode(): role for role, name in self._blocks.roleNames().items()}
             for row in range(self._blocks.rowCount()):
                 index = self._blocks.index(row)
-                for place, field in enumerate(self._fields):
+                for place, field in enumerate(FIELDS):
                     text = plain(row, field, index.data(roles[field]))
                     matches.extend((row, place, start) for start, _ in spans(self._query, text))
         # The current match stays current as the query or blocks change. If it's gone, the nearest match before it

@@ -14,24 +14,18 @@ class Compactor(PySide6.QtCore.QObject):
     finished = PySide6.QtCore.Signal()
     # How many turns it was compacting, and why it couldn't.
     failed = PySide6.QtCore.Signal(int, str)
-    tokens_changed = PySide6.QtCore.Signal()
 
     def __init__(self, choice, assistant_choice, accounts, instructions, parent=None):
         super().__init__(parent)
         self._choice = choice
         self._accounts = accounts
-        self._llm = ai.llm.LLM(assistant_choice, instructions, self)
-        self._llm.answered.connect(self._take)
-        self._llm.failed.connect(self._fail)
-        self._llm.tokens_changed.connect(self.tokens_changed)
+        self.summarizer = ai.llm.LLM(assistant_choice, instructions, self)
+        self.summarizer.answered.connect(self._take)
+        self.summarizer.failed.connect(self._fail)
         self.summary = None
         self._count = None
         # How many turns there were when it last failed, so it isn't tried again until there's another turn.
         self._failed = None
-
-    @property
-    def tokens(self):
-        return self._llm.tokens
 
     @property
     def running(self):
@@ -65,11 +59,11 @@ class Compactor(PySide6.QtCore.QObject):
     def start(self, count, parts):
         before = [f"The summary so far:\n\n{self.summary['text']}"] if self.summary else []
         self._count = count
-        self._llm.ask([{"role": "user", "content": "\n\n---\n\n".join([*before, *parts])}])
+        self.summarizer.ask([{"role": "user", "content": "\n\n---\n\n".join([*before, *parts])}])
 
     # Returns how many turns it was compacting.
     def cancel(self):
-        self._llm.cancel()
+        self.summarizer.cancel()
         count, self._count = self._count, None
         return count
 

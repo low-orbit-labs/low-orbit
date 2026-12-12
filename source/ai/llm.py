@@ -28,17 +28,17 @@ class Usage(PySide6.QtCore.QObject):
 
     def __init__(self, models, parent=None):
         super().__init__(parent)
-        self._models = models
-        self._before = 0
-        for model in models:
-            model.tokens_changed.connect(self.changed)
+        self.total = 0
 
-    @property
-    def total(self):
-        return self._before + sum(model.tokens for model in self._models)
+        def add(count):
+            self.total += count
+            self.changed.emit()
+
+        for model in models:
+            model.spent.connect(add)
 
     def restore(self, total):
-        self._before += total - self.total
+        self.total = total
 
 
 class LLM(PySide6.QtCore.QObject):
@@ -48,7 +48,6 @@ class LLM(PySide6.QtCore.QObject):
     failed = PySide6.QtCore.Signal(str)
     # A piece of the answer, as it streams in.
     streamed = PySide6.QtCore.Signal(str)
-    tokens_changed = PySide6.QtCore.Signal()
     # The tokens an answer used, when it's answered.
     spent = PySide6.QtCore.Signal(int)
     # A web search started or finished: its query, or "" if that isn't known yet, and whether it has finished.
@@ -59,7 +58,6 @@ class LLM(PySide6.QtCore.QObject):
     _streamed = PySide6.QtCore.Signal(int, str)
     _spent = PySide6.QtCore.Signal(int)
     _searched = PySide6.QtCore.Signal(int, str, bool)
-    _truncated = PySide6.QtCore.Signal(int)
 
     # choice is an ai.backendchoice.Choice. With cache, Anthropic caches the conversation for the next question. Without
     # thinking, the model thinks as little as it allows.
@@ -70,16 +68,10 @@ class LLM(PySide6.QtCore.QObject):
         self._instructions = instructions
         self._cache = cache
         self._current = 0
-        self._tokens = 0
         self._finished.connect(self._finish)
         self._streamed.connect(self._stream)
-        self._spent.connect(self._add_tokens)
+        self._spent.connect(self.spent)
         self._searched.connect(self._search)
-        self._truncated.connect(self._truncate)
-
-    @property
-    def tokens(self):
-        return self._tokens
 
     # Messages and tools are as ai.backends.exchange.Request has them. Instructions, if given, replace the LLM's own.
     def ask(self, messages, instructions=None, search=False, tools=()):
@@ -100,7 +92,6 @@ class LLM(PySide6.QtCore.QObject):
             stopped=lambda: number != self._current,
             spend=self._spent.emit,
             searched=lambda query, finished: self._searched.emit(number, query, finished),
-            truncated=lambda: self._truncated.emit(number),
         )
 
         def work():
@@ -115,12 +106,6 @@ class LLM(PySide6.QtCore.QObject):
     def cancel(self):
         self._current += 1
 
-    @PySide6.QtCore.Slot(int)
-    def _add_tokens(self, count):
-        self._tokens += count
-        self.tokens_changed.emit()
-        self.spent.emit(count)
-
     @PySide6.QtCore.Slot(int, str)
     def _stream(self, number, piece):
         if number == self._current:
@@ -131,16 +116,13 @@ class LLM(PySide6.QtCore.QObject):
         if number == self._current:
             self.searched.emit(query, finished)
 
-    @PySide6.QtCore.Slot(int)
-    def _truncate(self, number):
-        if number == self._current:
-            self.truncated.emit()
-
     @PySide6.QtCore.Slot(int, object, bool)
     def _finish(self, number, reply, succeeded):
         if number != self._current:
             return
         if succeeded:
+            if reply["truncated"]:
+                self.truncated.emit()
             self.answered.emit(reply["content"])
             self.replied.emit(reply)
         else:
