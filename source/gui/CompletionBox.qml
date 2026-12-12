@@ -29,9 +29,10 @@ Popup {
         radius: 12
     }
 
+    // Its rows are in the window's font, the code font, though the input may be in prose's.
     FontMetrics {
         id: metrics
-        font: box.input.font
+        font: Fonts.font
     }
 
     ListView {

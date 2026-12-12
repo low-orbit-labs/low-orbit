@@ -47,6 +47,13 @@ def rows(session):
 needs_bubblewrap = pytest.mark.skipif(harness.bubblewrap.available() is not None, reason="bubblewrap can't run here")
 
 
+# What a block's rich text reads as.
+def plain(html):
+    document = PySide6.QtGui.QTextDocument()
+    document.setHtml(html)
+    return document.toPlainText()
+
+
 @needs_bubblewrap
 def test_the_agent_writes_and_runs(qtbot, places):
     answers = [
@@ -67,7 +74,7 @@ def test_the_agent_writes_and_runs(qtbot, places):
     assert results[1]["content"].startswith("hello") and "(Exit status 0.)" in results[1]["content"]
     # The calls are lines in the reply, which shows their details only once they're clicked.
     assert [row["command"] for row in rows(session)] == ["Write a.txt", ""]
-    shown = session.blocks.get(1, "output")
+    shown = plain(session.blocks.get(1, "output"))
     assert "Wrote a.txt" in shown and "Ran cat a.txt" in shown and "Let me write it." in shown
     assert "hello" not in shown
     session.act("details:call_2", 1)
@@ -817,7 +824,7 @@ def test_commands_in_the_background(qtbot, places):
     # It goes on after the turn, and its block shows what it prints.
     assert [step["arguments"]["command"] for step in session.running_commands] == [script]
     row = 1
-    assert "Started for i in 1 2 3" in session.blocks.get(row, "output")
+    assert "Started for i in 1 2 3" in plain(session.blocks.get(row, "output"))
     session.act("details:call_1", row)
     qtbot.waitUntil(lambda: "line 3" in session.blocks.get(row, "output"), timeout=10000)
     with qtbot.waitSignal(session.finished, timeout=10000):

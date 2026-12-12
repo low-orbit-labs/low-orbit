@@ -68,6 +68,7 @@ Item {
                 width: answerView.width
                 text: popups.status.btw.text ?? ""
                 textFormat: Text.RichText
+                textFont: Fonts.prose
                 codeButtons: true
                 boxed: false
                 edge: "transparent"

@@ -20,6 +20,12 @@ FocusScope {
     property url popups
     // The input box, which an app's popup can open above, like the harness's /btw answer.
     readonly property Item input: inputBox
+    // Prose, like a chat's, holds at most 140 characters a line, in a column down the middle with the input box; a
+    // terminal's output fills the width.
+    readonly property real lineWidth: tab.session.prose ? 140 * metrics.advanceWidth("M") + sizer.leftPadding
+        + sizer.rightPadding : Infinity
+    // What its blocks and input are written in.
+    readonly property font textFont: tab.session.prose ? Fonts.prose : Fonts.font
     signal openPage(string kind)
     // Asks for a new tab that opens the target, like a saved chat.
     signal openTab(url target)
@@ -151,7 +157,9 @@ FocusScope {
                 readonly property bool waiting: status === -2
                 // How long the command has taken, as the session words it, counting while it runs; empty at first.
                 required property string duration
+                readonly property real lineWidth: Math.min(width, tab.lineWidth)
                 width: ListView.view.width
+                leftPadding: (width - lineWidth) / 2
                 spacing: 4
 
                 // Where the text at a position in one of its fields shows, in the list's content.
@@ -162,7 +170,7 @@ FocusScope {
                 // A line with the session's words above a block, like the chat's above its first message after it was
                 // compacted.
                 RowLayout {
-                    width: entry.width
+                    width: entry.lineWidth
                     visible: (entry.model.divider ?? "") !== ""
                     spacing: 8
 
@@ -186,7 +194,7 @@ FocusScope {
 
                 Block {
                     id: commandBlock
-                    width: entry.width
+                    width: entry.lineWidth
                     onSelected: tab.select(commandBlock)
                     // An error with no command, like the AI failing, has only its output block.
                     visible: entry.command !== "" || attachments.length > 0
@@ -195,6 +203,7 @@ FocusScope {
                     // Grey while it waits for the one before it.
                     palette.windowText: entry.waiting ? Theme.muted : Theme.text
                     markdown: tab.session.prose ?? false
+                    textFont: tab.textFont
                     note: entry.duration
                     killable: entry.running
                     onKill: tab.session.kill()
@@ -206,7 +215,7 @@ FocusScope {
 
                 Block {
                     id: outputBlock
-                    width: entry.width
+                    width: entry.lineWidth
                     onSelected: tab.select(outputBlock)
                     // A command that prints nothing, like cd, has no output block.
                     visible: entry.output !== ""
@@ -216,6 +225,7 @@ FocusScope {
                     wrapMode: tab.session.prose ? Text.WrapAtWordBoundaryOrAnywhere : Text.WrapAnywhere
                     // The session gives output as rich text, with the colors that programs print.
                     textFormat: Text.RichText
+                    textFont: tab.textFont
                     codeButtons: tab.session.prose ?? false
                     boxed: false
                     // A chat's replies have no line down their side, unless one failed.
@@ -235,6 +245,8 @@ FocusScope {
         // takes it off.
         Flow {
             Layout.fillWidth: true
+            Layout.maximumWidth: tab.lineWidth
+            Layout.alignment: Qt.AlignHCenter
             Layout.leftMargin: 8
             Layout.rightMargin: 8
             Layout.topMargin: 8
@@ -257,7 +269,11 @@ FocusScope {
 
         InputBox {
             id: inputBox
+            font: tab.textFont
+            codeFont: tab.session.prose ? Fonts.code : Fonts.font
             Layout.fillWidth: true
+            Layout.maximumWidth: tab.lineWidth
+            Layout.alignment: Qt.AlignHCenter
             Layout.margins: 8
             // Not in a transcript, like a harness subagent's, which only shows its work.
             visible: !tab.session.interactive && !(tab.session.read_only ?? false)
@@ -296,6 +312,8 @@ FocusScope {
                 anchors.bottom: parent.bottom
                 anchors.bottomMargin: (inputBox.topPadding + inputBox.bottomPadding + inputBox.cursorRectangle.height - height) / 2
                 visible: tab.session.stoppable ?? false
+                // The input's font may be prose's, which has no icons.
+                font: Fonts.font
                 padding: 4
                 implicitWidth: implicitHeight
                 focusPolicy: Qt.NoFocus
@@ -321,6 +339,7 @@ FocusScope {
                 anchors.bottom: parent.bottom
                 anchors.bottomMargin: (inputBox.topPadding + inputBox.bottomPadding + inputBox.cursorRectangle.height - height) / 2
                 visible: tab.session.attach !== undefined
+                font: Fonts.font
                 padding: 4
                 implicitWidth: implicitHeight
                 focusPolicy: Qt.NoFocus
@@ -349,6 +368,7 @@ FocusScope {
                 anchors.rightMargin: 6
                 anchors.bottom: parent.bottom
                 anchors.bottomMargin: (inputBox.topPadding + inputBox.bottomPadding + inputBox.cursorRectangle.height - height) / 2
+                font: Fonts.font
                 padding: 4
                 implicitWidth: implicitHeight
                 focusPolicy: Qt.NoFocus
@@ -503,7 +523,7 @@ FocusScope {
     Block {
         id: sizer
         visible: false
-        width: blockList.width
+        width: Math.min(blockList.width, tab.lineWidth)
         text: ""
         boxed: false
     }

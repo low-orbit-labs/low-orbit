@@ -7,6 +7,8 @@ Frame {
     required property string text
     property int wrapMode: Text.WrapAtWordBoundaryOrAnywhere
     property int textFormat: Text.PlainText
+    // Its buttons and notes keep the block's font.
+    property font textFont: font
     // Output isn't boxed: it has only a line down its left side, colored by edge.
     property bool boxed: true
     property color edge: Theme.border
@@ -138,7 +140,7 @@ Frame {
             readOnly: true
             selectByMouse: true
             activeFocusOnPress: false
-            font: block.font
+            font: block.textFont
             color: block.palette.windowText
             selectionColor: block.palette.highlight
             selectedTextColor: block.palette.highlightedText
@@ -164,6 +166,7 @@ Frame {
             SearchHighlighter {
                 text_document: label.textDocument
                 markdown: block.markdown
+                code_font: Fonts.code
                 theme: Theme
                 query: block.query
                 current: block.currentMatch

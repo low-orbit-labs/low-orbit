@@ -3,12 +3,15 @@ import hashlib
 import pathlib
 import sys
 import urllib.request
+import zipfile
 
 SOURCE = pathlib.Path(__file__).parent.parent / "source"
 NERD_FONTS = "https://github.com/ryanoasis/nerd-fonts/raw/v3.5.1/patched-fonts"
+INTER = "https://github.com/rsms/inter/releases/download/v4.1/Inter-4.1.zip"
 KOKORO = "https://github.com/thewh1teagle/kokoro-onnx/releases/download/model-files-v1.1"
 # The files the apps need that aren't in the repository, in groups. Each is keyed by where it goes in source, which is
-# also where it goes in a built app, and has where it's downloaded from and its SHA-256.
+# also where it goes in a built app, and has where it's downloaded from and its SHA-256, and, for one that comes in a
+# zip, where it is in the zip.
 FILES = {
     "fonts": {
         "gui/fonts/FiraCodeNerdFont-Regular.ttf": (
@@ -51,6 +54,26 @@ FILES = {
             f"{NERD_FONTS}/SourceCodePro/SauceCodeProNerdFont-Bold.ttf",
             "1d4382f319dc82a7b13e7ed4484f10066f7199d3eac9dc42ef24d2e61d5e586d",
         ),
+        "gui/fonts/Inter-Regular.ttf": (
+            INTER,
+            "40d692fce188e4471e2b3cba937be967878f631ad3ebbbdcd587687c7ebe0c82",
+            "extras/ttf/Inter-Regular.ttf",
+        ),
+        "gui/fonts/Inter-Bold.ttf": (
+            INTER,
+            "288316099b1e0a47a4716d159098005eef7c0066921f34e3200393dbdb01947f",
+            "extras/ttf/Inter-Bold.ttf",
+        ),
+        "gui/fonts/Inter-Italic.ttf": (
+            INTER,
+            "bbc051dd204b5019a1aa0bc0ae2aa8a05ab13e7a3f979fa357631dc7feb6833a",
+            "extras/ttf/Inter-Italic.ttf",
+        ),
+        "gui/fonts/Inter-BoldItalic.ttf": (
+            INTER,
+            "948405a16cdc62701da5f4005ed068ca5f4d27061d98f7974ccfc37831d9581d",
+            "extras/ttf/Inter-BoldItalic.ttf",
+        ),
     },
     "whisper": {
         "ai/backends/models/whisper/ggml-small.bin": (
@@ -79,19 +102,29 @@ def fetch(groups):
             return hashlib.file_digest(file, "sha256").hexdigest()
 
     paths = {}
+    # The zips downloaded, by where they're from, so each is downloaded once.
+    zips = {}
     for group in groups:
-        for target, (url, digest) in FILES[group].items():
+        for target, (url, digest, *member) in FILES[group].items():
             path = SOURCE / target
             if not path.exists() or hashed(path) != digest:
                 path.parent.mkdir(parents=True, exist_ok=True)
                 partial = path.with_name(path.name + ".part")
-                print(f"Downloading {url}", flush=True)
-                urllib.request.urlretrieve(url, partial)
+                if not member:
+                    print(f"Downloading {url}", flush=True)
+                    urllib.request.urlretrieve(url, partial)
+                else:
+                    if url not in zips:
+                        print(f"Downloading {url}", flush=True)
+                        zips[url] = urllib.request.urlretrieve(url)[0]
+                    with zipfile.ZipFile(zips[url]) as archive:
+                        partial.write_bytes(archive.read(member[0]))
                 if hashed(partial) != digest:
                     partial.unlink()
                     sys.exit(f"{url} isn't the file expected: its SHA-256 differs.")
                 partial.replace(path)
             paths[target] = path
+    urllib.request.urlcleanup()
     return paths
 
 

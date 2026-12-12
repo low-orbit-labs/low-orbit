@@ -88,7 +88,6 @@ class Session(PySide6.QtCore.QObject):
     incognito_changed = PySide6.QtCore.Signal()
     search_changed = PySide6.QtCore.Signal()
     voice_changed = PySide6.QtCore.Signal()
-    stoppable_changed = PySide6.QtCore.Signal()
     badges_changed = PySide6.QtCore.Signal()
     attachments_changed = PySide6.QtCore.Signal()
     # Asks the tab to let you pick files to attach, as /attach does with no file.
@@ -105,7 +104,6 @@ class Session(PySide6.QtCore.QObject):
         # Whether its replies are read aloud as they come, which /voice turns on or off.
         self._voice = False
         speaker.changed.connect(self._show_buttons)
-        speaker.changed.connect(self.stoppable_changed)
         speaker.failed.connect(lambda owner, error: owner is self and self.notice(error, True))
         self._incognito = incognito
         self._theme = theme
@@ -123,7 +121,7 @@ class Session(PySide6.QtCore.QObject):
         )
         self._blocks = gui.response_blocks.ResponseBlocks(fields, self)
         self._history = gui.history.History(self, take_back=lambda: "\n\n".join(filter(None, self._unqueue())))
-        self._highlighter = gui.markdown.Highlighter(theme, self)
+        self._highlighter = gui.markdown.Highlighter(theme, self, fonts)
         # The tab's own model, which the status bar's picker changes and the chat saves; None for what was saved while
         # the chat is opened, when it's being picked from what was saved.
         self._saved_choice = None
@@ -258,11 +256,6 @@ class Session(PySide6.QtCore.QObject):
     def voice(self):
         return self._voice
 
-    # While a reply is read aloud, the input has a button that stops it.
-    @PySide6.QtCore.Property(bool, notify=stoppable_changed)
-    def stoppable(self):
-        return self._speaker.reading(self)
-
     @property
     def pinned(self):
         saved = self._path is not None and self._chats.pinned(self._path)
@@ -340,8 +333,8 @@ class Session(PySide6.QtCore.QObject):
         else:
             self._refill(self._stop())
 
-    # The stop button stops a reply, keeping what came of it, and puts the messages waiting for it back in the input, and
-    # stops reading aloud. It gives whether a reply, compacting or reading was going.
+    # The message's stop button stops its reply, keeping what came of it, and puts the messages waiting for it back in the
+    # input, and stops reading aloud, as /kill does. It gives whether a reply, compacting or reading was going.
     @PySide6.QtCore.Slot(result=bool)
     def kill(self):
         busy = self.busy or self._speaker.reading(self)

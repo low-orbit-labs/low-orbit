@@ -5,6 +5,7 @@ import PySide6.QtCore
 import PySide6.QtGui
 import PySide6.QtQuick
 
+import gui.font
 import gui.markdown
 
 
@@ -175,6 +176,7 @@ class Highlighter(PySide6.QtGui.QSyntaxHighlighter):
         self._current_color = PySide6.QtGui.QColor()
         self._current_text_color = PySide6.QtGui.QColor()
         self._markdown = False
+        self._code_font = PySide6.QtGui.QFont()
         self._theme = None
         self._styles = gui.markdown.Styles()
 
@@ -193,6 +195,8 @@ class Highlighter(PySide6.QtGui.QSyntaxHighlighter):
     current_color = _highlight_setting("current_color", PySide6.QtGui.QColor)
     current_text_color = _highlight_setting("current_text_color", PySide6.QtGui.QColor)
     markdown = _highlight_setting("markdown", bool)
+    # What code in the Markdown is shown in, beside prose.
+    code_font = _highlight_setting("code_font", PySide6.QtGui.QFont)
 
     def _get_theme(self):
         return self._theme
@@ -210,7 +214,8 @@ class Highlighter(PySide6.QtGui.QSyntaxHighlighter):
     def highlightBlock(self, text):
         if self._markdown and self._theme is not None:
             document = self.document().toPlainText()
-            for start, length, form in self._styles.formats(document, self.currentBlock(), self._theme):
+            code = gui.font.char_format(self._code_font)
+            for start, length, form in self._styles.formats(document, self.currentBlock(), self._theme, code):
                 self.setFormat(start, length, form)
         if not self._query:
             return

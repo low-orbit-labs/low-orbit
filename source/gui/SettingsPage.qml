@@ -100,6 +100,22 @@ PageView {
 
             Label {
                 Layout.fillWidth: true
+                text: "Prose font"
+            }
+
+            ComboBox {
+                Layout.preferredWidth: 260
+                model: Fonts.prose_families
+                currentIndex: Fonts.prose_families.indexOf(Fonts.prose.family)
+                onActivated: index => Fonts.set_prose_family(Fonts.prose_families[index])
+            }
+        }
+
+        RowLayout {
+            Layout.fillWidth: true
+
+            Label {
+                Layout.fillWidth: true
                 text: "Font size"
             }
 

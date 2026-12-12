@@ -22,6 +22,8 @@ TextArea {
     // While it's set, Enter signals held in place of submitting, like while voice input listens, which sends the input
     // once what was said is in it.
     property bool holdEnter: false
+    // What meta-commands and code are in, like the ghost text that completes them: the code font among prose.
+    property font codeFont: font
     signal submitted(string text)
     signal held()
     signal escaped()
@@ -162,7 +164,7 @@ TextArea {
         visible: !!input.completion && input.cursorPosition === input.length && !completionBox.visible
         text: input.completion ? input.completion.ghost : ""
         textFormat: Text.PlainText
-        font: input.font
+        font: input.codeFont
         color: Theme.muted
     }
 

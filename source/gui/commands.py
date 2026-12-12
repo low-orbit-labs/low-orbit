@@ -4,6 +4,8 @@ import re
 import PySide6.QtCore
 import PySide6.QtGui
 
+import gui.font
+
 # Each meta-command's usage and what it does, in the order they're listed. An app adds its own when it starts.
 COMMANDS = {
     "clear": ("/clear", "Clear the tab"),
@@ -102,10 +104,20 @@ class Commands(PySide6.QtCore.QObject):
 # not while one's still being typed. A session colors the rest in highlight_input, which gets the line's text and the
 # whole input's.
 class Highlighter(PySide6.QtGui.QSyntaxHighlighter):
-    def __init__(self, theme, parent=None):
+    # Fonts, where given, put meta-commands and code in the code font, for an input box in the prose font.
+    def __init__(self, theme, parent=None, fonts=None):
         super().__init__(parent)
         self._theme = theme
+        self._fonts = fonts
         theme.changed.connect(self.rehighlight)
+        if fonts is not None:
+            fonts.changed.connect(self.rehighlight)
+
+    # How code shows: as the rest, without fonts.
+    def code(self):
+        if self._fonts is None:
+            return PySide6.QtGui.QTextCharFormat()
+        return gui.font.char_format(self._fonts.code)
 
     def highlightBlock(self, text):
         document = self.document().toPlainText()
@@ -120,7 +132,7 @@ class Highlighter(PySide6.QtGui.QSyntaxHighlighter):
         else:
             start = span[0] - self.currentBlock().position()
             if 0 <= start < len(text):
-                style = PySide6.QtGui.QTextCharFormat()
+                style = self.code()
                 style.setForeground(self._theme.color(color))
                 self.setFormat(start, span[1] - span[0], style)
         # A change can recolor the lines after it, as when it opens a quote or makes the input a meta-command; a new
