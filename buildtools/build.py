@@ -49,6 +49,7 @@ FETCHED_NOTICES = {
         "CascadiaCode-OFL.txt",
         "Hack-MIT.txt",
         "SourceCodePro-OFL.txt",
+        "Inter-OFL.txt",
         "NerdFonts-NOTICE.txt",
     ],
     "whisper": ["Whisper-MIT.txt"],

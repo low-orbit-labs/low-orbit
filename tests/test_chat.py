@@ -86,12 +86,18 @@ def test_attachments_go_with_the_next_message(qtbot, chats, tmp_path):
 
 def test_replies_are_read_aloud(qtbot, chats, said):
     session, _ = start(qtbot, chats, [fakes.reply("# Hi\n\nOne. Two.\n\n```\ncode\n```"), fakes.reply("Three.")])
+
+    # A reply being read has the button that stops it.
+    def reading():
+        rows = range(session.blocks.rowCount())
+        return any(chat.session.READING_BUTTON in session.blocks.get(row, "output_actions") for row in rows)
+
     # Nothing has replied yet.
     assert not session.command("read", "")
     assert session.command("voice", "")
     assert session.voice
     send(qtbot, session, "First")
-    qtbot.waitUntil(lambda: not session.stoppable, timeout=5000)
+    qtbot.waitUntil(lambda: not reading(), timeout=5000)
     assert said == ["Hi.", "One.", "Two."]
     said.clear()
     # Off again, the next reply isn't read until /read.
@@ -100,7 +106,7 @@ def test_replies_are_read_aloud(qtbot, chats, said):
     assert said == []
     assert session.command("read", "")
     qtbot.waitUntil(lambda: said == ["Three."], timeout=5000)
-    qtbot.waitUntil(lambda: not session.stoppable, timeout=5000)
+    qtbot.waitUntil(lambda: not reading(), timeout=5000)
 
 
 def test_sound_turns_sound_effects_off_and_on(qtbot, chats, tmp_path, monkeypatch):

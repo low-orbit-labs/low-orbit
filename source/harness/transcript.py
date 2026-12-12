@@ -21,6 +21,9 @@ CALL_ICONS = {
 SUBAGENT_ICON = "\uea7e"
 # Codicons' terminal, for a command.
 TERMINAL_ICON = ""
+# Codicons' chevrons, after a line whose details can be shown, pointing down while they are.
+CHEVRON = "\ueab6"
+CHEVRON_OPEN = "\ueab4"
 # The most lines of a call's details shown.
 DETAIL_LINES = 60
 # What the model is told of a command's output at most: its start and end, without what's between.
@@ -70,9 +73,10 @@ def changed(turn, path, before, after):
     turn["changes"].setdefault(path, {"before": before})["after"] = after
 
 
-# A call as a line in its reply, as (text, style, href): red if it failed, yellow while it waits to be allowed. Printed
-# and preview are as details takes them.
-def line(step, subagents, printed=None, preview=None):
+# A call as a line in its reply, as (parts, style, href), with parts as gui.markdown.render takes them: red if it
+# failed, yellow while it waits to be allowed. Printed and preview are as details takes them; shown is whether its
+# details show, which its chevron points to.
+def line(step, subagents, printed=None, preview=None, shown=False):
     arguments = step["arguments"] or {}
     state = step["state"]
     command = " ".join(str(arguments.get("command", "")).split())
@@ -82,32 +86,34 @@ def line(step, subagents, printed=None, preview=None):
     background = bool(arguments.get("background"))
     where = " in the scratchpad" if arguments.get("scratch") is True else ""
     name = step["name"]
+    # What it's done to, which is code unless said otherwise, what's said after that, and once done, after that.
+    kind, after, ended = "code", "", ""
     if name in harness.tools.EDITING:
         verbs = {
             "edit_file": ("Editing", "Edited", "edit"),
             "write_file": ("Writing", "Wrote", "write"),
             "replace": ("Replacing", "Replaced", "replace"),
         }[name]
-        doing, done, wants = f"{verbs[0]} {path}", f"{verbs[1]} {path}", f"Wants to {verbs[2]} {path}"
+        doing, done, wants, subject = verbs[0], verbs[1], f"Wants to {verbs[2]}", path
         if step.get("diff"):
             lines = step["diff"].split("\n")
             added = sum(line.startswith("+") for line in lines)
             removed = sum(line.startswith("-") for line in lines)
-            done += f"  +{added} −{removed}"
+            ended = f"  +{added} −{removed}"
     elif name == "run" and background:
-        doing = done = f"Started {command}{where} in the background"
-        wants = f"Wants to run {command}{where} in the background"
+        doing = done = "Started"
+        wants, subject, after = "Wants to run", command, f"{where} in the background"
         if step.get("code") is not None:
-            done += " · it ended" + (f", exit {step['code']}" if step["code"] else "")
+            ended = " · it ended" + (f", exit {step['code']}" if step["code"] else "")
     elif name == "run":
-        doing, done, wants = f"Running {command}{where}", f"Ran {command}{where}", f"Wants to run {command}{where}"
-        done += f" · {step['duration']}" if step.get("duration") else ""
-        done += f" · exit {step['code']}" if step.get("code") else ""
+        doing, done, wants, subject, after = "Running", "Ran", "Wants to run", command, where
+        ended += f" · {step['duration']}" if step.get("duration") else ""
+        ended += f" · exit {step['code']}" if step.get("code") else ""
     elif name == "task":
-        description = arguments.get("description", "")
-        doing = done = wants = f"Subagent: {description}"
+        doing = done = wants = "Subagent:"
+        subject, kind = arguments.get("description", ""), "prose"
         if step.get("reply") is not None:
-            done += " · done"
+            ended = " · done"
     else:
         words = {
             "read_file": ("Reading", "Read", path),
@@ -124,18 +130,19 @@ def line(step, subagents, printed=None, preview=None):
         # Recalling them for nothing gives them all.
         if name == "recall" and not words[2]:
             words = ("Recalling memories", "Recalled memories", "")
-        doing, done = f"{words[0]} {words[2]}".rstrip(), f"{words[1]} {words[2]}".rstrip()
+        doing, done, subject = words
         wants = f"Wants to {name}"
+        kind = "prose" if name == "recall" else kind
     icon = SUBAGENT_ICON if name == "task" else CALL_ICONS.get(name, TERMINAL_ICON)
     # One that couldn't be checked says why.
     if state == "asking":
-        line, style = f"{wants} — {step['doubt']}" if step.get("doubt") else wants, "yellow"
+        verb, note, style = wants, f" — {step['doubt']}" if step.get("doubt") else "", "yellow"
     elif state in ("waiting", "checking", "running"):
-        line, style = doing + "…", ""
+        verb, note, style = doing, "…", ""
     elif step["failed"]:
-        line, style = f"{done} — {step.get('reason', '')}".rstrip(" —"), "red"
+        verb, note, style = done, f"{ended} — {step.get('reason', '')}".rstrip(" —"), "red"
     else:
-        line, style = done, ""
+        verb, note, style = done, ended, ""
     if name == "task":
         href = (
             f"action:transcript:{step['id']}" if step.get("subagent") in subagents else f"action:details:{step['id']}"
@@ -144,7 +151,10 @@ def line(step, subagents, printed=None, preview=None):
         href = pathlib.Path(step["artifact"]).as_uri()
     else:
         href = f"action:details:{step['id']}" if details(step, printed, preview) else ""
-    return f"{icon} {line}", style, href
+    parts = [(f"{icon} ", "icon"), (f"{verb} " if subject else verb, "prose"), (subject, kind), (after + note, "prose")]
+    if href.startswith("action:details:"):
+        parts += [(" ", "prose"), (CHEVRON_OPEN if shown else CHEVRON, "icon")]
+    return parts, style, href
 
 
 # What a call's line shows when it's clicked, as Markdown, or "" for nothing. Printed is what its command has printed so

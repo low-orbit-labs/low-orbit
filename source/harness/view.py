@@ -316,9 +316,10 @@ class View(PySide6.QtCore.QObject):
             if "preview" not in place and step["state"] == "asking" and step["name"] in harness.tools.EDITING:
                 place["preview"] = harness.tools.preview(self._files, step["name"], step["arguments"] or {})
             printed, preview = self._printed(step), place.get("preview")
-            line, style, href = harness.transcript.line(step, harness.subagents.SUBAGENTS, printed, preview)
+            shown = place["expanded"] or step["state"] == "asking"
+            line, style, href = harness.transcript.line(step, harness.subagents.SUBAGENTS, printed, preview, shown)
             lines.append({"line": line, "style": style, "href": href, "at": len(markdown)})
-            if place["expanded"] or step["state"] == "asking":
+            if shown:
                 markdown += harness.transcript.details(step, printed, preview)
         last = turn["truncated"] and self._conversation.replying is None and turn["steps"][-1] is places[-1]["step"]
         output = (

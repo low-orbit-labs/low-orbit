@@ -66,14 +66,14 @@ def exists(files, path):
 
 # Colors the input as Markdown, and each @[path] in it green if the workspace has it, or red if it doesn't.
 class Highlighter(gui.markdown.Highlighter):
-    def __init__(self, theme, files, parent=None):
-        super().__init__(theme, parent)
+    def __init__(self, theme, files, parent=None, fonts=None):
+        super().__init__(theme, parent, fonts)
         self._files = files
 
     def highlight_input(self, text, document):
         super().highlight_input(text, document)
         for match in INCLUDE.finditer(text):
-            style = PySide6.QtGui.QTextCharFormat()
+            style = self.code()
             style.setForeground(self._theme.color("green" if exists(self._files, match.group(1)) else "red"))
             self.setFormat(match.start(), match.end() - match.start(), style)
 

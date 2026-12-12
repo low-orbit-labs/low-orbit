@@ -4,13 +4,26 @@ import sys
 import PySide6.QtCore
 import PySide6.QtGui
 
+CODE = ("FiraCode Nerd Font", PySide6.QtGui.QFontDatabase.SystemFont.FixedFont)
+# What chats and agents write in, and you write to them, but not code.
+PROSE = ("Inter", PySide6.QtGui.QFontDatabase.SystemFont.GeneralFont)
+# Code's size among prose, as a fraction of the font size, since the code font looks bigger beside prose of the same.
+CODE_SIZE = 0.9
 
-def load(family, size):
+
+# Text in the font, as rich text's characters take it.
+def char_format(font):
+    form = PySide6.QtGui.QTextCharFormat()
+    form.setFontFamilies([font.family()])
+    form.setFontPointSize(font.pointSizeF())
+    return form
+
+
+def load(family, size, kind=CODE):
     font = PySide6.QtGui.QGuiApplication.font()
-    family = family or "FiraCode Nerd Font"
+    family = family or kind[0]
     if not PySide6.QtGui.QFontDatabase.hasFamily(family):
-        fixed = PySide6.QtGui.QFontDatabase.systemFont(PySide6.QtGui.QFontDatabase.SystemFont.FixedFont)
-        fallback = PySide6.QtGui.QFontInfo(fixed).family()
+        fallback = PySide6.QtGui.QFontInfo(PySide6.QtGui.QFontDatabase.systemFont(kind[1])).family()
         print(f"The font {family!r} isn't installed, so {fallback!r} is used.", file=sys.stderr)
         family = fallback
     font.setFamily(family)
@@ -28,15 +41,32 @@ class Fonts(PySide6.QtCore.QObject):
         for path in sorted((pathlib.Path(__file__).parent / "fonts").glob("*.ttf")):
             PySide6.QtGui.QFontDatabase.addApplicationFont(str(path))
         self._font = load(settings.get("font"), settings.get("font_size"))
+        self._prose = load(settings.get("prose_font"), settings.get("font_size"), PROSE)
 
     @PySide6.QtCore.Property(PySide6.QtGui.QFont, notify=changed)
     def font(self):
         return self._font
 
+    @PySide6.QtCore.Property(PySide6.QtGui.QFont, notify=changed)
+    def prose(self):
+        return self._prose
+
+    # The code font as it shows among prose.
+    @PySide6.QtCore.Property(PySide6.QtGui.QFont, notify=changed)
+    def code(self):
+        font = PySide6.QtGui.QFont(self._font)
+        font.setPointSizeF(self._font.pointSizeF() * CODE_SIZE)
+        return font
+
     @PySide6.QtCore.Property(list, constant=True)
     def families(self):
         database = PySide6.QtGui.QFontDatabase
         return [family for family in database.families() if database.isFixedPitch(family)]
+
+    @PySide6.QtCore.Property(list, constant=True)
+    def prose_families(self):
+        database = PySide6.QtGui.QFontDatabase
+        return [family for family in database.families() if not database.isFixedPitch(family)]
 
     @PySide6.QtCore.Slot(str)
     def set_family(self, family):
@@ -44,10 +74,17 @@ class Fonts(PySide6.QtCore.QObject):
         self._font = load(family, self._settings.get("font_size"))
         self.changed.emit()
 
+    @PySide6.QtCore.Slot(str)
+    def set_prose_family(self, family):
+        self._settings.set("prose_font", family)
+        self._prose = load(family, self._settings.get("font_size"), PROSE)
+        self.changed.emit()
+
     @PySide6.QtCore.Slot(int)
     def set_size(self, size):
         self._settings.set("font_size", size)
         self._font = load(self._settings.get("font"), size)
+        self._prose = load(self._settings.get("prose_font"), size, PROSE)
         self.changed.emit()
 
 

@@ -23,6 +23,14 @@ class Fonts(PySide6.QtCore.QObject):
     def font(self):
         return PySide6.QtGui.QFont("monospace", 11)
 
+    @property
+    def prose(self):
+        return PySide6.QtGui.QFont("sans", 11)
+
+    @property
+    def code(self):
+        return PySide6.QtGui.QFont("monospace", 10)
+
 
 # A model that gives the answers it's given, in order, and keeps what it was asked.
 class Choice(PySide6.QtCore.QObject):

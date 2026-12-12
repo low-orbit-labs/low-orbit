@@ -167,7 +167,7 @@ class Session(PySide6.QtCore.QObject):
             self,
         )
         self._history = gui.history.History(self, take_back=lambda: "\n\n".join(self._unqueue()))
-        self._highlighter = harness.includes.Highlighter(theme, self._files, self)
+        self._highlighter = harness.includes.Highlighter(theme, self._files, self, fonts)
         self._completer = harness.includes.Completer(self._files, self)
         # The files attached to the next message, as a turn keeps them.
         self._pending = ai.attachments.Pending(
