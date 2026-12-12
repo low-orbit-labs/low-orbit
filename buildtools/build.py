@@ -4,6 +4,7 @@ import os
 import pathlib
 import re
 import shutil
+import struct
 import subprocess
 import sys
 import sysconfig
@@ -12,6 +13,9 @@ import textwrap
 import xml.etree.ElementTree
 
 import fetch
+import PySide6.QtCore
+import PySide6.QtGui
+import PySide6.QtSvg
 
 # Each app's title and command, the files and folders it has besides those every app has, by where they are in source and where
 # they go, and the license texts in licenses of what it has from others, for its notices.
@@ -65,7 +69,8 @@ PACKAGE_NOTICES = {
 QT = {"pyside6", "pyside6-addons", "pyside6-essentials", "pyside6-pdf", "pyside6-webengine", "shiboken6"}
 
 
-# Builds the app named on the command line as an installer in build; on Windows, as a zip of its folder.
+# Builds the app named on the command line as an installer in build: a script that unpacks itself, or on Windows a
+# program made with Inno Setup.
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("app", choices=APPS)
@@ -77,6 +82,47 @@ def main():
     licenses = project / "licenses"
     report = project / "build" / f"{app}-report.xml"
     data = {"gui/*.qml": "gui/", "gui/qmldir": "gui/qmldir", f"{app}/*.qml": "./"} | own_data
+    icon = project / "build" / f"{app}.ico"
+
+    if sys.platform == "win32":
+        inno = shutil.which("iscc") or next(
+            (
+                str(path)
+                for variable, inside in (("ProgramFiles(x86)", ""), ("ProgramFiles", ""), ("LOCALAPPDATA", "Programs"))
+                if variable in os.environ
+                for path in sorted(pathlib.Path(os.environ[variable], inside).glob("Inno Setup */ISCC.exe"))[::-1]
+            ),
+            None,
+        )
+        if not inno:
+            sys.exit(
+                "The installer is made with Inno Setup, which is not installed: winget install JRSoftware.InnoSetup"
+            )
+
+        # The exe's and the installer's icon, from the app's at the sizes Windows shows icons at.
+        renderer = PySide6.QtSvg.QSvgRenderer(str(project / "assets" / app / "icon.svg"))
+        images = []
+        for size in (16, 24, 32, 48, 64, 256):
+            image = PySide6.QtGui.QImage(size, size, PySide6.QtGui.QImage.Format.Format_ARGB32)
+            image.fill(0)
+            painter = PySide6.QtGui.QPainter(image)
+            painter.setRenderHint(PySide6.QtGui.QPainter.RenderHint.Antialiasing)
+            renderer.render(painter)
+            painter.end()
+            png = PySide6.QtCore.QByteArray()
+            buffer = PySide6.QtCore.QBuffer(png)
+            buffer.open(PySide6.QtCore.QIODevice.OpenModeFlag.WriteOnly)
+            image.save(buffer, "PNG")
+            images.append((size, png.data()))
+        entries = []
+        offset = 6 + 16 * len(images)
+        for size, png in images:
+            entries.append(struct.pack("<BBBBHHII", size % 256, size % 256, 0, 0, 1, 32, len(png), offset))
+            offset += len(png)
+        icon.parent.mkdir(exist_ok=True)
+        icon.write_bytes(
+            struct.pack("<HHH", 0, 1, len(images)) + b"".join(entries) + b"".join(png for _, png in images)
+        )
 
     groups = ["fonts", *APP_MODELS[app]]
     fetched = fetch.fetch(groups)
@@ -90,7 +136,7 @@ def main():
             "--assume-yes-for-downloads",
             "--enable-plugin=pyside6",
             # On Windows, it's a window with no console behind it.
-            *(["--windows-console-mode=disable"] if sys.platform == "win32" else []),
+            *(["--windows-console-mode=disable", f"--windows-icon-from-ico={icon}"] if sys.platform == "win32" else []),
             # Sound is played and heard through multimedia, and the system's voice speaks through texttospeech.
             "--include-qt-plugins=qml,multimedia,texttospeech",
             "--noinclude-custom-mode=anthropic:bytecode",
@@ -271,9 +317,10 @@ def main():
 
     (project / "build" / f"{app}.dist" / "THIRD-PARTY-NOTICES.txt").write_text(notices(), encoding="utf-8")
     if sys.platform == "win32":
-        shutil.rmtree(project / "build" / command, ignore_errors=True)
-        shutil.copytree(project / "build" / f"{app}.dist", project / "build" / command)
-        shutil.make_archive(str(project / "build" / f"{command}-windows"), "zip", project / "build", command)
+        version = importlib.metadata.version("low-orbit")
+        script = project / "buildtools" / "install.iss"
+        defined = [f"/DApp={app}", f"/DCommand={command}", f"/DTitle={title}", f"/DVersion={version}"]
+        subprocess.run([inno, *defined, str(script)], check=True)
         return
     installer = project / "build" / f"install-{command}.sh"
     script = (project / "buildtools" / "install.sh").read_text()
