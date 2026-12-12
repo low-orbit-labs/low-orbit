@@ -403,8 +403,8 @@ class Session(PySide6.QtCore.QObject):
             column = 0
             pieces = []
             position = 0
-            for start, end, name in runs:
-                color = self._theme.color(name).name()
+            for start, end, kind in runs:
+                color = self._theme.color(kind).name()
                 pieces.append(expand(text[position:start]))
                 pieces.append(f'<span style="color: {color}">{expand(text[start:end])}</span>')
                 position = end
