@@ -4,9 +4,9 @@ import PySide6.QtCore
 import PySide6.QtGui
 import pytest
 
-import harness.files
 import harness.includes
 import harness.sandbox
+import harness.workspace_files
 
 
 @pytest.fixture
@@ -17,7 +17,7 @@ def files(tmp_path):
     (workspace / "notes file.md").write_text("Notes.")
     (workspace / ".ssh").mkdir()
     (workspace / ".ssh" / "key").write_text("secret")
-    policy = harness.sandbox.Policy(
+    policy = harness.sandbox.SandboxPolicy(
         workspace=workspace,
         home=workspace,
         system=[],
@@ -27,53 +27,53 @@ def files(tmp_path):
         protected=[],
         unset=[],
     )
-    return harness.files.Files(policy)
+    return harness.workspace_files.WorkspaceFiles(policy)
 
 
 def test_collect_reads_files_and_folders(files):
-    included, problems = harness.includes.collect(files, "See @[src/main.py], @[src] and @[notes file.md].")
+    included, problems = harness.includes.collect_included(files, "See @[src/main.py], @[src] and @[notes file.md].")
     assert problems == []
-    assert [(item["name"], item["type"]) for item in included] == [
+    assert [(item.name, item.type) for item in included] == [
         ("src/main.py", "text/plain"),
         ("src/", "text/plain"),
         ("notes file.md", "text/plain"),
     ]
-    assert base64.b64decode(included[1]["data"]) == b"src/main.py"
+    assert base64.b64decode(included[1].data) == b"src/main.py"
 
 
 def test_collect_says_why_it_cant(files):
-    included, problems = harness.includes.collect(files, "@[missing.txt] @[.ssh/key] @[../outside]")
+    included, problems = harness.includes.collect_included(files, "@[missing.txt] @[.ssh/key] @[../outside]")
     assert included == []
     assert len(problems) == 3 and "secrets" in problems[1]
 
 
-def completed(files, typed):
-    completer = harness.includes.Completer(files)
+def complete(files, typed):
+    completer = harness.includes.IncludeCompleter(files)
     replaced = []
     completer.replace.connect(lambda text, cursor: replaced.append(text))
-    completer.changed(typed, len(typed))
+    completer.on_input_changed(typed, len(typed))
     return completer, replaced
 
 
 def test_at_lists_files_and_goes_into_folders(files):
-    completer, replaced = completed(files, "look at @")
+    completer, replaced = complete(files, "look at @")
     assert [option["word"] for option in completer.options] == ["src/", "notes file.md"]
-    completer, replaced = completed(files, "look at @sr")
+    completer, replaced = complete(files, "look at @sr")
     assert completer.options[0] == {"word": "src/", "description": "folder"}
     completer.pick(0)
     assert replaced == ["look at @src/"]
-    completer.changed("look at @src/", len("look at @src/"))
+    completer.on_input_changed("look at @src/", len("look at @src/"))
     assert [option["word"] for option in completer.options] == ["src/", "src/main.py"]
     completer.pick(1)
     assert replaced[-1] == "look at @[src/main.py] "
     # A name with a space is put in brackets.
-    completer, replaced = completed(files, "@not")
+    completer, replaced = complete(files, "@not")
     completer.pick(0)
     assert replaced == ["@[notes file.md] "]
 
 
 def test_an_email_isnt_completed(files):
-    completer, _ = completed(files, "write to me@src")
+    completer, _ = complete(files, "write to me@src")
     assert completer.options == []
 
 
@@ -81,11 +81,11 @@ def test_includes_are_colored(qtbot, files):
     class Theme(PySide6.QtCore.QObject):
         changed = PySide6.QtCore.Signal()
 
-        def color(self, name):
+        def get_color(self, name):
             return PySide6.QtGui.QColor({"green": "#00ff00", "red": "#ff0000"}.get(name, "#808080"))
 
     document = PySide6.QtGui.QTextDocument("Read @[src/main.py] and @[nope]")
-    highlighter = harness.includes.Highlighter(Theme(), files)
+    highlighter = harness.includes.IncludeHighlighter(Theme(), files)
     highlighter.setDocument(document)
     highlighter.rehighlight()
     colors = {

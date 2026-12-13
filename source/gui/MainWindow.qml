@@ -45,7 +45,7 @@ ApplicationWindow {
 
     // New tabs open right of the current one. Without a target, a new tab opens what the current tab's session gives
     // for new tabs, like the harness's folder, or the window's workspace if there's no tab.
-    function newTab(target) {
+    function addTab(target) {
         const opened = target ?? (tabBar.currentItem ? window.session?.new_tab_target : window.workspace) ?? "";
         tabBar.currentIndex = window.tabs.add(tabBar.currentIndex + 1, opened);
     }
@@ -76,9 +76,9 @@ ApplicationWindow {
     property Item tab: null
 
     // Opens the find bar for the tab. If it's open already, selects its text to type over.
-    function find() {
+    function openFindBar() {
         window.tab.finding = true;
-        findBar.take();
+        findBar.takeFocus();
     }
 
     // Text colors are set per group, since setting them for all groups at once would override the disabled group's.
@@ -116,7 +116,7 @@ ApplicationWindow {
             // Only some sessions have a location, like the harness's folder. It stays once every tab is closed.
             location: tabBar.currentItem ? window.session?.location ?? "" : window.location
             onOpenPage: kind => window.openPage(kind)
-            onFind: window.find()
+            onFind: window.openFindBar()
         }
 
         RowLayout {
@@ -285,7 +285,7 @@ ApplicationWindow {
                     color: newTab.hovered ? Theme.surface : "transparent"
                     radius: 6
                 }
-                onClicked: window.newTab()
+                onClicked: window.addTab()
             }
 
             Item {
@@ -299,7 +299,7 @@ ApplicationWindow {
             Layout.fillHeight: true
             visible: tabBar.count === 0
             source: window.start
-            onLoaded: item.newTab.connect(window.newTab)
+            onLoaded: item.newTab.connect(window.addTab)
 
             Binding {
                 target: startView.item
@@ -341,7 +341,7 @@ ApplicationWindow {
                             statusPopups: window.statusPopups
                             popups: window.popups
                             onOpenPage: kind => window.openPage(kind)
-                            onOpenTab: target => window.newTab(target)
+                            onOpenTab: target => window.addTab(target)
                         }
                     }
 
@@ -400,7 +400,7 @@ ApplicationWindow {
     // The keys for these are set on the Keybindings page.
     Shortcut {
         sequence: Keybindings.keys.new_tab
-        onActivated: window.newTab()
+        onActivated: window.addTab()
     }
 
     Instantiator {
@@ -409,7 +409,7 @@ ApplicationWindow {
         Shortcut {
             required property string modelData
             sequence: Keybindings.keys[modelData]
-            onActivated: window.newTab(window.tabTargets[modelData])
+            onActivated: window.addTab(window.tabTargets[modelData])
         }
     }
 
@@ -420,7 +420,7 @@ ApplicationWindow {
             required property string modelData
             sequence: Keybindings.keys[modelData]
             enabled: window.keysFree
-            onActivated: window.tab.popup(window.popupActions[modelData])
+            onActivated: window.tab.togglePopup(window.popupActions[modelData])
         }
     }
 
@@ -455,7 +455,7 @@ ApplicationWindow {
     Shortcut {
         sequence: Keybindings.keys.find
         enabled: window.keysFree
-        onActivated: window.find()
+        onActivated: window.openFindBar()
     }
 
     Shortcut {
@@ -519,7 +519,7 @@ ApplicationWindow {
             required property string modelData
             sequence: Keybindings.keys["commands." + modelData]
             enabled: window.keysFree
-            onActivated: window.tab.command(modelData)
+            onActivated: window.tab.runCommand(modelData)
         }
     }
 

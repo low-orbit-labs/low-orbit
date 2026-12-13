@@ -21,7 +21,7 @@ INTEGRATION = pathlib.Path(__file__).parent / "rc" / "zsh"
 
 # The environment that starts zsh from the integration. LOW_ORBIT_ZDOTDIR tells the integration where the user's own
 # startup files are.
-def environment():
+def make_environment():
     return os.environ | {
         "TERM": "xterm-256color",
         "ZDOTDIR": str(INTEGRATION),
@@ -30,14 +30,14 @@ def environment():
 
 
 # A shell's name from its program: zsh, bash or fish. Each has an integration in rc/<name>.
-def kind(program):
+def get_kind(program):
     name = pathlib.Path(program).name
     return name.lower().removesuffix(".exe") if sys.platform == "win32" else name
 
 
 # The default shell: zsh, or on Windows, which has none, the bash that comes with Git. The bash on Windows' PATH may be
 # the one that starts Linux instead.
-def default():
+def find_default():
     if sys.platform != "win32":
         return "zsh"
     git = shutil.which("git")
@@ -50,16 +50,16 @@ def default():
 
 
 # The command line and environment that start a shell from its integration.
-def startup(program):
+def build_startup(program):
     folder = pathlib.Path(__file__).parent / "rc"
     variables = os.environ | {"TERM": "xterm-256color"}
-    match kind(program):
+    match get_kind(program):
         case "bash":
             return [program, "--rcfile", str(folder / "bash" / "integration.bash"), "-i"], variables
         case "fish":
             variables["LOW_ORBIT_INTEGRATION"] = str(folder / "fish" / "integration.fish")
             return [program, "--init-command", "source $LOW_ORBIT_INTEGRATION"], variables
-    return [program], environment()
+    return [program], make_environment()
 
 
 class Shell(PySide6.QtCore.QObject):
@@ -74,7 +74,7 @@ class Shell(PySide6.QtCore.QObject):
     # wrap, if given, turns the shell's command line into the one that starts it, like a sandbox's.
     def __init__(self, directory, parent=None, wrap=None, program=None):
         super().__init__(parent)
-        command, variables = startup(program or default())
+        command, variables = build_startup(program or find_default())
         command = wrap(command) if wrap is not None else command
         self._process = shell.process.Process.spawn(command, cwd=directory, env=variables)
         # The shell's own process group, which is in the foreground at its prompt. None until the first prompt, because
@@ -94,7 +94,7 @@ class Shell(PySide6.QtCore.QObject):
         self._notifier = PySide6.QtCore.QSocketNotifier(
             self._process.fd, PySide6.QtCore.QSocketNotifier.Type.Read, self
         )
-        self._notifier.activated.connect(self._read)
+        self._notifier.activated.connect(self._read_output)
 
     def run(self, command):
         self._commands.append(command)
@@ -111,7 +111,7 @@ class Shell(PySide6.QtCore.QObject):
         self._process.write(text.encode())
 
     # On Windows, the processes the shell started. Git's bash.exe only starts the real bash, which isn't counted.
-    def _started(self):
+    def _list_started(self):
         try:
             first = psutil.Process(self._process.pid)
             children = first.children()
@@ -130,7 +130,7 @@ class Shell(PySide6.QtCore.QObject):
             return
         # Windows has no jobs to signal. Ctrl+C interrupts the shell, and the processes the command started are killed.
         if sys.platform == "win32":
-            started = self._started() if self._running else []
+            started = self._list_started() if self._running else []
             self.write("\x03")
             for process in started:
                 with contextlib.suppress(psutil.Error):
@@ -158,10 +158,10 @@ class Shell(PySide6.QtCore.QObject):
                 # It ended.
                 pass
 
-    def foreground(self):
+    def list_foreground(self):
         if sys.platform == "win32":
             programs = []
-            for process in self._started() if self._running and not self._remote else []:
+            for process in self._list_started() if self._running and not self._remote else []:
                 with contextlib.suppress(psutil.Error):
                     programs.append((process.name().lower().removesuffix(".exe"), process.cmdline()))
             return programs
@@ -198,7 +198,7 @@ class Shell(PySide6.QtCore.QObject):
         self._notifier.setEnabled(False)
         self._process.close()
 
-    def _read(self):
+    def _read_output(self):
         def pass_on(chunk):
             if self._running and chunk:
                 self.output.emit(chunk)

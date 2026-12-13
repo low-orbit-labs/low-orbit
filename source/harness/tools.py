@@ -6,9 +6,9 @@ import pathlib
 import re
 
 import harness.artifacts
-import harness.files
 import harness.memories
 import harness.sandbox
+import harness.workspace_files
 
 # The most lines and bytes of a file that read_file returns at once, and the most results of listing or searching.
 READ_LINES = 2000
@@ -196,46 +196,46 @@ EDITING = {"write_file", "edit_file", "replace"}
 
 # Returns the text with old replaced by new, and how many times old was found. A replacement character in old matches
 # the undecodable bytes it was shown in place of, and each one in new keeps those bytes.
-def edited(before, old, new, every):
+def apply_edit(before, old, new, every):
     count = before.count(old)
     if count or "\ufffd" not in old:
         return before.replace(old, new, -1 if every else 1), count
     pattern = re.compile("([\udc80-\udcff]+|\ufffd)".join(map(re.escape, old.split("\ufffd"))))
     parts = new.split("\ufffd")
 
-    def replaced(match):
+    def replace_match(match):
         runs = match.groups()
         if len(parts) - 1 != len(runs):
             return new
         return "".join(part + run for part, run in zip(parts, [*runs, ""]))
 
-    return pattern.sub(replaced, before, count=0 if every else 1), len(pattern.findall(before))
+    return pattern.sub(replace_match, before, count=0 if every else 1), len(pattern.findall(before))
 
 
 # Runs a file tool and returns {content, changed}: what the model is told, and (path, content before) for the file it
 # changed, or None. A tool that changes text also returns diff, which the tab shows. Raises ToolError.
-def run(files, name, arguments):
+def run_tool(files, name, arguments):
     def get(key, kind, default=None):
         value = arguments.get(key, default)
         if value is None and default is None:
-            raise harness.files.ToolError(f"It needs {key}.")
+            raise harness.workspace_files.ToolError(f"It needs {key}.")
         if not isinstance(value, kind):
-            raise harness.files.ToolError(f"{key} must be a {kind.__name__}.")
+            raise harness.workspace_files.ToolError(f"{key} must be a {kind.__name__}.")
         return value
 
     if name == "read_file":
         path = get("path", str)
-        data = files.data(path)
+        data = files.read_data(path)
         if data is None:
-            raise harness.files.ToolError(f"{path} doesn't exist.")
+            raise harness.workspace_files.ToolError(f"{path} doesn't exist.")
         # A file that isn't text is only described, but it counts as read, so replace can change it.
-        if not harness.files.textual(data):
-            files.saw(path, data)
+        if not harness.workspace_files.is_textual(data):
+            files.mark_seen(path, data)
             kind = mimetypes.guess_type(path)[0]
             held = f"{len(data)} bytes" + (f" of {kind}" if kind else "")
             return {"content": f"{path} isn't text: it's {held}. Change it with replace.", "changed": None}
-        text = harness.files.decoded(data)
-        files.saw(path, text)
+        text = harness.workspace_files.decode_text(data)
+        files.mark_seen(path, text)
         lines = text.splitlines()
         offset = max(1, get("offset", int, 1))
         limit = max(1, min(get("limit", int, READ_LINES), READ_LINES))
@@ -251,60 +251,67 @@ def run(files, name, arguments):
         content = "\n".join(picked) if picked else "(The file is empty.)" if not lines else "(No lines there.)"
         if last < len(lines) and picked:
             content += f"\n\n(Lines {offset} to {last} of {len(lines)}. Read on from line {last + 1}.)"
-        return {"content": harness.files.shown(content), "changed": None}
+        return {"content": harness.workspace_files.format_for_display(content), "changed": None}
     if name == "write_file":
         path = get("path", str)
         text = get("content", str)
-        before = files.text(path)
+        before = files.read_text(path)
         files.check_change(path, before)
         files.write(path, text)
-        files.saw(path, text)
+        files.mark_seen(path, text)
         return {
             "content": f"Wrote {path}.",
             "diff": diff(before or "", text, path),
-            "changed": (path, harness.files.kept(before)),
+            "changed": (path, harness.workspace_files.encode_for_changes(before)),
         }
     if name == "replace":
         path = get("path", str)
         source = get("source", str)
-        data = files.data(source)
+        data = files.read_data(source)
         if data is None:
-            raise harness.files.ToolError(f"{source} doesn't exist.")
-        if harness.files.textual(data):
-            raise harness.files.ToolError(f"{source} is text. Change text files with edit_file or write_file.")
-        before = files.data(path)
-        if before and harness.files.textual(before):
-            raise harness.files.ToolError(f"{path} is text. Change it with edit_file or write_file.")
+            raise harness.workspace_files.ToolError(f"{source} doesn't exist.")
+        if harness.workspace_files.is_textual(data):
+            raise harness.workspace_files.ToolError(
+                f"{source} is text. Change text files with edit_file or write_file."
+            )
+        before = files.read_data(path)
+        if before and harness.workspace_files.is_textual(before):
+            raise harness.workspace_files.ToolError(f"{path} is text. Change it with edit_file or write_file.")
         files.check_change(path, before)
         files.write(path, data)
-        files.saw(path, data)
+        files.mark_seen(path, data)
         made = "Made" if before is None else "Replaced"
-        return {"content": f"{made} {path} from {source}.", "changed": (path, harness.files.kept(before))}
+        return {
+            "content": f"{made} {path} from {source}.",
+            "changed": (path, harness.workspace_files.encode_for_changes(before)),
+        }
     if name == "edit_file":
         path = get("path", str)
         old = get("old_text", str)
         new = get("new_text", str)
         every = get("all", bool, False)
-        before = files.text(path)
+        before = files.read_text(path)
         if before is None:
-            raise harness.files.ToolError(f"{path} doesn't exist.")
+            raise harness.workspace_files.ToolError(f"{path} doesn't exist.")
         files.check_change(path, before)
         if not old:
-            raise harness.files.ToolError("old_text is empty.")
-        after, count = edited(before, old, new, every)
+            raise harness.workspace_files.ToolError("old_text is empty.")
+        after, count = apply_edit(before, old, new, every)
         if count == 0:
-            raise harness.files.ToolError(f"old_text isn't in {path}. Read it again and give the text exactly.")
+            raise harness.workspace_files.ToolError(
+                f"old_text isn't in {path}. Read it again and give the text exactly."
+            )
         if count > 1 and not every:
-            raise harness.files.ToolError(
+            raise harness.workspace_files.ToolError(
                 f"old_text is in {path} {count} times. Give more of what's around it, or set all."
             )
         files.write(path, after)
-        files.saw(path, after)
+        files.mark_seen(path, after)
         replaced = f"{count} times" if count > 1 else "once"
         return {
             "content": f"Replaced it {replaced} in {path}.",
             "diff": diff(before, after, path),
-            "changed": (path, harness.files.kept(before)),
+            "changed": (path, harness.workspace_files.encode_for_changes(before)),
         }
     if name == "list_files":
         pattern = get("pattern", str)
@@ -322,19 +329,19 @@ def run(files, name, arguments):
         try:
             expression = re.compile(get("pattern", str), re.IGNORECASE if get("ignore_case", bool, False) else 0)
         except re.error as error:
-            raise harness.files.ToolError(f"The pattern isn't a regular expression: {error}.") from None
+            raise harness.workspace_files.ToolError(f"The pattern isn't a regular expression: {error}.") from None
         named = get("glob", str, "*")
         found = []
         for path in files.walk(get("path", str, ".")):
             if not fnmatch.fnmatch(os.path.basename(path), named):
                 continue
             try:
-                text = files.text(path)
-            except harness.files.ToolError:
+                text = files.read_text(path)
+            except harness.workspace_files.ToolError:
                 continue
             for number, line in enumerate((text or "").splitlines(), 1):
                 if expression.search(line):
-                    found.append(f"{path}:{number}:{harness.files.shown(line[:300])}")
+                    found.append(f"{path}:{number}:{harness.workspace_files.format_for_display(line[:300])}")
                     if len(found) == FOUND:
                         break
             if len(found) == FOUND:
@@ -343,7 +350,7 @@ def run(files, name, arguments):
         if len(found) == FOUND:
             content += f"\n\n(Only the first {FOUND}.)"
         return {"content": content, "changed": None}
-    raise harness.files.ToolError(f"There's no tool named {name}.")
+    raise harness.workspace_files.ToolError(f"There's no tool named {name}.")
 
 
 # The diff of what a call would change in a file, to show while the call waits to be allowed. "" if it can't be worked
@@ -351,28 +358,28 @@ def run(files, name, arguments):
 def preview(files, name, arguments):
     try:
         path = arguments["path"]
-        before = files.text(path) or ""
+        before = files.read_text(path) or ""
         if name == "write_file":
             after = arguments["content"]
         elif name == "edit_file" and arguments["old_text"]:
-            after, count = edited(before, arguments["old_text"], arguments["new_text"], bool(arguments.get("all")))
+            after, count = apply_edit(before, arguments["old_text"], arguments["new_text"], bool(arguments.get("all")))
             if not count:
                 return ""
         else:
             return ""
         return diff(before, after, path)
-    except KeyError, TypeError, AttributeError, harness.files.ToolError:
+    except KeyError, TypeError, AttributeError, harness.workspace_files.ToolError:
         return ""
 
 
 # The change from before to after, as a unified diff, for the tab to show.
 def diff(before, after, path):
     lines = difflib.unified_diff(before.splitlines(), after.splitlines(), f"a/{path}", f"b/{path}", lineterm="", n=2)
-    return harness.files.shown("\n".join(list(lines)[2:]))
+    return harness.workspace_files.format_for_display("\n".join(list(lines)[2:]))
 
 
 # A line saying what a call does, as its block shows it, like "Edit gui/tabs.py".
-def summary(name, arguments):
+def summarize_call(name, arguments):
     arguments = arguments or {}
     path = arguments.get("path") or "."
     if name == "read_file":

@@ -1,7 +1,7 @@
 import os
 import platform
 
-import harness.sessions
+import harness.saved_sessions
 import places
 import shell.shell
 
@@ -94,9 +94,9 @@ MEMORIES = (
 SENT_WHILE_WORKING = "(The user sent this while you worked. Take it into account from here on.)"
 
 
-def instructions(workspace, host=None):
+def build_instructions(workspace, host=None):
     # Returns the system's name, and each folder's instructions, outermost first, as (where they're from, their text).
-    def local():
+    def read_local():
         folders = [workspace]
         while not (folders[-1] / ".git").exists() and folders[-1].parent != folders[-1]:
             folders.append(folders[-1].parent)
@@ -108,14 +108,19 @@ def instructions(workspace, host=None):
             file = next((folder / name for name in INSTRUCTION_FILES if (folder / name).is_file()), None)
             try:
                 if file is not None:
-                    found.append((harness.sessions.shown(file), file.read_text(encoding="utf-8", errors="replace")))
+                    found.append(
+                        (
+                            harness.saved_sessions.describe_folder(file),
+                            file.read_text(encoding="utf-8", errors="replace"),
+                        )
+                    )
             except OSError:
                 pass
         return f"{platform.system()} {platform.release()}".strip(), found
 
     # The same from another machine, in one round trip. The script prints the system's name, then for each folder from
     # the workspace up: whether it's a repository's root, and its instructions' path and text.
-    def remote():
+    def read_remote():
         names = " ".join(INSTRUCTION_FILES)
         script = (
             "uname -sr | tr -d '\\n'; printf '\\0'\n"
@@ -136,12 +141,15 @@ def instructions(workspace, host=None):
         ]
         return parts[0], found
 
-    system, found = local() if host is None else remote()
+    system, found = read_local() if host is None else read_remote()
     # Another machine's shell is always zsh.
-    named = shell.shell.kind(shell.shell.default()) if host is None else "zsh"
+    named = shell.shell.get_kind(shell.shell.find_default()) if host is None else "zsh"
     texts = [INSTRUCTIONS.format(workspace=workspace, system=system, shell=named)]
     try:
-        found.insert(0, (harness.sessions.shown(PERSONAL), PERSONAL.read_text(encoding="utf-8", errors="replace")))
+        found.insert(
+            0,
+            (harness.saved_sessions.describe_folder(PERSONAL), PERSONAL.read_text(encoding="utf-8", errors="replace")),
+        )
     except OSError:
         pass
     for where, text in found:

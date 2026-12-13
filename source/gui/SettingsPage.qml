@@ -49,13 +49,13 @@ PageView {
                 stepSize: 1
                 value: Sounds.volume
 
-                function save() {
+                function saveVolume() {
                     Sounds.set_volume(Math.round(volume.value));
                     Sounds.play("done");
                 }
 
-                onMoved: if (!pressed) save()
-                onPressedChanged: if (!pressed) save()
+                onMoved: if (!pressed) saveVolume()
+                onPressedChanged: if (!pressed) saveVolume()
             }
         }
     }

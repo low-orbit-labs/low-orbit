@@ -10,7 +10,7 @@ import PySide6.QtQml
 
 import gui.app
 import terminal.apps
-import terminal.session
+import terminal.terminal_tab
 
 
 def main():
@@ -33,18 +33,18 @@ def main():
 
     # A tab opens in the folder it's given, or else the home folder. One opened from a tab on another machine logs in
     # to that machine with the same arguments.
-    def new_session(target, parent):
+    def make_session(target, parent):
         directory = pathlib.Path(target.toLocalFile()) if target.isLocalFile() else pathlib.Path.home()
-        session = terminal.session.Session(directory, apps, app.theme, app.accounts, parent)
+        session = terminal.terminal_tab.TerminalTab(directory, apps, app.theme, app.accounts, parent)
         if target.scheme() == "ssh":
             encoded = target.path(PySide6.QtCore.QUrl.ComponentFormattingOption.FullyEncoded)
             with contextlib.suppress(OSError, ValueError):
-                session.ssh(shlex.split(urllib.parse.unquote(encoded)))
+                session.start_login(shlex.split(urllib.parse.unquote(encoded)))
         return session
 
     return app.run(
-        new_session,
-        terminal.session.COMMANDS,
+        make_session,
+        terminal.terminal_tab.COMMANDS,
         targets=[PySide6.QtCore.QUrl.fromLocalFile(str(directory.resolve()))],
         popup_keys={"toggle_files": ("Toggle file explorer", "Ctrl+O", "files")},
     )

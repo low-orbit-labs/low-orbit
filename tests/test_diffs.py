@@ -19,8 +19,8 @@ def test_copies_for_an_app_that_compares(tmp_path):
     (workspace / "made.txt").write_text("made\n")
     binary = {"data": base64.b64encode(b"\0old").decode()}
     folder = tmp_path / "session" / "diff"
-    harness.diffs.copies(folder, workspace, {"gone.txt": "old\n"}, "Earlier")
-    before, now = harness.diffs.copies(
+    harness.diffs.make_copies(folder, workspace, {"gone.txt": "old\n"}, "Earlier")
+    before, now = harness.diffs.make_copies(
         folder, workspace, {"kept.txt": "was\n", "made.txt": None, "pic.bin": binary}, "A: b"
     )
     assert before == folder / "Before" / "A b" and now == folder / "Now" / "A b"

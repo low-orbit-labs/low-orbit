@@ -12,7 +12,7 @@ import gui.status
 import terminal.toolchains
 
 
-class Status(PySide6.QtCore.QObject):
+class TerminalStatus(PySide6.QtCore.QObject):
     entries_changed = PySide6.QtCore.Signal()
     changes_changed = PySide6.QtCore.Signal()
 
@@ -47,14 +47,14 @@ class Status(PySide6.QtCore.QObject):
     # relative to the shell's folder, quoted for a command.
     @PySide6.QtCore.Property(list, notify=entries_changed)
     def entries(self):
-        def item(name, path, depth, folder, expanded=None, icon=None):
+        def make_item(name, path, depth, folder, expanded=None, icon=None):
             relative = os.path.relpath(path, self._folder)
             # A path starting with a dash would be taken as an option.
             argument = shlex.quote(f"./{relative}" if relative.startswith("-") else relative)
             # Codicons' folder and file.
             icon = ("\uea83" if folder else "\uea7b") if icon is None else icon
             style = "cyan" if folder else "muted"
-            return gui.status.row(
+            return gui.status.make_row(
                 "item",
                 name,
                 icon,
@@ -75,14 +75,14 @@ class Status(PySide6.QtCore.QObject):
                     )
             except OSError as error:
                 note = f"Can't read this folder: {error.strerror}"
-                rows.append(gui.status.row("note", note, style="red", depth=depth))
+                rows.append(gui.status.make_row("note", note, style="red", depth=depth))
                 return
             for is_folder, name in found:
                 if len(rows) >= limit:
                     return
                 path = folder / name
                 expanded = path in self._expanded if is_folder else None
-                rows.append(item(name, path, depth, is_folder, expanded))
+                rows.append(make_item(name, path, depth, is_folder, expanded))
                 if expanded:
                     add(path, depth + 1)
 
@@ -91,16 +91,16 @@ class Status(PySide6.QtCore.QObject):
         rows = []
         # Codicons' arrow-up. The top folder always shows what's in it.
         if top.parent != top:
-            rows.append(item("..", top.parent, 0, True, icon="\ueaa1") | {"up": True})
-        rows.append(item(top.name or str(top), top, 0, True, icon=""))
+            rows.append(make_item("..", top.parent, 0, True, icon="\ueaa1") | {"up": True})
+        rows.append(make_item(top.name or str(top), top, 0, True, icon=""))
         add(top, 0)
         if len(rows) >= limit:
-            rows.append(gui.status.row("note", "…and more", style="muted"))
+            rows.append(gui.status.make_row("note", "…and more", style="muted"))
         return rows
 
     @PySide6.QtCore.Property(list, notify=changes_changed)
     def changes(self):
-        row = gui.status.row
+        row = gui.status.make_row
         if self._root is None or not any(self._changes.values()):
             return [row("note", "No changes", style="muted")]
         styles = {"Conflicts": "red", "Staged": "green", "Changes": "yellow", "Untracked": "muted"}
@@ -115,26 +115,26 @@ class Status(PySide6.QtCore.QObject):
 
     # The rows for a toolchain's popup: the program that gave its version, like python, and its target if it's a link.
     @PySide6.QtCore.Slot(str, result=list)
-    def program(self, name):
-        def item(path, icon, style):
-            return gui.status.row("item", path, icon, style, insert=shlex.quote(path))
+    def describe_program(self, name):
+        def make_item(path, icon, style):
+            return gui.status.make_row("item", path, icon, style, insert=shlex.quote(path))
 
         found = next(((entry, command) for each, entry, _, command in self._found if each == name), None)
         if found is None:
-            return [gui.status.row("note", "It's no longer found here.", style="muted")]
+            return [gui.status.make_row("note", "It's no longer found here.", style="muted")]
         entry, command = found
         path = command[0] if os.path.isabs(command[0]) else shutil.which(command[0])
         if path is None:
-            return [gui.status.row("note", f"{command[0]} isn't on the PATH.", style="red")]
-        rows = [item(path, entry.get("symbol", ""), entry.get("style", "text"))]
+            return [gui.status.make_row("note", f"{command[0]} isn't on the PATH.", style="red")]
+        rows = [make_item(path, entry.get("symbol", ""), entry.get("style", "text"))]
         real = os.path.realpath(path)
         if real != path:
-            rows.append(item(real, "→", "muted"))
+            rows.append(make_item(real, "→", "muted"))
         return rows
 
     # Moves the top of the file explorer's tree up a folder, keeping the old top expanded.
     @PySide6.QtCore.Slot()
-    def up(self):
+    def go_up(self):
         if self._top.parent != self._top:
             self._expanded.add(self._top)
             self._top = self._top.parent
@@ -142,7 +142,7 @@ class Status(PySide6.QtCore.QObject):
 
     # Opens or closes a folder in the file explorer's tree.
     @PySide6.QtCore.Slot(str)
-    def toggle(self, path):
+    def toggle_folder(self, path):
         self._expanded ^= {pathlib.Path(path)}
         self.entries_changed.emit()
 
@@ -164,11 +164,11 @@ class Status(PySide6.QtCore.QObject):
 
     @PySide6.QtCore.Slot()
     def refresh(self):
-        def repository(folder):
+        def find_repository(folder):
             return next((place for place in (folder, *folder.parents) if (place / ".git").exists()), None)
 
         def ask_git():
-            def git_state(root):
+            def read_git_state(root):
                 states = (
                     ("rebase-merge", "REBASING"),
                     ("rebase-apply", "REBASING"),
@@ -182,7 +182,7 @@ class Status(PySide6.QtCore.QObject):
                     git = root / git.read_text(encoding="utf-8").removeprefix("gitdir:").strip()
                 return next((state for name, state in states if (git / name).exists()), "")
 
-            def git_summary(output, state):
+            def parse_git_summary(output, state):
                 branch = commit = ""
                 counts = dict.fromkeys(("=", "$", "!", "+", "?", "↑", "↓"), 0)
                 changes = {"Conflicts": [], "Staged": [], "Changes": [], "Untracked": []}
@@ -226,10 +226,12 @@ class Status(PySide6.QtCore.QObject):
 
             root = self._root
 
-            def done(output):
+            def finish(output):
                 self._git_running = False
                 if root == self._root:
-                    self._git, changes = (None, {}) if output is None else git_summary(output, git_state(root))
+                    self._git, changes = (
+                        (None, {}) if output is None else parse_git_summary(output, read_git_state(root))
+                    )
                     if changes != self._changes:
                         self._changes = changes
                         self.changes_changed.emit()
@@ -237,10 +239,10 @@ class Status(PySide6.QtCore.QObject):
 
             self._git_running = True
             command = ["git", "--no-optional-locks", "status", "--porcelain=v2", "--branch", "--show-stash", "-z"]
-            _run(command, self._folder, done, self)
+            _run(command, self._folder, finish, self)
 
         def ask_version(name, entry, where, command):
-            def version(output, pattern):
+            def parse_version(output, pattern):
                 if output is None:
                     return ""
                 try:
@@ -256,24 +258,24 @@ class Status(PySide6.QtCore.QObject):
             if command is None or key in self._asking or (asked and time.monotonic() - asked[0] < 3):
                 return
 
-            def done(output):
+            def finish(output):
                 self._asking.discard(key)
-                self._versions[key] = (time.monotonic(), version(output, entry.get("pattern")))
+                self._versions[key] = (time.monotonic(), parse_version(output, entry.get("pattern")))
                 self._publish()
 
             self._asking.add(key)
-            _run(command, where, done, self)
+            _run(command, where, finish, self)
 
         if self._remote is not None:
             self._publish()
             return
-        root = repository(self._folder)
+        root = find_repository(self._folder)
         if root != self._root:
             self._root = root
             self._git = None
             self._changes = {}
             self.changes_changed.emit()
-        self._found = terminal.toolchains.find(self._folder, root)
+        self._found = terminal.toolchains.find_toolchains(self._folder, root)
         if root is not None and not self._git_running:
             ask_git()
         for name, entry, where, command in self._found:
@@ -281,7 +283,7 @@ class Status(PySide6.QtCore.QObject):
         self._publish()
 
     def _publish(self):
-        def directory(folder, root, home):
+        def format_directory(folder, root, home):
             if root is not None:
                 parts = (root.name, *folder.relative_to(root).parts)
             elif folder.is_relative_to(home):
@@ -295,18 +297,24 @@ class Status(PySide6.QtCore.QObject):
         if self._remote is not None:
             host, folder, home = self._remote
             # Font Awesome's globe.
-            segments = [gui.status.segment("\uf0ac", host, "yellow")]
+            segments = [gui.status.make_segment("\uf0ac", host, "yellow")]
             if folder is not None:
-                segments.append(gui.status.segment("", directory(folder, None, home or folder), "cyan"))
+                segments.append(gui.status.make_segment("", format_directory(folder, None, home or folder), "cyan"))
             self._left.show(segments)
             return
-        segments = [gui.status.segment("", directory(self._folder, self._root, pathlib.Path.home()), "cyan", "files")]
+        segments = [
+            gui.status.make_segment(
+                "", format_directory(self._folder, self._root, pathlib.Path.home()), "cyan", "files"
+            )
+        ]
         if self._git is not None:
-            segments.append(gui.status.segment(*self._git, "purple", "git"))
+            segments.append(gui.status.make_segment(*self._git, "purple", "git"))
         for name, entry, where, command in self._found:
             version = self._versions.get((name, where), (0, ""))[1]
             action = f"program:{name}" if command else ""
-            segments.append(gui.status.segment(entry.get("symbol", ""), version, entry.get("style", "text"), action))
+            segments.append(
+                gui.status.make_segment(entry.get("symbol", ""), version, entry.get("style", "text"), action)
+            )
         self._left.show(segments)
 
 

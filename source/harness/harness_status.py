@@ -5,7 +5,7 @@ import shiboken6
 
 import gui.response_blocks
 import gui.status
-import harness.sessions
+import harness.saved_sessions
 import harness.subagents
 import harness.transcript
 
@@ -23,7 +23,7 @@ WARNING_ICON = ""
 
 
 # The harness's status bar: the session's state on the left, and the model on the right.
-class Status(PySide6.QtCore.QObject):
+class HarnessStatus(PySide6.QtCore.QObject):
     sessions_changed = PySide6.QtCore.Signal()
     left_changed = PySide6.QtCore.Signal()
     changes_changed = PySide6.QtCore.Signal()
@@ -52,26 +52,26 @@ class Status(PySide6.QtCore.QObject):
         self._show_left()
 
     def _show_left(self):
-        segments = [gui.status.segment("", "Sessions", "muted", "sessions")]
+        segments = [gui.status.make_segment("", "Sessions", "muted", "sessions")]
         # Codicons' globe while the agent can search the web, muted while the model picked can't.
         if self._session.search:
-            style = "blue" if self._session.choice.can_search() else "muted"
-            segments.append(gui.status.segment("\ueb01", "", style))
+            style = "blue" if self._session.choice.can_search else "muted"
+            segments.append(gui.status.make_segment("\ueb01", "", style))
         if self._session.outside:
-            segments.append(gui.status.segment(OUTSIDE_ICON, "", "yellow"))
+            segments.append(gui.status.make_segment(OUTSIDE_ICON, "", "yellow"))
         if self._commands.problem:
-            segments.append(gui.status.segment(WARNING_ICON, "Not sandboxed", "red", "sandbox"))
+            segments.append(gui.status.make_segment(WARNING_ICON, "Not sandboxed", "red", "sandbox"))
         elif self._commands.unsandboxed:
-            segments.append(gui.status.segment(WARNING_ICON, "", "red", "sandbox"))
+            segments.append(gui.status.make_segment(WARNING_ICON, "", "red", "sandbox"))
         # Added folders show as an icon, with a count when there's more than one, since clicking it lists them.
         if added := self._session.added:
             segments.append(
-                gui.status.segment(FOLDER_ICON, str(len(added)) if len(added) > 1 else "", "accent", "folders")
+                gui.status.make_segment(FOLDER_ICON, str(len(added)) if len(added) > 1 else "", "accent", "folders")
             )
         # The same for running commands.
         if running := self._commands.running:
             segments.append(
-                gui.status.segment(
+                gui.status.make_segment(
                     harness.transcript.TERMINAL_ICON, str(len(running)) if len(running) > 1 else "", "green", "commands"
                 )
             )
@@ -79,9 +79,9 @@ class Status(PySide6.QtCore.QObject):
         if working := self._subagents.working:
             count = str(len(working)) if len(working) > 1 else ""
             style = "yellow" if any(subagent.waiting for subagent in working) else "cyan"
-            segments.append(gui.status.segment(harness.transcript.SUBAGENT_ICON, count, style, "subagents"))
+            segments.append(gui.status.make_segment(harness.transcript.SUBAGENT_ICON, count, style, "subagents"))
         if self._git:
-            segments.append(gui.status.segment(GIT_ICON, self._git, "purple", "git"))
+            segments.append(gui.status.make_segment(GIT_ICON, self._git, "purple", "git"))
         self._left.show(segments)
         self.left_changed.emit()
         self.running_changed.emit()
@@ -171,7 +171,7 @@ class Status(PySide6.QtCore.QObject):
     # in the input as an @ include. git gives paths from the repository's root, which may be above the workspace.
     @PySide6.QtCore.Property(list, notify=changes_changed)
     def changes(self):
-        row = gui.status.row
+        row = gui.status.make_row
         styles = {"Conflicts": "red", "Staged": "green", "Changes": "yellow", "Untracked": "muted"}
         paths = self._session.changed_files
         rows = []
@@ -188,8 +188,8 @@ class Status(PySide6.QtCore.QObject):
 
     # Opens the session's changes to review and stage, as /git does.
     @PySide6.QtCore.Slot()
-    def review(self):
-        self._session.command("git", "")
+    def review_changes(self):
+        self._session.run_command("git", "")
 
     @PySide6.QtCore.Property(list, notify=left_changed)
     def sandbox(self):
@@ -202,15 +202,15 @@ class Status(PySide6.QtCore.QObject):
             )
         else:
             text = "Commands run in a sandbox."
-        return [gui.status.row("note", text)]
+        return [gui.status.make_row("note", text)]
 
     # The added folders, each with a button that removes it.
     @PySide6.QtCore.Property(list, notify=left_changed)
     def folders(self):
         return [
-            gui.status.row(
+            gui.status.make_row(
                 "item",
-                harness.sessions.shown(folder),
+                harness.saved_sessions.describe_folder(folder),
                 FOLDER_ICON,
                 "accent",
                 target=str(folder),
@@ -225,15 +225,15 @@ class Status(PySide6.QtCore.QObject):
     def commands(self):
         running = self._commands.running
         if not running:
-            return [gui.status.row("note", "No command is running.", style="muted")]
+            return [gui.status.make_row("note", "No command is running.", style="muted")]
         kill = {"name": "kill", "icon": "\uead7", "tip": "Kill"}
         rows = []
         for run in running:
             step = run.step
             typed = " ".join(step["arguments"]["command"].split())
             name = step.get("label") or (typed if len(typed) <= 60 else typed[:59] + "…")
-            took = gui.response_blocks.duration(time.monotonic() - run.started)
-            row = gui.status.row(
+            took = gui.response_blocks.format_duration(time.monotonic() - run.started)
+            row = gui.status.make_row(
                 "item", name, harness.transcript.TERMINAL_ICON, "green", target=step["id"], buttons=[kill], detail=took
             )
             rows.append(row)
@@ -245,16 +245,16 @@ class Status(PySide6.QtCore.QObject):
     def subagents(self):
         working = self._subagents.working
         if not working:
-            return [gui.status.row("note", "No subagent is working.", style="muted")]
+            return [gui.status.make_row("note", "No subagent is working.", style="muted")]
         stop = {"name": "stop_subagent", "icon": "\uead7", "tip": "Stop"}
         rows = []
         for subagent in working:
             text = f"{subagent.name} (waiting for you)" if subagent.waiting else subagent.name
             style = "yellow" if subagent.waiting else "cyan"
             target = subagent.target.toString()
-            took = gui.response_blocks.duration(time.monotonic() - subagent.asked)
-            detail = f"{took} · {gui.status.count(subagent.tokens)} tokens"
-            row = gui.status.row(
+            took = gui.response_blocks.format_duration(time.monotonic() - subagent.asked)
+            detail = f"{took} · {gui.status.format_count(subagent.tokens)} tokens"
+            row = gui.status.make_row(
                 "item", text, harness.transcript.SUBAGENT_ICON, style, target=target, buttons=[stop], detail=detail
             )
             rows.append(row)
@@ -263,15 +263,15 @@ class Status(PySide6.QtCore.QObject):
     # The commands' list is opening, so the assistant names those running.
     @PySide6.QtCore.Slot()
     def name_commands(self):
-        self._commands.name()
+        self._commands.name_running()
 
     @PySide6.QtCore.Property(list, notify=sessions_changed)
     def sessions(self):
-        return self.find("")
+        return self.find_sessions("")
 
     @PySide6.QtCore.Slot(str, result=list)
-    def find(self, query):
-        return self._sessions.find(self._session.key, query, self._session.target.toString())
+    def find_sessions(self, query):
+        return self._sessions.find_sessions(self._session.key, query, self._session.target.toString())
 
     @PySide6.QtCore.Slot(str, str)
     def act(self, name, target):

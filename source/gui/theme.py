@@ -12,8 +12,8 @@ FOLDERS = (places.CONFIG / "themes", pathlib.Path(__file__).parent / "themes")
 DEFAULT = "penumbra"
 
 
-def load(name):
-    def find(name, seen):
+def load_theme(name):
+    def find_file(name, seen):
         for folder in FOLDERS:
             path = folder / f"{name}.toml"
             if path.is_file() and path not in seen:
@@ -24,11 +24,11 @@ def load(name):
     seen = set()
     name = name or DEFAULT
     while True:
-        path = find(name, seen)
+        path = find_file(name, seen)
         if path is None:
             if name == DEFAULT:
                 break
-            problem = "inherits from itself" if find(name, set()) else "doesn't exist"
+            problem = "inherits from itself" if find_file(name, set()) else "doesn't exist"
             print(f"The theme {name!r} {problem}, so {DEFAULT!r} is used in its place.", file=sys.stderr)
             name = DEFAULT
             continue
@@ -42,37 +42,37 @@ def load(name):
     return colors
 
 
-def _color(key, changed):
+def _make_color(key, changed):
     def get(self):
-        return self.color(key)
+        return self.get_color(key)
 
     return PySide6.QtCore.Property(PySide6.QtGui.QColor, get, notify=changed)
 
 
 class Theme(PySide6.QtCore.QObject):
     changed = PySide6.QtCore.Signal()
-    base = _color("base", changed)
-    chrome = _color("chrome", changed)
-    surface = _color("surface", changed)
-    border = _color("border", changed)
-    text = _color("text", changed)
-    muted = _color("muted", changed)
-    accent = _color("accent", changed)
-    accent2 = _color("accent2", changed)
-    accent3 = _color("accent3", changed)
-    black = _color("black", changed)
-    red = _color("red", changed)
-    green = _color("green", changed)
-    yellow = _color("yellow", changed)
-    blue = _color("blue", changed)
-    purple = _color("purple", changed)
-    cyan = _color("cyan", changed)
-    white = _color("white", changed)
+    base = _make_color("base", changed)
+    chrome = _make_color("chrome", changed)
+    surface = _make_color("surface", changed)
+    border = _make_color("border", changed)
+    text = _make_color("text", changed)
+    muted = _make_color("muted", changed)
+    accent = _make_color("accent", changed)
+    accent2 = _make_color("accent2", changed)
+    accent3 = _make_color("accent3", changed)
+    black = _make_color("black", changed)
+    red = _make_color("red", changed)
+    green = _make_color("green", changed)
+    yellow = _make_color("yellow", changed)
+    blue = _make_color("blue", changed)
+    purple = _make_color("purple", changed)
+    cyan = _make_color("cyan", changed)
+    white = _make_color("white", changed)
 
     def __init__(self, settings, parent=None):
         super().__init__(parent)
         self._settings = settings
-        self._colors = load(settings.get("theme"))
+        self._colors = load_theme(settings.get("theme"))
 
     @PySide6.QtCore.Property(str, notify=changed)
     def name(self):
@@ -85,15 +85,16 @@ class Theme(PySide6.QtCore.QObject):
     @PySide6.QtCore.Slot(str)
     def choose(self, name):
         self._settings.set("theme", name)
-        self._colors = load(name)
+        self._colors = load_theme(name)
         self.changed.emit()
 
     @PySide6.QtCore.Slot(str, result=PySide6.QtGui.QColor)
-    def color(self, name):
+    def get_color(self, name):
         if name in ANSI_NAMES:
             return PySide6.QtGui.QColor(self._colors["ansi"][ANSI_NAMES.index(name)])
         value = self._colors.get(name)
         return PySide6.QtGui.QColor(value if isinstance(value, str) else name)
 
+    @property
     def ansi(self):
         return [PySide6.QtGui.QColor(value) for value in self._colors["ansi"]]

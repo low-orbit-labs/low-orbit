@@ -10,14 +10,14 @@ StatusPopup {
         const row = (kind, text, extra) => Object.assign(
             { kind: kind, text: text, icon: "", style: "", chosen: false, current: false }, extra);
         const rows = [];
-        for (const provider of Speech.listing) {
+        for (const provider of InputSpeech.listing) {
             rows.push(row("heading", provider.name));
-            rows.push(row("item", provider.model, { chosen: provider.id === Speech.chosen, provider: provider.id }));
+            rows.push(row("item", provider.model, { chosen: provider.id === InputSpeech.chosen, provider: provider.id }));
         }
         return rows;
     }
     onPicked: row => {
-        Speech.choose(row.provider);
+        InputSpeech.choose(row.provider);
         picker.close();
     }
 }

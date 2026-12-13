@@ -76,9 +76,9 @@ PUNCTUATION = set("();<>|&")
 
 # Whether a command line runs only commands that read. Each must be in CLEARED, without the options that would make it
 # do more, and nothing may be written except to /dev/null.
-def cleared(command):
+def is_cleared(command):
     # The characters the shell reads as more than text: unquoted ones, and $ in double quotes.
-    def live():
+    def find_live():
         found, quote, escaped = [], "", False
         for char in command:
             if escaped:
@@ -94,7 +94,7 @@ def cleared(command):
         return found
 
     # Each joined command's words, or None when the commands can't be told apart or something is written to a file.
-    def split():
+    def split_commands():
         lexer = shlex.shlex(command, posix=True, punctuation_chars=True)
         lexer.whitespace_split = True
         lexer.commenters = ""
@@ -122,9 +122,9 @@ def cleared(command):
         return commands
 
     # Whether a command, given as its words, is cleared.
-    def reads(words):
+    def is_reading(words):
         # Whether a word gives an option. Long options may be shortened, and short ones given together.
-        def gives(word, option):
+        def matches_option(word, option):
             if option.startswith("--"):
                 spelled = word[2:].partition("=")[0]
                 return word.startswith("--") and bool(spelled) and option[2:].startswith(spelled)
@@ -150,11 +150,11 @@ def cleared(command):
             )
         if name == "uniq":
             return all(word.startswith("-") for word in given)
-        return not any(gives(word, option) for word in given for option in CLEARED[name])
+        return not any(matches_option(word, option) for word in given for option in CLEARED[name])
 
     # Substitutions, and anything longer than one line, are never cleared.
     if not isinstance(command, str) or "\n" in command or re.search(r"\$[({\[]|`", command):
         return False
-    risky = bool(set(live()) & set("$*?[{^#"))
-    commands = split()
-    return commands is not None and any(commands) and all(reads(words) for words in commands if words)
+    risky = bool(set(find_live()) & set("$*?[{^#"))
+    commands = split_commands()
+    return commands is not None and any(commands) and all(is_reading(words) for words in commands if words)

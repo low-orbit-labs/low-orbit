@@ -1,7 +1,7 @@
 import PySide6.QtCore
 import PySide6.QtGui
 
-import harness.files
+import harness.workspace_files
 
 TOOL = {
     "name": "make_artifact",
@@ -21,15 +21,15 @@ TOOL = {
 }
 
 
-# Returns a result like harness.tools.run's, and the artifact's path. Its changed is None, since an artifact isn't
+# Returns a result like harness.tools.run_tool's, and the artifact's path. Its changed is None, since an artifact isn't
 # part of the work.
-def run(folder, arguments):
+def run_tool(folder, arguments):
     name, content = arguments.get("name"), arguments.get("content")
     if not isinstance(name, str) or not isinstance(content, str):
-        raise harness.files.ToolError("It needs name and content, as text.")
+        raise harness.workspace_files.ToolError("It needs name and content, as text.")
     name = name.strip().removesuffix(".html")
     if not name or name.startswith(".") or "/" in name or "\0" in name or len(name) > 100:
-        raise harness.files.ToolError(
+        raise harness.workspace_files.ToolError(
             f"{name!r} isn't an artifact's name. Use a few words in lowercase, joined by dashes."
         )
     path = folder / f"{name}.html"
@@ -37,6 +37,6 @@ def run(folder, arguments):
         folder.mkdir(parents=True, exist_ok=True)
         path.write_text(content, encoding="utf-8")
     except OSError as error:
-        raise harness.files.ToolError(f"Couldn't make it: {error.strerror}.") from None
+        raise harness.workspace_files.ToolError(f"Couldn't make it: {error.strerror}.") from None
     PySide6.QtGui.QDesktopServices.openUrl(PySide6.QtCore.QUrl.fromLocalFile(str(path)))
     return {"content": f"Made {path}, and opened it in the user's browser.", "changed": None}, path

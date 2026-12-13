@@ -3,11 +3,9 @@ import QtQuick.Layouts
 import gui
 import chat
 
-// Shown once every tab is closed. It offers a new chat, an incognito one, or a saved one, the pinned first, each with
-// buttons to pin and delete it. New Chat has the keyboard focus at first, and the arrows reach the rest.
+// Page when there is not an open chat
 Item {
     id: start
-    // An empty target opens a new chat, and "incognito:" an incognito one.
     signal newTab(url target)
     onVisibleChanged: if (visible) newChat.forceActiveFocus()
     Component.onCompleted: Qt.callLater(() => { if (visible) newChat.forceActiveFocus() })
@@ -17,7 +15,7 @@ Item {
         width: Math.min(420, parent.width - 32)
         spacing: 16
 
-        // Codicons' add, and eye-closed for a chat that's never saved. Both buttons are as wide as the wider one.
+        // Buttons to open a normal chat or incognito chat
         RowLayout {
             Layout.alignment: Qt.AlignHCenter
             spacing: 16
@@ -43,14 +41,15 @@ Item {
             }
         }
 
+        // Chat history
         Rectangle {
             Layout.fillWidth: true
             Layout.preferredHeight: savedColumn.implicitHeight + 8
-            visible: Chats.rows.length > 0
+            visible: SavedChats.rows.length > 0
             color: Theme.surface
             radius: 12
 
-            // Typing finds chats by what's in them, and Enter opens the first found.
+            // Search chats
             ColumnLayout {
                 id: savedColumn
                 anchors.fill: parent
@@ -69,16 +68,17 @@ Item {
                     }
                 }
 
+                // Chats
                 RowList {
                     id: saved
                     above: search
                     rows: {
                         // Read so this binding updates when the chats change, like when one is deleted.
-                        Chats.rows;
-                        return Chats.find(search.text);
+                        SavedChats.rows;
+                        return SavedChats.find_chats(search.text);
                     }
-                    onPicked: row => row.action ? Chats.act(row.action, "") : start.newTab(row.target)
-                    onActed: (row, name) => Chats.act(name, row.target)
+                    onPicked: row => row.action ? SavedChats.act(row.action, "") : start.newTab(row.target)
+                    onActed: (row, name) => SavedChats.act(name, row.target)
                 }
             }
         }

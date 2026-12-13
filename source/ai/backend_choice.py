@@ -7,7 +7,7 @@ import ai.llm
 
 # A model picked from the providers that are set up, and its effort. An app's default is kept in the settings under
 # key. A tab's choice follows its base until a model is picked in the tab.
-class Choice(PySide6.QtCore.QObject):
+class BackendChoice(PySide6.QtCore.QObject):
     changed = PySide6.QtCore.Signal()
 
     def __init__(self, accounts, key="", fallback=None, base=None, settings=None, parent=None):
@@ -45,13 +45,13 @@ class Choice(PySide6.QtCore.QObject):
 
     @PySide6.QtCore.Property(list, notify=changed)
     def efforts(self):
-        info = self._info()
+        info = self._info
         return info["efforts"] if info else []
 
     # The model and the effort it's sent, as the status bar words them.
     @PySide6.QtCore.Property(str, notify=changed)
     def summary(self):
-        effort = self.effort_used()
+        effort = self.effort_used
         return f"{self.model} · {effort}" if effort else self.model
 
     @PySide6.QtCore.Slot(str, str)
@@ -64,7 +64,7 @@ class Choice(PySide6.QtCore.QObject):
 
     # Chooses the model whose id or name is words, the current provider's first, or else the only model with every
     # word in it. /model uses this. Returns whether it found one.
-    def pick(self, words):
+    def pick_model(self, words):
         wanted = words.casefold()
         models = [
             (provider["id"], model["id"], model["name"])
@@ -102,43 +102,47 @@ class Choice(PySide6.QtCore.QObject):
                 self._picked[name] = value
         self.changed.emit()
 
+    @property
     def effort_used(self):
         effort = self.effort
-        info = self._info()
+        info = self._info
         if effort == "default" or (info is not None and effort not in info["efforts"]):
             return ""
         return effort
 
     # Whether the model can search the web: not a custom server's, nor an Anthropic one that says it can't.
+    @property
     def can_search(self):
-        info = self._info()
+        info = self._info
         return self.provider != "custom" and (info is None or info["search"])
 
     # How many tokens the model takes in, if its provider says.
+    @property
     def context(self):
-        info = self._info()
+        info = self._info
         return info.get("context") if info else None
 
-    def prepare(self, thinking=True):
+    def prepare_request(self, thinking=True):
         accounts = self._accounts
         provider = self.provider
         client = accounts.connect(provider)
         if not self.model:
             raise ai.llm.AIError("No model is picked. Pick one from the model in the status bar.")
-        effort, info = self.effort_used(), self._info()
+        effort, info = self.effort_used, self._info
         # Without thinking, the model gets the lowest effort it takes and no adaptive thinking.
         if not thinking:
             efforts = [level for level in (info["efforts"] if info else []) if level != "default"]
             effort = efforts[0] if efforts else None
             info = info and info | {"adaptive": False}
         source = ai.backends.router.SOURCES[provider]
-        return ai.backends.exchange.Request(provider, source, client, self.model, effort, info)
+        return ai.backends.exchange.ModelRequest(provider, source, client, self.model, effort, info)
 
     def _read(self, name, settings=None):
         if self._base is not None:
             return self._picked.get(name) or self._base._read(name, self._settings)
         return (settings or self._accounts.settings).get(f"{self._key}.{name}")
 
+    @property
     def _info(self):
         return next(
             (entry for entry in self._accounts.models.get(self.provider, []) if entry["id"] == self.model), None

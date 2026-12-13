@@ -13,12 +13,12 @@ class Session(PySide6.QtCore.QObject):
 
 
 # Like the harness, this makes a session only when the tab has a target.
-def new_session(target, parent):
+def make_session(target, parent):
     return Session(target, parent) if not target.isEmpty() else None
 
 
 def test_a_tab_without_a_target_is_the_start_page(qtbot):
-    tabs = gui.tabs.Tabs(new_session)
+    tabs = gui.tabs.Tabs(make_session)
     assert tabs.sessions == []
     row = tabs.add(0, PySide6.QtCore.QUrl())
     assert tabs.sessions[row].kind == "start" and tabs.sessions[row].name == "New tab"
@@ -46,19 +46,19 @@ def test_what_ends_in_another_tab_sounds_and_stays_on_it(qtbot):
     tabs = gui.tabs.Tabs(lambda target, parent: Working(target, parent), sounds=sounds)
     first, second = (tabs.sessions[tabs.add(row, PySide6.QtCore.QUrl(f"file:///{row}"))] for row in range(2))
 
-    def unseen():
+    def get_unseen():
         return [tabs.data(tabs.index(row), tabs.UNSEEN) for row in range(2)]
 
     tabs.show(1)
     first.finished.emit(0)
-    assert sounds.played == ["done"] and unseen() == [0, -1]
+    assert sounds.played == ["done"] and get_unseen() == [0, -1]
     # A failure stays marked even if a later command succeeds. A failure in the shown tab sounds too.
     first.finished.emit(2)
     first.finished.emit(0)
     second.finished.emit(1)
-    assert sounds.played == ["done", "failed", "done", "failed"] and unseen() == [2, -1]
+    assert sounds.played == ["done", "failed", "done", "failed"] and get_unseen() == [2, -1]
     tabs.show(0)
-    assert unseen() == [-1, -1]
+    assert get_unseen() == [-1, -1]
     # A closed tab's session no longer sounds.
     tabs.close(1)
     second.finished.emit(1)

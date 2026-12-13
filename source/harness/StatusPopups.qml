@@ -27,7 +27,7 @@ Item {
                 return [];
             // Read so the rows update when the sessions change, like when one is deleted.
             bar.status.sessions;
-            return bar.status.find(sessionList.query);
+            return bar.status.find_sessions(sessionList.query);
         }
         onPicked: row => {
             if (row.action) {
@@ -85,7 +85,7 @@ Item {
         onPicked: row => {
             changes.close();
             if (row.review)
-                bar.status.review();
+                bar.status.review_changes();
             else
                 bar.insertText(row.insert);
         }

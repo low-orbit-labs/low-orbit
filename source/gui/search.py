@@ -5,22 +5,22 @@ import PySide6.QtCore
 import PySide6.QtGui
 import PySide6.QtQuick
 
-import gui.font
+import gui.fonts
 import gui.markdown
 
 
 # Yields the (start, end) of each match of the query, ignoring case. Positions are in UTF-16 units, as Qt counts them,
 # so a character past the first 65,536, like some Nerd Font icons, counts as two.
-def spans(query, text):
-    def units(part):
+def find_spans(query, text):
+    def count_units(part):
         return len(part.encode("utf-16-le")) // 2
 
     end = 0
     position = 0
     for match in re.finditer(re.escape(query), text, re.IGNORECASE):
-        position += units(text[end : match.start()])
+        position += count_units(text[end : match.start()])
         start = position
-        position += units(match.group())
+        position += count_units(match.group())
         end = match.end()
         yield start, position
 
@@ -50,10 +50,10 @@ class Search(PySide6.QtCore.QObject):
 
     def _set_blocks(self, blocks):
         self._blocks = blocks
-        blocks.rowsInserted.connect(lambda *_: self._find(moved=False))
-        blocks.dataChanged.connect(lambda *_: self._find(moved=False))
-        blocks.modelReset.connect(lambda: self._find(moved=False))
-        self._find(moved=False)
+        blocks.rowsInserted.connect(lambda *_: self._find_matches(moved=False))
+        blocks.dataChanged.connect(lambda *_: self._find_matches(moved=False))
+        blocks.modelReset.connect(lambda: self._find_matches(moved=False))
+        self._find_matches(moved=False)
 
     blocks = PySide6.QtCore.Property(PySide6.QtCore.QObject, _get_blocks, _set_blocks)
 
@@ -68,7 +68,7 @@ class Search(PySide6.QtCore.QObject):
             if not query:
                 self._plain.clear()
             self.query_changed.emit()
-            self._find(moved=True)
+            self._find_matches(moved=True)
 
     @PySide6.QtCore.Property(int, notify=changed)
     def count(self):
@@ -98,8 +98,8 @@ class Search(PySide6.QtCore.QObject):
             self.changed.emit()
             self.moved.emit()
 
-    def _find(self, moved):
-        def plain(row, field, text):
+    def _find_matches(self, moved):
+        def make_plain(row, field, text):
             if field != "output":
                 return text
             source, converted = self._plain.get((row, field), (None, ""))
@@ -117,8 +117,8 @@ class Search(PySide6.QtCore.QObject):
             for row in range(self._blocks.rowCount()):
                 index = self._blocks.index(row)
                 for place, field in enumerate(FIELDS):
-                    text = plain(row, field, index.data(roles[field]))
-                    matches.extend((row, place, start) for start, _ in spans(self._query, text))
+                    text = make_plain(row, field, index.data(roles[field]))
+                    matches.extend((row, place, start) for start, _ in find_spans(self._query, text))
         # The current match stays current as the query or blocks change. If it's gone, the nearest match before it
         # takes over. At first it's the last match, since the newest blocks are at the bottom.
         index = bisect.bisect_right(matches, current) - 1 if current else -1
@@ -132,7 +132,7 @@ class Search(PySide6.QtCore.QObject):
             self.moved.emit()
 
 
-def _highlight_setting(name, kind):
+def _make_highlight_setting(name, kind):
     attribute = "_" + name
 
     def get(self):
@@ -148,7 +148,7 @@ def _highlight_setting(name, kind):
 
 # Marks a search's matches in a block's text, the current match more strongly. A document takes only one highlighter,
 # so this one also colors a block's Markdown, like a chat message's, under the marks.
-class Highlighter(PySide6.QtGui.QSyntaxHighlighter):
+class SearchHighlighter(PySide6.QtGui.QSyntaxHighlighter):
     def __init__(self, parent=None):
         super().__init__(parent)
         self._text_document = None
@@ -170,15 +170,15 @@ class Highlighter(PySide6.QtGui.QSyntaxHighlighter):
         self.setDocument(document.textDocument())
 
     text_document = PySide6.QtCore.Property(PySide6.QtQuick.QQuickTextDocument, _get_text_document, _set_text_document)
-    query = _highlight_setting("query", str)
+    query = _make_highlight_setting("query", str)
     # Where the current match starts, or -1 if it's in another block.
-    current = _highlight_setting("current", int)
-    color = _highlight_setting("color", PySide6.QtGui.QColor)
-    current_color = _highlight_setting("current_color", PySide6.QtGui.QColor)
-    current_text_color = _highlight_setting("current_text_color", PySide6.QtGui.QColor)
-    markdown = _highlight_setting("markdown", bool)
+    current = _make_highlight_setting("current", int)
+    color = _make_highlight_setting("color", PySide6.QtGui.QColor)
+    current_color = _make_highlight_setting("current_color", PySide6.QtGui.QColor)
+    current_text_color = _make_highlight_setting("current_text_color", PySide6.QtGui.QColor)
+    markdown = _make_highlight_setting("markdown", bool)
     # The font for code in the Markdown.
-    code_font = _highlight_setting("code_font", PySide6.QtGui.QFont)
+    code_font = _make_highlight_setting("code_font", PySide6.QtGui.QFont)
 
     def _get_theme(self):
         return self._theme
@@ -196,8 +196,8 @@ class Highlighter(PySide6.QtGui.QSyntaxHighlighter):
     def highlightBlock(self, text):
         if self._markdown and self._theme is not None:
             document = self.document().toPlainText()
-            code = gui.font.char_format(self._code_font)
-            for start, length, form in self._styles.formats(document, self.currentBlock(), self._theme, code):
+            code = gui.fonts.make_char_format(self._code_font)
+            for start, length, form in self._styles.make_formats(document, self.currentBlock(), self._theme, code):
                 self.setFormat(start, length, form)
         if not self._query:
             return
@@ -207,7 +207,7 @@ class Highlighter(PySide6.QtGui.QSyntaxHighlighter):
         current.setBackground(self._current_color)
         current.setForeground(self._current_text_color)
         position = self.currentBlock().position()
-        for start, end in spans(self._query, text):
+        for start, end in find_spans(self._query, text):
             mark = current if position + start == self._current else other
             # One character at a time, since the Markdown format under a match can change partway, like where bold ends.
             for at in range(start, end):

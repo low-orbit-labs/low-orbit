@@ -77,7 +77,7 @@ class Keybindings(PySide6.QtCore.QObject):
     # keys. In the app's own table a default is written out, or the shared binding would show through.
     @PySide6.QtCore.Slot(str, str)
     def bind(self, action, keys):
-        own = self._settings.overridden(f"keys.{action}")
+        own = self._settings.is_overridden(f"keys.{action}")
         for other, current in self.keys.items():
             if keys and other != action and current == keys:
                 self._settings.set(f"keys.{other}", "", own=own)
@@ -86,7 +86,7 @@ class Keybindings(PySide6.QtCore.QObject):
         self.changed.emit()
 
     @PySide6.QtCore.Slot(int, int, result=str)
-    def name(self, key, modifiers):
+    def describe_key(self, key, modifiers):
         Key = PySide6.QtCore.Qt.Key
         alone = (
             Key.Key_Control,

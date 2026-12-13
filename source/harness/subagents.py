@@ -41,7 +41,7 @@ class Subagents(PySide6.QtCore.QObject):
         return any(not step.get("ended") for step in self._tasks.values())
 
     # The subagent that a step's call started, if it's still working, or None.
-    def working_on(self, step):
+    def find_working_on(self, step):
         key = step.get("subagent")
         return self._subagents[key] if key in self._subagents and not step.get("ended") else None
 
@@ -78,9 +78,9 @@ class Subagents(PySide6.QtCore.QObject):
         if step.get("ended") or not subagent.settled:
             return
         step["ended"] = True
-        self._merge(step, subagent)
-        reply = subagent.last_output()
-        content = reply or subagent.last_error() or "The subagent gave no reply."
+        self._merge_changes(step, subagent)
+        reply = subagent.last_output
+        content = reply or subagent.last_error or "The subagent gave no reply."
         step["reply"] = content
         step["code"] = 1 if code and not reply else 0
         self.ended.emit(step)
@@ -88,13 +88,13 @@ class Subagents(PySide6.QtCore.QObject):
         name = step["arguments"]["description"]
         self.told.emit(
             f"(Background) The subagent {name} is done; its reply is attached.",
-            [harness.transcript.text_file(f"{name} (reply)", content)],
+            [harness.transcript.make_text_file(f"{name} (reply)", content)],
         )
 
-    def _merge(self, step, subagent):
+    def _merge_changes(self, step, subagent):
         turn = self._turns.pop(step["subagent"])
-        for path, change in subagent.changes().items():
-            harness.transcript.changed(turn, path, change["before"], change.get("after"))
+        for path, change in subagent.collect_changes().items():
+            harness.transcript.record_change(turn, path, change["before"], change.get("after"))
 
     def _remove(self, key):
         subagent = self._subagents.pop(key)
@@ -106,11 +106,11 @@ class Subagents(PySide6.QtCore.QObject):
     # Stops the subagent that a step's call started, if it's still working, without telling the agent, as when the
     # agent's turn is dropped. What the subagent changed so far counts as the turn's changes.
     def drop(self, step):
-        if self.working_on(step) is not None:
+        if self.find_working_on(step) is not None:
             step["ended"] = True
             key = step["subagent"]
             del self._tasks[key]
-            self._merge(step, self._remove(key))
+            self._merge_changes(step, self._remove(key))
             self.changed.emit()
 
     # Stops them all and closes their transcripts, as when the tab closes.

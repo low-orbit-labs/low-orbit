@@ -25,7 +25,7 @@ def start(program, folder):
 
 
 # A setting's program as its full path when it's a bare name found on PATH, like code. Otherwise as it's set.
-def resolved(program):
+def resolve_program(program):
     if program and pathlib.Path(program).name == program:
         return shutil.which(program) or program
     return program
@@ -43,8 +43,12 @@ class Apps(PySide6.QtCore.QObject):
     # The shell the settings name, if there's an integration for it. Otherwise zsh, or on Windows Git's bash.
     @PySide6.QtCore.Property(str, notify=changed)
     def shell(self):
-        program = resolved(str(self._settings.get("shell", "")))
-        return program if shell.shell.kind(program) in terminal.shells.KINDS else resolved(shell.shell.default())
+        program = resolve_program(str(self._settings.get("shell", "")))
+        return (
+            program
+            if shell.shell.get_kind(program) in terminal.shells.KINDS
+            else resolve_program(shell.shell.find_default())
+        )
 
     @PySide6.QtCore.Property(list, notify=changed)
     def shells(self):
@@ -52,8 +56,8 @@ class Apps(PySide6.QtCore.QObject):
         # On Windows, the bash on PATH may be the one that starts Linux, so Git's is offered instead.
         if sys.platform == "win32":
             found = [
-                resolved(shell.shell.default()),
-                *(path for path in found if shell.shell.kind(path or "") != "bash"),
+                resolve_program(shell.shell.find_default()),
+                *(path for path in found if shell.shell.get_kind(path or "") != "bash"),
             ]
         choices = [{"id": path, "name": f"{pathlib.Path(path).name} — {path}"} for path in found if path]
         if self.shell not in [choice["id"] for choice in choices]:
@@ -62,13 +66,13 @@ class Apps(PySide6.QtCore.QObject):
 
     @PySide6.QtCore.Slot(str)
     def set_shell(self, program):
-        if shell.shell.kind(program) in terminal.shells.KINDS:
+        if shell.shell.get_kind(program) in terminal.shells.KINDS:
             self._settings.set("shell", program)
         self.changed.emit()
 
     @PySide6.QtCore.Property(str, notify=changed)
     def editor(self):
-        return resolved(str(self._settings.get("editor", "")))
+        return resolve_program(str(self._settings.get("editor", "")))
 
     # The choices on the Settings page: the editors found installed, plus the one set if it isn't among them.
     @PySide6.QtCore.Property(list, notify=changed)
@@ -89,7 +93,7 @@ class Apps(PySide6.QtCore.QObject):
     @PySide6.QtCore.Property(str, notify=changed)
     def harness(self):
         harness = str(self._settings.get("harness_app", ""))
-        return "" if harness == "low-orbit" else resolved(harness)
+        return "" if harness == "low-orbit" else resolve_program(harness)
 
     @property
     def harness_name(self):
@@ -113,7 +117,7 @@ class Apps(PySide6.QtCore.QObject):
 
     # A program picked in a file dialog, as its path.
     @PySide6.QtCore.Slot(PySide6.QtCore.QUrl, result=str)
-    def path(self, url):
+    def get_path(self, url):
         return url.toLocalFile()
 
     def open_editor(self, path):

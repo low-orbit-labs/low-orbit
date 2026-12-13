@@ -96,7 +96,7 @@ FILES = {
 # Downloads the groups' files that are missing from source or don't match their hash, and returns where each file is,
 # keyed as in FILES.
 def fetch(groups):
-    def hashed(path):
+    def hash_file(path):
         with path.open("rb") as file:
             return hashlib.file_digest(file, "sha256").hexdigest()
 
@@ -106,7 +106,7 @@ def fetch(groups):
     for group in groups:
         for target, (url, digest, *member) in FILES[group].items():
             path = SOURCE / target
-            if not path.exists() or hashed(path) != digest:
+            if not path.exists() or hash_file(path) != digest:
                 path.parent.mkdir(parents=True, exist_ok=True)
                 partial = path.with_name(path.name + ".part")
                 if not member:
@@ -118,7 +118,7 @@ def fetch(groups):
                         zips[url] = urllib.request.urlretrieve(url)[0]
                     with zipfile.ZipFile(zips[url]) as archive:
                         partial.write_bytes(archive.read(member[0]))
-                if hashed(partial) != digest:
+                if hash_file(partial) != digest:
                     partial.unlink()
                     sys.exit(f"{url} isn't the file expected: its SHA-256 differs.")
                 partial.replace(path)

@@ -6,13 +6,13 @@ TextArea {
     property string mode
     // Gives earlier entries for Up and Down; see history.py.
     property var history
-    // Completes on Tab and offers a lone completion as ghost text; see commands.py's Completion.
+    // Completes on Tab and offers a lone completion as ghost text; see meta_commands.py's MetaCommandCompletion.
     property var completion
     // Takes a paste that isn't text, like an image in the chat, and returns whether it did. Text is pasted as usual.
     property var takePaste: null
     // The theme's name for the mode's color. The harness gives each of its modes one. Empty means accent2.
     property string modeStyle: ""
-    readonly property color modeColor: modeStyle !== "" ? Theme[modeStyle] ?? Theme.color(modeStyle) : Theme.accent2
+    readonly property color modeColor: modeStyle !== "" ? Theme[modeStyle] ?? Theme.get_color(modeStyle) : Theme.accent2
     // Outlined red while it holds a meta-command that couldn't be done, until it's changed.
     property bool rejected: false
     // Edits, like delete line, as {keys: action}, from the Keybindings page. Kept here so a key press doesn't read the
@@ -177,9 +177,9 @@ TextArea {
     onTextChanged: {
         input.rejected = false;
         if (input.completion)
-            input.completion.changed(input.text, input.cursorPosition);
+            input.completion.on_input_changed(input.text, input.cursorPosition);
     }
-    onCursorPositionChanged: if (input.completion) input.completion.changed(input.text, input.cursorPosition)
+    onCursorPositionChanged: if (input.completion) input.completion.on_input_changed(input.text, input.cursorPosition)
 
     Connections {
         target: input.completion ?? null
@@ -217,11 +217,11 @@ TextArea {
     }
 
     // Up and Down only recall from the edge lines, so they still move the cursor inside a multi-line entry.
-    function atFirstLine() {
+    function isAtFirstLine() {
         return input.cursorRectangle.y === input.positionToRectangle(0).y;
     }
 
-    function atLastLine() {
+    function isAtLastLine() {
         return input.cursorRectangle.y === input.positionToRectangle(input.length).y;
     }
 
@@ -242,7 +242,7 @@ TextArea {
         const tab = event.key === Qt.Key_Tab && !(event.modifiers & Qt.ShiftModifier);
         // Like zsh, Tab with only whitespace before it on its line indents, by four spaces, instead of completing.
         const indent = tab && /^\s*$/.test(input.getText(0, input.selectionStart).split("\n").pop());
-        const edit = input.edits[Keybindings.name(event.key, event.modifiers)];
+        const edit = input.edits[Keybindings.describe_key(event.key, event.modifiers)];
         if (edit) {
             input.edit(edit);
             event.accepted = true;
@@ -264,7 +264,7 @@ TextArea {
             input.completion.dismiss();
             event.accepted = true;
         } else if (tab && input.completion) {
-            input.completion.tab();
+            input.completion.on_tab_pressed();
             event.accepted = true;
         } else if (enter && !(event.modifiers & Qt.ShiftModifier)) {
             if (input.holdEnter)
@@ -283,11 +283,11 @@ TextArea {
             else
                 input.escaped();
             event.accepted = true;
-        } else if (event.key === Qt.Key_Up && event.modifiers === Qt.NoModifier && input.history && input.atFirstLine()) {
-            input.recall(input.history.older(input.text));
+        } else if (event.key === Qt.Key_Up && event.modifiers === Qt.NoModifier && input.history && input.isAtFirstLine()) {
+            input.recall(input.history.go_older(input.text));
             event.accepted = true;
-        } else if (event.key === Qt.Key_Down && event.modifiers === Qt.NoModifier && input.history && input.atLastLine()) {
-            input.recall(input.history.newer(input.text));
+        } else if (event.key === Qt.Key_Down && event.modifiers === Qt.NoModifier && input.history && input.isAtLastLine()) {
+            input.recall(input.history.go_newer(input.text));
             event.accepted = true;
         }
     }

@@ -19,7 +19,7 @@ ColumnLayout {
         Button {
             id: pick
             Layout.preferredWidth: 260
-            text: Speaker.summary
+            text: OutputSpeech.summary
             onClicked: picker.openAbove(pick)
         }
     }
@@ -28,23 +28,23 @@ ColumnLayout {
         id: picker
         readonly property color raisedColor: Qt.tint(Theme.surface, Qt.rgba(Theme.border.r, Theme.border.g, Theme.border.b, 0.5))
 
-        rows: Speaker.models.map(model => ({
-            kind: "item", text: model.name, icon: "", style: "", chosen: model.id === Speaker.model, current: false,
+        rows: OutputSpeech.models.map(model => ({
+            kind: "item", text: model.name, icon: "", style: "", chosen: model.id === OutputSpeech.model, current: false,
             model: model.id
         }))
-        onPicked: row => Speaker.choose_model(row.model)
+        onPicked: row => OutputSpeech.choose_model(row.model)
 
         Rectangle {
             Layout.fillWidth: true
             Layout.topMargin: 4
             Layout.bottomMargin: 4
-            visible: Speaker.voices.length > 0
+            visible: OutputSpeech.voices.length > 0
             implicitHeight: 1
             color: Theme.border
         }
 
         Label {
-            visible: Speaker.voices.length > 0
+            visible: OutputSpeech.voices.length > 0
             padding: 4
             leftPadding: 8
             text: "Voice"
@@ -59,12 +59,12 @@ ColumnLayout {
             spacing: 4
 
             Repeater {
-                model: Speaker.voices
+                model: OutputSpeech.voices
 
                 Label {
                     id: voice
                     required property var modelData
-                    readonly property bool chosen: Speaker.voice === modelData.id
+                    readonly property bool chosen: OutputSpeech.voice === modelData.id
                     leftPadding: 10
                     rightPadding: 10
                     topPadding: 4
@@ -87,7 +87,7 @@ ColumnLayout {
                     }
 
                     TapHandler {
-                        onTapped: Speaker.choose_voice(voice.modelData.id)
+                        onTapped: OutputSpeech.choose_voice(voice.modelData.id)
                     }
                 }
             }

@@ -15,7 +15,7 @@ THINKING_BINDING = "thinking-binding-controls-2026-08-01"
 
 # Asks one of Anthropic's models, through its Messages API, and returns the answer's text.
 def ask(request, reply):
-    def content(message):
+    def build_content(message):
         text, files = ai.backends.exchange.split(message)
         parts = []
         for file in files:
@@ -26,7 +26,7 @@ def ask(request, reply):
             return text
         return [*parts, {"type": "text", "text": text}] if text else parts
 
-    def conversation():
+    def build_conversation():
         sent = []
         for number, message in enumerate(request.messages):
             role = message["role"]
@@ -36,7 +36,7 @@ def ask(request, reply):
             # Tool results are sent as a user's turn, so a user's message right after them, like one sent while the
             # tools ran, joins that turn.
             if role == "user" and number and request.messages[number - 1]["role"] == "tool":
-                parts = content(message)
+                parts = build_content(message)
                 if isinstance(parts, list):
                     sent[-1]["content"] += parts
                 elif parts:
@@ -66,7 +66,7 @@ def ask(request, reply):
                 ]
                 sent.append({"role": "assistant", "content": blocks})
             else:
-                sent.append({"role": role, "content": content(message)})
+                sent.append({"role": role, "content": build_content(message)})
         return sent
 
     arguments = {}
@@ -93,7 +93,7 @@ def ask(request, reply):
     said = []
     # The cited pages as {address: title}. The model gives them apart from its text.
     sources = {}
-    sent = conversation()
+    sent = build_conversation()
     while True:
         turn = [*sent, {"role": "assistant", "content": said}] if said else sent
         with request.client.beta.messages.stream(
@@ -105,7 +105,7 @@ def ask(request, reply):
         ) as stream:
             for event in stream:
                 if request.stopped():
-                    return reply.text()
+                    return reply.text
                 # A search starts once its whole query has arrived, and ends when its results begin.
                 if event.type == "content_block_stop" and event.content_block.type == "server_tool_use":
                     reply.after_search = True
@@ -143,18 +143,18 @@ def ask(request, reply):
             for block in blocks
             if block.type == "tool_use"
         )
-    return reply.cited(sources)
+    return reply.cite(sources)
 
 
 EFFORTS = ("low", "medium", "high", "xhigh", "max")
 
 
-def client(key, url):
+def make_client(key, url):
     return anthropic.Anthropic(api_key=key, timeout=60.0)
 
 
 # Anthropic's models that aren't deprecated or retired, each with the capabilities it reports.
-def models(client):
+def list_models(client):
     models = []
     for info in client.models.list(limit=1000):
         if info.lifecycle in ("deprecated", "retired"):

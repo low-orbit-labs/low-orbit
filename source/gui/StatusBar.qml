@@ -47,7 +47,7 @@ ToolBar {
         // runs that meta-command instead, like the chat's "/voice".
         required property string action
         // style is the theme's name for a color, so it follows a change of theme, or a color itself, like a hex code.
-        readonly property color tone: Theme[style] ?? Theme.color(style)
+        readonly property color tone: Theme[style] ?? Theme.get_color(style)
         signal activated()
         spacing: 6
 

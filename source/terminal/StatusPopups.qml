@@ -7,7 +7,7 @@ Item {
 
     function open(action, segment) {
         if (action.startsWith("program:")) {
-            program.rows = bar.status.program(action.slice("program:".length));
+            program.rows = bar.status.describe_program(action.slice("program:".length));
             program.openAbove(segment);
             return;
         }
@@ -24,7 +24,7 @@ Item {
         fillAbove: bar
         onPicked: row => {
             if (row.up) {
-                bar.status.up();
+                bar.status.go_up();
                 return;
             }
             explorer.close();
@@ -33,7 +33,7 @@ Item {
             else if (!row.current)
                 bar.runCommand("cd " + row.insert);
         }
-        onToggled: row => bar.status.toggle(row.path)
+        onToggled: row => bar.status.toggle_folder(row.path)
     }
 
     // Where a toolchain's program is, like the python that gave its version. Picking a path puts it in the input.

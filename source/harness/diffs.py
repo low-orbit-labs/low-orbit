@@ -23,7 +23,7 @@ COMPARES = {"kdiff3"}
 
 
 # The bytes of a file as a turn's changes keep it, which is its text or {"data": base64}. None means it isn't there.
-def data(held):
+def get_data(held):
     if held is None:
         return None
     return base64.b64decode(held["data"]) if isinstance(held, dict) else held.encode("utf-8", "surrogateescape")
@@ -35,7 +35,7 @@ HIDDEN = getattr(subprocess, "CREATE_NO_WINDOW", 0)
 
 # Runs git in folder on the harness's own files, outside any repository. None of the user's settings apply, so they
 # can't change its output or make it run a program, like an external diff.
-def alone(folder, *arguments, given=None):
+def run_alone(folder, *arguments, given=None):
     environment = os.environ | {"GIT_CONFIG_GLOBAL": os.devnull, "GIT_CONFIG_NOSYSTEM": "1"}
     return subprocess.run(
         ["git", *arguments],
@@ -50,14 +50,14 @@ def alone(folder, *arguments, given=None):
 
 
 # A setting's program as a full path, if it's a bare name found on PATH, like code. Otherwise as it's set.
-def resolved(program):
+def resolve_program(program):
     return shutil.which(program) or program if program and pathlib.Path(program).name == program else program
 
 
 # Makes two folders of the files the session changed, as they were before and as they are now, for an app that compares
 # folders. They go in folder, the session's, replacing those made before, and stay until the session is deleted. before
 # is {path: text, None for a file that wasn't there, or {"data": base64}}.
-def copies(folder, workspace, before, name):
+def make_copies(folder, workspace, before, name):
     shutil.rmtree(folder, ignore_errors=True)
     named = re.sub(r"[^\w .-]+", "", name).strip() or "Session"
     sides = (folder / "Before" / named, folder / "Now" / named)
@@ -94,7 +94,7 @@ class DiffApps(PySide6.QtCore.QObject):
 
     @PySide6.QtCore.Property(str, notify=changed)
     def diff_app(self):
-        return resolved(str(self._settings.get("diff_app", "")))
+        return resolve_program(str(self._settings.get("diff_app", "")))
 
     # The choices on the Settings page: the apps found installed, plus the program that's set if it isn't one of them.
     @PySide6.QtCore.Property(list, notify=changed)
@@ -113,14 +113,14 @@ class DiffApps(PySide6.QtCore.QObject):
 
     # A program picked in a file dialog, as its path.
     @PySide6.QtCore.Slot(PySide6.QtCore.QUrl, result=str)
-    def path(self, url):
+    def get_path(self, url):
         return url.toLocalFile()
 
     @property
     def program(self):
         if self.diff_app:
             return self.diff_app
-        editor = resolved(str(self._settings.get("editor", "")))
+        editor = resolve_program(str(self._settings.get("editor", "")))
         found = (shutil.which(command) for _, commands in DIFF_APPS for command in commands)
         return editor if os.path.basename(editor) in NEW_WINDOW else next((path for path in found if path), "")
 

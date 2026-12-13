@@ -20,7 +20,7 @@ Popup {
     onTabChanged: field.text = tab ? tab.findText : ""
 
     // Selects its text to type over, and takes the keys.
-    function take() {
+    function takeFocus() {
         field.selectAll();
         field.forceActiveFocus();
     }

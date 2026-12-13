@@ -6,8 +6,8 @@ import httpx2
 import openai
 import pytest
 
-import ai.backendaccounts
-import ai.backendchoice
+import ai.backend_accounts
+import ai.backend_choice
 import ai.backends.exchange
 import ai.backends.router
 import ai.llm
@@ -26,7 +26,7 @@ RESULT = {"role": "tool", "results": [{"id": "call_1", "name": "read", "content"
 
 # A client for provider whose fake server answers each request with the events, as server-sent events, and appends
 # each request's body to sent.
-def client(provider, events, sent, named=False, done=False):
+def make_client(provider, events, sent, named=False, done=False):
     lines = []
     for event in events:
         if named:
@@ -50,7 +50,7 @@ def client(provider, events, sent, named=False, done=False):
 
 def ask(provider, client, messages, tools=TOOLS, model="m"):
     shown = []
-    request = ai.backends.exchange.Request(
+    request = ai.backends.exchange.ModelRequest(
         provider,
         ai.backends.router.SOURCES[provider],
         client,
@@ -68,7 +68,7 @@ def ask(provider, client, messages, tools=TOOLS, model="m"):
     return reply, "".join(shown), reply["truncated"]
 
 
-def anthropic_events(stop_reason, blocks):
+def make_anthropic_events(stop_reason, blocks):
     message = {
         "id": "msg_1",
         "type": "message",
@@ -95,7 +95,7 @@ def anthropic_events(stop_reason, blocks):
     return events
 
 
-ANTHROPIC_CALL = anthropic_events(
+ANTHROPIC_CALL = make_anthropic_events(
     "tool_use",
     [
         ({"type": "text", "text": ""}, [{"type": "text_delta", "text": "Let me look."}]),
@@ -109,7 +109,7 @@ ANTHROPIC_CALL = anthropic_events(
 
 def test_anthropic_calls_a_tool():
     sent = []
-    reply, shown, _ = ask("anthropic", client("anthropic", ANTHROPIC_CALL, sent, named=True), [QUESTION])
+    reply, shown, _ = ask("anthropic", make_client("anthropic", ANTHROPIC_CALL, sent, named=True), [QUESTION])
     assert shown == reply["content"] == "Let me look."
     assert reply["calls"] == [CALL]
     assert [item["type"] for item in reply["native"]["items"]] == ["text", "tool_use"]
@@ -120,7 +120,7 @@ def test_anthropic_calls_a_tool():
 def test_anthropic_sends_calls_and_results():
     sent = []
     messages = [QUESTION, {"role": "assistant", "content": "Let me look.", "calls": [CALL]}, RESULT]
-    ask("anthropic", client("anthropic", ANTHROPIC_CALL, sent, named=True), messages)
+    ask("anthropic", make_client("anthropic", ANTHROPIC_CALL, sent, named=True), messages)
     assert sent[0]["messages"] == [
         {"role": "user", "content": "What's in a.txt?"},
         {
@@ -145,24 +145,26 @@ def test_anthropic_replays_its_own_thinking():
     native = {"provider": "anthropic", "model": "m", "items": items}
     messages = [QUESTION, {"role": "assistant", "content": "", "calls": [CALL], "native": native}, RESULT]
     sent = []
-    ask("anthropic", client("anthropic", ANTHROPIC_CALL, sent, named=True), messages)
+    ask("anthropic", make_client("anthropic", ANTHROPIC_CALL, sent, named=True), messages)
     assert sent[0]["messages"][1]["content"] == items
     # Another model can't read this thinking, so it's sent only the call.
     sent = []
-    ask("anthropic", client("anthropic", ANTHROPIC_CALL, sent, named=True), messages, model="other")
+    ask("anthropic", make_client("anthropic", ANTHROPIC_CALL, sent, named=True), messages, model="other")
     assert [block["type"] for block in sent[0]["messages"][1]["content"]] == ["tool_use"]
 
 
 def test_anthropic_without_tools_answers_as_before():
     sent = []
-    events = anthropic_events("end_turn", [({"type": "text", "text": ""}, [{"type": "text_delta", "text": "Hi."}])])
-    reply, _, _ = ask("anthropic", client("anthropic", events, sent, named=True), [QUESTION], tools=())
+    events = make_anthropic_events(
+        "end_turn", [({"type": "text", "text": ""}, [{"type": "text_delta", "text": "Hi."}])]
+    )
+    reply, _, _ = ask("anthropic", make_client("anthropic", events, sent, named=True), [QUESTION], tools=())
     assert reply["content"] == "Hi." and reply["calls"] == []
     assert "tools" not in sent[0]
     assert sent[0]["messages"] == [{"role": "user", "content": "What's in a.txt?"}]
 
 
-def responses_events(output, status="completed"):
+def make_responses_events(output, status="completed"):
     response = {
         "id": "resp_1",
         "object": "response",
@@ -211,7 +213,7 @@ RESPONSES_OUTPUT = [
 
 def test_responses_calls_a_tool():
     sent = []
-    reply, shown, _ = ask("openai", client("openai", responses_events(RESPONSES_OUTPUT), sent), [QUESTION])
+    reply, shown, _ = ask("openai", make_client("openai", make_responses_events(RESPONSES_OUTPUT), sent), [QUESTION])
     assert shown == reply["content"] == "Let me look."
     assert reply["calls"] == [CALL]
     assert reply["native"]["items"] == RESPONSES_OUTPUT
@@ -230,7 +232,7 @@ def test_responses_calls_a_tool():
 def test_responses_keeps_no_reasoning_it_cant_send_back():
     output = [{**RESPONSES_OUTPUT[0], "encrypted_content": None}, *RESPONSES_OUTPUT[1:]]
     sent = []
-    reply, _, _ = ask("grok", client("grok", responses_events(output), sent), [QUESTION])
+    reply, _, _ = ask("grok", make_client("grok", make_responses_events(output), sent), [QUESTION])
     assert [item["type"] for item in reply["native"]["items"]] == ["message", "function_call"]
     assert "include" not in sent[0]
 
@@ -238,7 +240,7 @@ def test_responses_keeps_no_reasoning_it_cant_send_back():
 def test_responses_sends_calls_and_results():
     sent = []
     messages = [QUESTION, {"role": "assistant", "content": "Let me look.", "calls": [CALL]}, RESULT]
-    ask("openai", client("openai", responses_events(RESPONSES_OUTPUT), sent), messages)
+    ask("openai", make_client("openai", make_responses_events(RESPONSES_OUTPUT), sent), messages)
     assert sent[0]["input"] == [
         {"role": "system", "content": "Be brief."},
         {"role": "user", "content": "What's in a.txt?"},
@@ -252,13 +254,13 @@ def test_responses_replays_its_own_items():
     native = {"provider": "openai", "model": "m", "items": RESPONSES_OUTPUT}
     messages = [QUESTION, {"role": "assistant", "content": "Let me look.", "calls": [CALL], "native": native}, RESULT]
     sent = []
-    ask("openai", client("openai", responses_events(RESPONSES_OUTPUT), sent), messages)
+    ask("openai", make_client("openai", make_responses_events(RESPONSES_OUTPUT), sent), messages)
     assert sent[0]["input"][2:5] == RESPONSES_OUTPUT
 
 
 def test_responses_with_broken_arguments():
     output = [{**RESPONSES_OUTPUT[2], "arguments": '{"path": '}]
-    reply, _, _ = ask("openai", client("openai", responses_events(output), []), [QUESTION])
+    reply, _, _ = ask("openai", make_client("openai", make_responses_events(output), []), [QUESTION])
     assert reply["calls"] == [{"id": "call_1", "name": "read", "arguments": None}]
 
 
@@ -283,7 +285,7 @@ GEMINI_CHUNKS = [
 
 def test_gemini_calls_a_tool():
     sent = []
-    reply, shown, _ = ask("gemini", client("gemini", GEMINI_CHUNKS, sent), [QUESTION])
+    reply, shown, _ = ask("gemini", make_client("gemini", GEMINI_CHUNKS, sent), [QUESTION])
     assert shown == reply["content"] == "Let me look."
     [call] = reply["calls"]
     assert call.pop("id").startswith("call-")
@@ -301,7 +303,7 @@ def test_gemini_calls_a_tool():
 def test_gemini_sends_calls_and_results():
     sent = []
     messages = [QUESTION, {"role": "assistant", "content": "Let me look.", "calls": [CALL]}, RESULT]
-    ask("gemini", client("gemini", GEMINI_CHUNKS, sent), messages)
+    ask("gemini", make_client("gemini", GEMINI_CHUNKS, sent), messages)
     assert sent[0]["contents"] == [
         {"role": "user", "parts": [{"text": "What's in a.txt?"}]},
         {
@@ -314,14 +316,14 @@ def test_gemini_sends_calls_and_results():
 
 def test_gemini_replays_its_thought_signatures():
     first = []
-    reply, _, _ = ask("gemini", client("gemini", GEMINI_CHUNKS, first), [QUESTION])
+    reply, _, _ = ask("gemini", make_client("gemini", GEMINI_CHUNKS, first), [QUESTION])
     messages = [QUESTION, {"role": "assistant", **reply}, RESULT]
     sent = []
-    ask("gemini", client("gemini", GEMINI_CHUNKS, sent), messages)
+    ask("gemini", make_client("gemini", GEMINI_CHUNKS, sent), messages)
     assert sent[0]["contents"][1]["parts"][1]["thoughtSignature"] == "AAE="
 
 
-def completions_events(pieces, finish_reason):
+def make_completions_events(pieces, finish_reason):
     chunk = {"id": "c", "object": "chat.completion.chunk", "created": 0, "model": "m"}
     chunks = [{**chunk, "choices": [{"index": 0, "delta": delta, "finish_reason": None}]} for delta in pieces]
     chunks.append({**chunk, "choices": [{"index": 0, "delta": {}, "finish_reason": finish_reason}]})
@@ -329,7 +331,7 @@ def completions_events(pieces, finish_reason):
     return chunks
 
 
-def completions_call(arguments):
+def make_completions_call(arguments):
     return [
         {"role": "assistant", "content": "Let me look."},
         {
@@ -343,8 +345,8 @@ def completions_call(arguments):
 
 def test_completions_calls_a_tool():
     sent = []
-    events = completions_events(completions_call(['{"path": ', '"a.txt"}']), "tool_calls")
-    reply, shown, _ = ask("custom", client("custom", events, sent, done=True), [QUESTION])
+    events = make_completions_events(make_completions_call(['{"path": ', '"a.txt"}']), "tool_calls")
+    reply, shown, _ = ask("custom", make_client("custom", events, sent, done=True), [QUESTION])
     assert shown == reply["content"] == "Let me look."
     assert reply["calls"] == [CALL]
     assert sent[0]["tools"] == [
@@ -358,8 +360,8 @@ def test_completions_calls_a_tool():
 def test_completions_sends_calls_and_results():
     sent = []
     messages = [QUESTION, {"role": "assistant", "content": "", "calls": [CALL]}, RESULT]
-    events = completions_events([{"content": "Done."}], "stop")
-    ask("custom", client("custom", events, sent, done=True), messages)
+    events = make_completions_events([{"content": "Done."}], "stop")
+    ask("custom", make_client("custom", events, sent, done=True), messages)
     assert sent[0]["messages"][2:] == [
         {
             "role": "assistant",
@@ -373,26 +375,27 @@ def test_completions_sends_calls_and_results():
 
 
 def test_completions_drops_a_call_cut_off():
-    events = completions_events(completions_call(['{"path": ']), "length")
-    reply, _, truncated = ask("custom", client("custom", events, [], done=True), [QUESTION])
+    events = make_completions_events(make_completions_call(['{"path": ']), "length")
+    reply, _, truncated = ask("custom", make_client("custom", events, [], done=True), [QUESTION])
     assert truncated and reply["calls"] == []
 
 
-class Choice:
+class BackendChoice:
     def __init__(self, request):
         self._request = request
 
-    def prepare(self, thinking=True):
+    def prepare_request(self, thinking=True):
         return self._request
 
+    @property
     def can_search(self):
         return False
 
 
 def test_llm_hands_over_the_whole_reply(qtbot):
-    called = client("anthropic", ANTHROPIC_CALL, [], named=True)
-    request = ai.backends.exchange.Request("anthropic", "Anthropic", called, "m", "", None)
-    llm = ai.llm.LLM(Choice(request), "Be brief.")
+    called = make_client("anthropic", ANTHROPIC_CALL, [], named=True)
+    request = ai.backends.exchange.ModelRequest("anthropic", "Anthropic", called, "m", "", None)
+    llm = ai.llm.LLM(BackendChoice(request), "Be brief.")
     with qtbot.waitSignal(llm.replied) as replied:
         llm.ask([QUESTION], tools=TOOLS)
     assert replied.args[0]["calls"] == [CALL]
@@ -401,12 +404,14 @@ def test_llm_hands_over_the_whole_reply(qtbot):
 @pytest.mark.parametrize("provider", ["anthropic", "openai", "gemini", "custom"])
 def test_an_empty_answer_fails(provider):
     events = {
-        "anthropic": anthropic_events("end_turn", []),
-        "openai": responses_events([]),
+        "anthropic": make_anthropic_events("end_turn", []),
+        "openai": make_responses_events([]),
         "gemini": [{"candidates": [{"content": {"role": "model", "parts": []}, "finishReason": "STOP"}]}],
-        "custom": completions_events([], "stop"),
+        "custom": make_completions_events([], "stop"),
     }[provider]
     with pytest.raises(ai.llm.AIError):
         ask(
-            provider, client(provider, events, [], named=provider == "anthropic", done=provider == "custom"), [QUESTION]
+            provider,
+            make_client(provider, events, [], named=provider == "anthropic", done=provider == "custom"),
+            [QUESTION],
         )

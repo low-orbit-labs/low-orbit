@@ -11,7 +11,7 @@ _listings = {}
 
 
 @functools.cache
-def load():
+def load_toolchains():
     with (pathlib.Path(__file__).parent / "toolchains.toml").open("rb") as file:
         table = tomllib.load(file)
     your_file = places.CONFIG / "toolchains.toml"
@@ -29,8 +29,8 @@ def load():
     return {name: entry for name, entry in table.items() if not entry.get("disabled")}
 
 
-def find(folder, root):
-    def contents_of(folder):
+def find_toolchains(folder, root):
+    def list_contents(folder):
         changed = folder.stat().st_mtime_ns
         listing = _listings.get(folder)
         if listing is not None and listing[0] == changed:
@@ -52,7 +52,7 @@ def find(folder, root):
         _listings[folder] = (changed, (files, extensions, folders))
         return files, extensions, folders
 
-    def shows(entry, contents):
+    def is_shown(entry, contents):
         shown = False
         for key, present in zip(("files", "extensions", "folders"), contents):
             for name in entry.get(key, ()):
@@ -69,12 +69,12 @@ def find(folder, root):
     listings = []
     for place in chain:
         try:
-            listings.append((place, contents_of(place)))
+            listings.append((place, list_contents(place)))
         except OSError:
             pass
     found = []
-    for name, entry in load().items():
-        where = next((place for place, contents in listings if shows(entry, contents)), None)
+    for name, entry in load_toolchains().items():
+        where = next((place for place, contents in listings if is_shown(entry, contents)), None)
         if where is None:
             continue
         command = list(entry["version"]) if entry.get("version") else None

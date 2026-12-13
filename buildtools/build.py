@@ -170,16 +170,16 @@ def main():
 
     # The license texts for everything from others that Nuitka reported including: Python, Qt, each package and each
     # system library, plus those in licenses.
-    def notices():
-        def normal(name):
+    def build_notices():
+        def normalize(name):
             return re.sub(r"[-_.]+", "-", name).lower()
 
-        def section(heading, texts):
+        def make_section(heading, texts):
             rule = "=" * 120
             return f"{rule}\n{heading}\n{rule}\n\n" + "\n\n".join(text.strip("\n") for text in texts) + "\n"
 
         # The system package a library came from.
-        def system_package(path):
+        def find_system_package(path):
             candidates = []
             for candidate in (str(path), str(path.resolve())):
                 candidates += [candidate, candidate[4:] if candidate.startswith("/usr/") else f"/usr{candidate}"]
@@ -202,12 +202,14 @@ def main():
         owners = {}
         for distribution in importlib.metadata.distributions():
             for file in distribution.files or []:
-                owners[pathlib.Path(str(distribution.locate_file(file))).resolve()] = normal(distribution.name)
+                owners[pathlib.Path(str(distribution.locate_file(file))).resolve()] = normalize(distribution.name)
         python = [pathlib.Path(sysconfig.get_path(name)).resolve() for name in ("stdlib", "platstdlib")]
         # On Windows, Python's own libraries are beside python.exe, and Microsoft's are there or in the Windows folder.
         if sys.platform == "win32":
             python += [pathlib.Path(sys.base_prefix).resolve(), pathlib.Path(os.environ["SystemRoot"]).resolve()]
-        packages = {normal(n) for module in root.iter("module") for n in module.get("distribution", "").split(",") if n}
+        packages = {
+            normalize(n) for module in root.iter("module") for n in module.get("distribution", "").split(",") if n
+        }
         systems = set()
         for element in root:
             if (
@@ -226,7 +228,7 @@ def main():
                 or path.name.startswith("libpython")
                 or any(real.is_relative_to(folder) for folder in python)
             ):
-                systems.add(system_package(path))
+                systems.add(find_system_package(path))
         packages.discard("low-orbit")
 
         commit = subprocess.run(["git", "rev-parse", "HEAD"], cwd=project, capture_output=True, text=True, check=True)
@@ -256,7 +258,7 @@ def main():
             python_license = pathlib.Path(sys.base_prefix) / "LICENSE.txt"
         parts = [
             header,
-            section(
+            make_section(
                 f"Python {sys.version.split()[0]}",
                 [python_license.read_text(encoding="utf-8")],
             ),
@@ -274,7 +276,7 @@ def main():
                 120,
             )
             parts.append(
-                section(
+                make_section(
                     f"Qt {version} and PySide6 {version}",
                     [about, (licenses / "LGPL-3.0.txt").read_text(encoding="utf-8")],
                 )
@@ -294,7 +296,7 @@ def main():
                 sys.exit(f"{package} comes with no license text, so it needs one in PACKAGE_NOTICES.")
             version = distribution.version
             heading = f"{distribution.name} {version}, whose source is at https://pypi.org/project/{package}/{version}/"
-            parts.append(section(heading, texts))
+            parts.append(make_section(heading, texts))
         # System copyright files refer to common licenses by path, so those texts are added after them.
         common = set()
         for package in sorted(systems):
@@ -303,20 +305,20 @@ def main():
             )
             text = (pathlib.Path("/usr/share/doc") / package / "copyright").read_text(errors="replace")
             common |= set(re.findall(r"/usr/share/common-licenses/([\w.+-]*\w)", text))
-            parts.append(section(f"{package} {version.stdout}, from the system", [text]))
+            parts.append(make_section(f"{package} {version.stdout}, from the system", [text]))
         for named in sorted(common):
             path = pathlib.Path("/usr/share/common-licenses") / named
             if path.is_file():
                 parts.append(
-                    section(f"The {named} license, which the copyright files above refer to", [path.read_text()])
+                    make_section(f"The {named} license, which the copyright files above refer to", [path.read_text()])
                 )
         for path in own_notices + [path for group in groups for path in FETCHED_NOTICES[group]]:
             parts.append(
-                section(pathlib.Path(path).stem.split("-")[0], [(licenses / path).read_text(encoding="utf-8")])
+                make_section(pathlib.Path(path).stem.split("-")[0], [(licenses / path).read_text(encoding="utf-8")])
             )
         return "\n\n".join(parts)
 
-    (project / "build" / f"{app}.dist" / "THIRD-PARTY-NOTICES.txt").write_text(notices(), encoding="utf-8")
+    (project / "build" / f"{app}.dist" / "THIRD-PARTY-NOTICES.txt").write_text(build_notices(), encoding="utf-8")
     if sys.platform == "win32":
         version = importlib.metadata.version("low-orbit")
         script = project / "buildtools" / "install.iss"

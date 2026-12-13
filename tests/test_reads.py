@@ -44,8 +44,8 @@ import harness.reads
     ],
 )
 def test_only_commands_that_read_are_cleared(command, cleared):
-    assert harness.reads.cleared(command) == cleared
+    assert harness.reads.is_cleared(command) == cleared
 
 
 def test_what_isnt_a_command_isnt_cleared():
-    assert not harness.reads.cleared(None) and not harness.reads.cleared("")
+    assert not harness.reads.is_cleared(None) and not harness.reads.is_cleared("")

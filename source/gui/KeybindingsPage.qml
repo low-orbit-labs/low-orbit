@@ -53,7 +53,7 @@ PageView {
                                 page.recording = "";
                                 Keybindings.bind(row.modelData.action, "");
                             } else {
-                                const name = Keybindings.name(event.key, event.modifiers);
+                                const name = Keybindings.describe_key(event.key, event.modifiers);
                                 // Nothing yet while only modifiers, like Ctrl, are down.
                                 if (name !== "") {
                                     page.recording = "";

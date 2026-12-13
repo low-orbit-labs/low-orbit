@@ -74,12 +74,12 @@ class Tabs(PySide6.QtCore.QAbstractListModel):
         self.beginInsertRows(PySide6.QtCore.QModelIndex(), row, row)
 
         # The tab may be closed already while its session lives on, if the session is kept, like a harness subagent's.
-        def ended():
+        def on_session_ended():
             if session in self.sessions:
                 self.close(self.sessions.index(session))
 
         # Whether the user can't see a session: it's in another tab, or the app isn't the active one.
-        def away(other):
+        def is_away(other):
             active = PySide6.QtCore.Qt.ApplicationState.ApplicationActive
             return self._shown is not other or PySide6.QtGui.QGuiApplication.applicationState() != active
 
@@ -89,24 +89,24 @@ class Tabs(PySide6.QtCore.QAbstractListModel):
 
         # A failure always sounds. Success sounds only while the user is away. In another tab, the status stays on the
         # tab until the user comes back, and a failure stays even if a later command succeeds.
-        def finished(status):
+        def on_session_finished(status):
             if session in self.sessions and self._shown is not session and self._unseen.get(session, -1) <= 0:
                 self._unseen[session] = status
                 index = self.index(self.sessions.index(session))
                 self.dataChanged.emit(index, index, [self.UNSEEN])
-            if status != 0 or away(session):
+            if status != 0 or is_away(session):
                 play("done" if status == 0 else "failed")
 
         # Work that waits on the user, like a call to allow, sounds unless the user is looking at its tab. A subagent's
         # sounds even in its parent's tab, where only the status bar shows it.
-        def needs_you(asking):
-            if away(asking):
+        def on_session_needs_you(asking):
+            if is_away(asking):
                 play("asking")
 
-        connections = [session.ended.connect(ended), session.finished.connect(finished)]
+        connections = [session.ended.connect(on_session_ended), session.finished.connect(on_session_finished)]
         # Only some sessions wait on the user.
         if hasattr(session, "needs_you"):
-            connections.append(session.needs_you.connect(needs_you))
+            connections.append(session.needs_you.connect(on_session_needs_you))
         self._connections[session] = connections
         self.sessions.insert(row, session)
         self.endInsertRows()

@@ -34,7 +34,7 @@ PageSection {
             onActivated: currentValue === null ? dialog.open() : row.chose(currentValue)
 
             // Picking Other… left the box on that entry, so this puts it back on the program that's set.
-            function follow() {
+            function followSetting() {
                 currentIndex = Qt.binding(() => options.findIndex(option => option.id === row.chosen));
             }
         }
@@ -43,10 +43,10 @@ PageSection {
             id: dialog
             title: `Pick the ${row.label.toLowerCase()}'s program`
             onAccepted: {
-                row.chose(Apps.path(selectedFile));
-                box.follow();
+                row.chose(Apps.get_path(selectedFile));
+                box.followSetting();
             }
-            onRejected: box.follow()
+            onRejected: box.followSetting()
         }
     }
 

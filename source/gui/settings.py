@@ -20,7 +20,7 @@ class Settings:
         except FileNotFoundError:
             return tomlkit.document()
 
-    def _find(self, key):
+    def _find_value(self, key):
         value = self._document.unwrap()
         for part in key.split("."):
             if not isinstance(value, dict) or part not in value:
@@ -29,20 +29,20 @@ class Settings:
         return value
 
     def get(self, key, default=None):
-        value = self._find(f"{self._app}.{key}")
+        value = self._find_value(f"{self._app}.{key}")
         if value is None:
-            value = self._find(key)
+            value = self._find_value(key)
         if value is None and self._base is not None:
             return self._base.get(key, default)
         return default if value is None else value
 
     # Whether the app's own table has the setting.
-    def overridden(self, key):
-        own = self._find(f"{self._app}.{key}") is not None
-        return own or (self._base is not None and self._base.overridden(key))
+    def is_overridden(self, key):
+        own = self._find_value(f"{self._app}.{key}") is not None
+        return own or (self._base is not None and self._base.is_overridden(key))
 
     # These settings overridden by another file's, like a workspace's own.
-    def with_overrides(self, path):
+    def override_with(self, path):
         return Settings(path, self._app, self)
 
     # Writes a setting where it's read from: the app's own table or the shared settings. With own, it goes in the app's
@@ -50,10 +50,10 @@ class Settings:
     def set(self, key, value, own=False):
         # Read again first, since another app may have written the shared file.
         self._document = self._read()
-        if self._base is not None and self._find(f"{self._app}.{key}") is None and self._find(key) is None:
+        if self._base is not None and self._find_value(f"{self._app}.{key}") is None and self._find_value(key) is None:
             self._base.set(key, value, own)
             return
-        if own or self._find(f"{self._app}.{key}") is not None:
+        if own or self._find_value(f"{self._app}.{key}") is not None:
             key = f"{self._app}.{key}"
         *tables, name = key.split(".")
         table = self._document

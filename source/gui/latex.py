@@ -30,9 +30,9 @@ FIRST = 0x100000
 MARKS = re.compile("[\U00100000-\U0010fffd]")
 
 
-# Takes the math out of Markdown, so it isn't read as Markdown, leaving a mark for to_html where each was. Returns the
+# Takes the math out of Markdown, so it isn't read as Markdown, leaving a mark for make_html where each was. Returns the
 # Markdown and the maths, each (source text, LaTeX, displayed). Displayed math on lines of its own becomes a paragraph.
-def take(markdown):
+def take_math(markdown):
     maths = []
 
     def mark(match):
@@ -52,9 +52,9 @@ def take(markdown):
     return MATH.sub(mark, markdown), maths
 
 
-# The document's HTML, with each math that take() marked drawn in its place, sized to the font and in the color.
+# The document's HTML, with each math that take_math() marked drawn in its place, sized to the font and in the color.
 # Displayed math in a paragraph of its own is centered.
-def to_html(document, maths, font, color):
+def make_html(document, maths, font, color):
     if not maths:
         return document.toHtml()
     metrics = PySide6.QtGui.QFontMetricsF(font)
@@ -85,7 +85,7 @@ def to_html(document, maths, font, color):
             cursor.setBlockFormat(style)
         block = block.next()
 
-    def picture(match):
+    def make_picture(match):
         index = marks.get(match.group())
         if index is None:
             return match.group()
@@ -101,7 +101,7 @@ def to_html(document, maths, font, color):
             return f"&nbsp;{image} />&nbsp;"
         return f'<span style="font-size:{pixels}px">{image} style="vertical-align: middle;" /></span>'
 
-    return MARKS.sub(picture, document.toHtml())
+    return MARKS.sub(make_picture, document.toHtml())
 
 
 # Draws the LaTeX as a PNG. Returns its data URL, width and height in pixels. ratio is device pixels per pixel. padding
