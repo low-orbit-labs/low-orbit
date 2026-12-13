@@ -24,6 +24,9 @@ ApplicationWindow {
     required property var tabTargets
     // The status bar popup each popup keybinding of the app toggles, as {action: popup}, like the chat's saved chats.
     required property var popupActions
+    // The slot of the tab's session each session keybinding of the app calls, as {action: slot}, like the harness's
+    // Send now.
+    required property var sessionActions
     width: 900
     height: 600
     visible: true
@@ -421,6 +424,17 @@ ApplicationWindow {
             sequence: Keybindings.keys[modelData]
             enabled: window.keysFree
             onActivated: window.tab.togglePopup(window.popupActions[modelData])
+        }
+    }
+
+    Instantiator {
+        model: Object.keys(window.sessionActions)
+
+        Shortcut {
+            required property string modelData
+            sequence: Keybindings.keys[modelData]
+            enabled: window.keysFree
+            onActivated: window.session[window.sessionActions[modelData]]()
         }
     }
 

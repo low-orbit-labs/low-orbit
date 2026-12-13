@@ -53,6 +53,16 @@ class MessageQueue(PySide6.QtCore.QObject):
         if self._working() is not None and 0 <= position < len(self.items):
             self._mark(self.items[position], True)
 
+    # Every waiting message is to be sent now, as the Send now keybinding asks.
+    def send_all(self):
+        if self._working() is None:
+            return
+        self.judge.cancel()
+        self._judging = None
+        for position, item in enumerate(self.items):
+            item["send"] = True
+            self._blocks.update(self.start + position, "command_actions", [])
+
     # Removes the messages to be sent now, moving their blocks above the rest, and returns each as (item, row).
     def take_sent(self):
         sent = []
