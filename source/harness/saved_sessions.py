@@ -24,7 +24,7 @@ RECENT_COUNT = 12
 TABS = places.STATE / "harness-tabs.json"
 
 
-def read_kept_tabs():
+def read_kept_tabs() -> dict:
     try:
         kept = json.loads(TABS.read_text())
     except OSError, ValueError:
@@ -33,13 +33,13 @@ def read_kept_tabs():
 
 
 # The saved sessions a folder had open, as targets, if their files still exist.
-def find_reopened(folder):
+def find_reopened(folder: str) -> list[PySide6.QtCore.QUrl]:
     paths = read_kept_tabs().get(folder)
     paths = [path for path in paths if isinstance(path, str)] if isinstance(paths, list) else []
     return [PySide6.QtCore.QUrl.fromLocalFile(path) for path in paths if pathlib.Path(path).is_file()]
 
 
-def describe_folder(folder):
+def describe_folder(folder: pathlib.PurePath | str) -> str:
     # A folder on another machine shows as host:folder.
     if (remote := shell.ssh.parse_target(str(folder))) is not None:
         arguments, folder = remote
@@ -54,14 +54,14 @@ def describe_folder(folder):
 # A workspace's own folder. It holds sessions, with a folder per session for its scratchpad and layers, the agents'
 # memories, and a settings.toml that overrides the shared settings in its sessions. It's named for the workspace's
 # path, and for the host too if the workspace is on another machine.
-def get_workspace_folder(key):
+def get_workspace_folder(key: str) -> pathlib.Path:
     name = describe_folder(key) if shell.ssh.parse_target(key) is not None else key
     return FOLDER / (re.sub(r"[^\w.@]+", "-", name).strip("-") or "root")
 
 
 # The key a workspace's sessions are saved under, from the target a tab opens it by. For a workspace on another
 # machine, the key is what shell.ssh.make_target writes, which can differ from the target's text.
-def get_key(target):
+def get_key(target: PySide6.QtCore.QUrl) -> str:
     if target.isLocalFile():
         return target.toLocalFile()
     found = shell.ssh.parse_target(target.toString(PySide6.QtCore.QUrl.ComponentFormattingOption.FullyEncoded))
@@ -69,16 +69,16 @@ def get_key(target):
 
 
 # A session's scratchpad, given the file the session is or will be saved in.
-def get_scratchpad(path):
+def get_scratchpad(path: pathlib.Path) -> pathlib.Path:
     return path.parent / "scratch"
 
 
-def get_artifacts(path):
+def get_artifacts(path: pathlib.Path) -> pathlib.Path:
     return path.parent / "artifacts"
 
 
 # Where a workspace's agents keep memories for later sessions. The folder is made with the first memory.
-def get_memories(key):
+def get_memories(key: str) -> pathlib.Path:
     return get_workspace_folder(key) / "memories"
 
 
@@ -100,16 +100,16 @@ class Attachment:
 class Turn:
     note: bool = False
     message: str = ""
-    steps: list = dataclasses.field(default_factory=list)
-    messages: list = dataclasses.field(default_factory=list)
+    steps: list[dict] = dataclasses.field(default_factory=list)
+    messages: list[dict] = dataclasses.field(default_factory=list)
     error: str | None = None
     duration: str = ""
     model: str = ""
     tokens: int = 0
     truncated: bool = False
-    changes: dict = dataclasses.field(default_factory=dict)
-    attached: list = dataclasses.field(default_factory=list)
-    included: list = dataclasses.field(default_factory=list)
+    changes: dict[str, dict] = dataclasses.field(default_factory=dict)
+    attached: list[Attachment] = dataclasses.field(default_factory=list)
+    included: list[Attachment] = dataclasses.field(default_factory=list)
     context: int = 0
 
 
@@ -128,15 +128,15 @@ class Session:
     search: bool | None = None
     outside: bool = False
     unsandboxed: bool = False
-    added: list = dataclasses.field(default_factory=list)
+    added: list[str] = dataclasses.field(default_factory=list)
     summary: dict | None = None
-    turns: list = dataclasses.field(default_factory=list)
+    turns: list[Turn] = dataclasses.field(default_factory=list)
 
     # The session that a saved file's data holds. The file may come from an older version or have been changed by hand,
     # so a turn or a file that isn't as expected is left out.
     @classmethod
-    def parse(cls, data):
-        def parse_attachments(items):
+    def parse(cls, data: dict) -> Session:
+        def parse_attachments(items) -> list[Attachment]:
             attachments = []
             for item in items if isinstance(items, list) else []:
                 if isinstance(item, dict) and all(isinstance(item.get(key), str) for key in ("name", "type", "data")):
@@ -177,7 +177,7 @@ class Session:
         return session
 
     # The session as the data its file holds.
-    def dump(self):
+    def dump(self) -> dict:
         return dataclasses.asdict(self)
 
 
@@ -186,7 +186,7 @@ class SavedSessions(gui.saved_items.SavedItems):
     # The notify signal for folders, emitted with changed. A property can't use a signal of the base class for that.
     folders_changed = PySide6.QtCore.Signal()
 
-    def __init__(self, parent=None):
+    def __init__(self, parent: PySide6.QtCore.QObject | None = None):
         self._workspaces = {}
         super().__init__(FOLDER, parent, "*/sessions/*/session.json")
         self.changed.connect(self.folders_changed)
@@ -198,33 +198,33 @@ class SavedSessions(gui.saved_items.SavedItems):
         # The folders this window had tabs in.
         self._visited = set()
 
-    def _validate(self, data):
+    def _validate(self, data) -> bool:
         return (
             super()._validate(data) and isinstance(data.get("workspace"), str) and isinstance(data.get("turns"), list)
         )
 
-    def _on_loaded_or_saved(self, path, data):
+    def _on_loaded_or_saved(self, path: pathlib.Path, data: dict):
         self._workspaces[path] = data["workspace"]
 
-    def _on_deleted(self, path):
+    def _on_deleted(self, path: pathlib.Path):
         self._workspaces.pop(path, None)
 
     # The session saved at path, or None if it isn't there, can't be read or isn't valid.
-    def load_session(self, path):
+    def load_session(self, path: pathlib.Path) -> Session | None:
         data = self.load(path)
         return Session.parse(data) if data is not None else None
 
-    def save_session(self, path, session, pin=False):
+    def save_session(self, path: pathlib.Path, session: Session, pin: bool = False):
         self.save(path, session.dump(), pin)
 
     # Where a new session in a workspace is saved: in a folder of its own, named for when it started.
-    def make_path(self, key):
+    def make_path(self, key: str) -> pathlib.Path:
         return super().make_path(get_workspace_folder(key) / "sessions").with_suffix("") / "session.json"
 
     # The recent folders as rows for the start screen: those on this machine that can still be worked in, and all those
     # on other machines.
     @PySide6.QtCore.Property(list, notify=folders_changed)
-    def folders(self):
+    def folders(self) -> list[dict]:
         rows = []
         for folder in self._recent:
             # A folder on another machine, which the start screen logs in to first.
@@ -241,10 +241,10 @@ class SavedSessions(gui.saved_items.SavedItems):
 
     # Why a picked folder can't be worked in, or "".
     @PySide6.QtCore.Slot(PySide6.QtCore.QUrl, result=str)
-    def find_workspace_problem(self, folder):
+    def find_workspace_problem(self, folder: PySide6.QtCore.QUrl) -> str:
         return harness.sandbox.find_workspace_problem(folder.toLocalFile()) or ""
 
-    def visit(self, folder):
+    def visit(self, folder: str):
         folder = str(folder)
         self._visited.add(folder)
         self._recent = [folder, *(other for other in self._recent if other != folder)][:RECENT_COUNT]
@@ -255,7 +255,7 @@ class SavedSessions(gui.saved_items.SavedItems):
 
     # tabs is the saved sessions open at quit, as {folder: [path]}. It replaces what was kept for every folder this
     # window had tabs in, so a folder whose tabs were all closed reopens none. Other windows' folders are left alone.
-    def keep_tabs(self, tabs):
+    def keep_tabs(self, tabs: dict[str, list[str]]):
         kept = {folder: paths for folder, paths in read_kept_tabs().items() if folder not in self._visited}
         with contextlib.suppress(OSError):
             TABS.parent.mkdir(parents=True, exist_ok=True)
@@ -264,7 +264,7 @@ class SavedSessions(gui.saved_items.SavedItems):
     # The sessions saved in folder whose names have every word of the query, as rows with their targets, the pinned
     # first. current is the target of the tab's own session, whose row is marked. With no query, a last row deletes
     # all but the pinned.
-    def find_sessions(self, folder, query="", current=""):
+    def find_sessions(self, folder: str, query: str = "", current: str = "") -> list[dict]:
         words = query.casefold().split()
         rows = []
         for path in self.paths:
@@ -290,14 +290,14 @@ class SavedSessions(gui.saved_items.SavedItems):
 
     # find_sessions for the start screen, which has a workspace's target instead of its key.
     @PySide6.QtCore.Slot(PySide6.QtCore.QUrl, str, result=list)
-    def find_saved_in(self, target, query):
+    def find_saved_in(self, target: PySide6.QtCore.QUrl, query: str) -> list[dict]:
         return self.find_sessions(get_key(target), query)
 
     # A button in a list of sessions was clicked. For delete_all, target is the workspace's key, and pinned sessions
     # are kept. Deleting a session deletes its folder, with its scratchpad and its commands' pending changes, and then
     # the workspace's folder if nothing's left in it. Nothing else deletes them.
     @PySide6.QtCore.Slot(str, str)
-    def act(self, name, target):
+    def act(self, name: str, target: str):
         if name == "delete_all":
             paths = [path for path in self.paths if self._workspaces[path] == target and not self.is_pinned(path)]
         elif name == "delete":

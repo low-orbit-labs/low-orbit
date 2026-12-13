@@ -1,5 +1,6 @@
 import PySide6.QtCore
 
+import ai.backend_choice
 import ai.llm
 
 
@@ -19,7 +20,9 @@ class Agent(PySide6.QtCore.QObject):
     spent = PySide6.QtCore.Signal(int)
 
     # Tools are those it may call, as answer in ai.backends.router takes them.
-    def __init__(self, choice, tools, parent=None):
+    def __init__(
+        self, choice: ai.backend_choice.BackendChoice, tools: list[dict], parent: PySide6.QtCore.QObject | None = None
+    ):
         super().__init__(parent)
         self._llm = ai.llm.LLM(choice, "", self, cache=True)
         self._tools = list(tools)
@@ -36,11 +39,11 @@ class Agent(PySide6.QtCore.QObject):
 
     # The conversation so far, with its answers and the results of their calls, as answer takes it.
     @property
-    def messages(self):
+    def messages(self) -> list[dict]:
         return list(self._messages)
 
     # Starts on messages, which end with the user's, with these instructions. search is whether it may search the web.
-    def start(self, messages, instructions, search):
+    def start(self, messages: list[dict], instructions: str, search: bool):
         self._messages = list(messages)
         self._instructions = instructions
         self._search = search
@@ -48,7 +51,7 @@ class Agent(PySide6.QtCore.QObject):
 
     # Goes on with the results of the last answer's calls, each {id, name, content, failed}. said is messages to add
     # after them, like those the user sent while the calls ran.
-    def give(self, results, said):
+    def give(self, results: list[dict], said: list[dict]):
         self._messages.append({"role": "tool", "results": list(results)})
         self._messages += said
         self._ask()
@@ -59,7 +62,7 @@ class Agent(PySide6.QtCore.QObject):
     def _ask(self):
         self._llm.ask(self._messages, self._instructions, self._search, self._tools)
 
-    def _take(self, reply):
+    def _take(self, reply: dict):
         message = {"role": "assistant", "content": reply["content"], "calls": reply["calls"], "native": reply["native"]}
         self._messages.append(message)
         if reply["calls"]:

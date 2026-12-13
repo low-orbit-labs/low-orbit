@@ -2,6 +2,7 @@ import argparse
 import pathlib
 import sys
 
+import PySide6.QtCore
 import PySide6.QtQml
 
 import ai.output_speech
@@ -11,7 +12,7 @@ import gui.app
 import gui.sounds
 
 
-def main():
+def main() -> int:
     argparse.ArgumentParser(prog="lo-chat", description="Chat with the AI model of your choice.").parse_args()
     chats = chat.saved_chats.SavedChats()
     PySide6.QtQml.qmlRegisterSingletonInstance(chat.saved_chats.SavedChats, "chat", 1, 0, "SavedChats", chats)
@@ -21,7 +22,7 @@ def main():
     PySide6.QtQml.qmlRegisterSingletonInstance(ai.output_speech.OutputSpeech, "chat", 1, 0, "OutputSpeech", speaker)
 
     # A tab opens the saved chat at its target, or else a new one. An "incognito:" target opens a new incognito chat.
-    def make_session(target, parent):
+    def make_session(target: PySide6.QtCore.QUrl, parent: PySide6.QtCore.QObject) -> chat.chat_tab.ChatTab:
         shared = (app.theme, app.fonts, app.accounts, parent)
         if target.scheme() == "incognito":
             return chat.chat_tab.ChatTab(chats, speaker, None, *shared, incognito=True)

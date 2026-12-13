@@ -1,6 +1,7 @@
 import contextlib
 import dataclasses
 import hashlib
+import pathlib
 import re
 
 import PySide6.QtCore
@@ -33,8 +34,8 @@ class Turn:
     duration: str = ""
     model: str = ""
     tokens: int = 0
-    web_searches: list = dataclasses.field(default_factory=list)
-    attachments: list = dataclasses.field(default_factory=list)
+    web_searches: list[dict] = dataclasses.field(default_factory=list)
+    attachments: list[Attachment] = dataclasses.field(default_factory=list)
     truncated: bool = False
 
 
@@ -51,12 +52,12 @@ class Chat:
     tokens: int = 0
     search: bool | None = None
     summary: dict | None = None
-    turns: list = dataclasses.field(default_factory=list)
+    turns: list[Turn] = dataclasses.field(default_factory=list)
 
     # The chat that a saved file's data holds. The file may come from an older version or have been changed by hand, so
     # whatever in its turns isn't as expected is left out.
     @classmethod
-    def parse(cls, data):
+    def parse(cls, data: dict) -> Chat:
         turns = []
         for saved in data["turns"]:
             if not isinstance(saved, dict):
@@ -94,17 +95,17 @@ class Chat:
         return chat
 
     # The chat as the data its file holds.
-    def dump(self):
+    def dump(self) -> dict:
         return dataclasses.asdict(self)
 
     @property
-    def attachments(self):
+    def attachments(self) -> list[Attachment]:
         attachments = [attachment for turn in self.turns for attachment in turn.attachments]
         return attachments
 
     # The text the chat is searched by: its name, messages, replies and attachments' names, casefolded.
     @property
-    def searchable_text(self):
+    def searchable_text(self) -> str:
         texts = [self.name]
         for turn in self.turns:
             texts += [turn.message, turn.reply]
@@ -119,7 +120,7 @@ class SavedChats(gui.saved_items.SavedItems):
     # Repeats changed for rows, because a property can't be notified by a signal inherited from the base class.
     rows_changed = PySide6.QtCore.Signal()
 
-    def __init__(self, parent=None):
+    def __init__(self, parent: PySide6.QtCore.QObject | None = None):
         # Each saved chat's attachments' ids, by its path. _held is the data of attachments not written yet, by id,
         # like those of an incognito chat.
         self._uses = {}
@@ -127,29 +128,29 @@ class SavedChats(gui.saved_items.SavedItems):
         super().__init__(FOLDER, parent)
         self.changed.connect(self.rows_changed)
 
-    def _validate(self, data):
+    def _validate(self, data) -> bool:
         return super()._validate(data) and isinstance(data.get("turns"), list)
 
-    def _on_loaded_or_saved(self, path, data):
+    def _on_loaded_or_saved(self, path: pathlib.Path, data: dict):
         chat = Chat.parse(data)
         self._uses[path] = {attachment.id for attachment in chat.attachments}
 
-    def _on_deleted(self, path):
+    def _on_deleted(self, path: pathlib.Path):
         self._forget_attachments(path, self._uses.pop(path, set()))
 
     # The saved chats as rows for a list, like the start screen's: the pinned first, then the rest, both with the last
     # changed first. The last row deletes all but the pinned.
     @PySide6.QtCore.Property(list, notify=rows_changed)
-    def rows(self):
+    def rows(self) -> list[dict]:
         return self.find_chats("")
 
     # The rows of the saved chats that have every word of the query, ignoring case, without the row that deletes them
     # all. With no words, all the rows. Each search reads the chats again.
     @PySide6.QtCore.Slot(str, result=list)
-    def find_chats(self, query):
+    def find_chats(self, query: str) -> list[dict]:
         words = query.casefold().split()
 
-        def has_words(path):
+        def has_words(path: pathlib.Path) -> bool:
             chat = self.load_chat(path)
             text = chat.searchable_text if chat is not None else ""
             return all(word in text for word in words)
@@ -167,19 +168,19 @@ class SavedChats(gui.saved_items.SavedItems):
         return rows
 
     # The chat saved at path, or None if it isn't there, can't be read or isn't valid.
-    def load_chat(self, path):
+    def load_chat(self, path: pathlib.Path) -> Chat | None:
         data = self.load(path)
         return Chat.parse(data) if data is not None else None
 
     # Holds an attachment's data in memory, and returns the id it's kept by.
-    def hold_attachment(self, data, kind):
+    def hold_attachment(self, data: bytes, kind: str) -> str:
         key = hashlib.sha256(data).hexdigest() + ai.attachments.SUFFIXES[kind]
         self._held.setdefault(key, data)
         return key
 
     # An attachment's data by its id, or None if it's gone. It comes from what's held, or from any saved chat that has
     # it, which is how a fork gets those of the chat it was forked from.
-    def read_attachment(self, key):
+    def read_attachment(self, key: str) -> bytes | None:
         if key in self._held:
             return self._held[key]
         for path in [path for path, keys in self._uses.items() if key in keys]:
@@ -188,7 +189,7 @@ class SavedChats(gui.saved_items.SavedItems):
         return None
 
     # A chat's attachments are written to its folder first, and those it no longer has are deleted from it after.
-    def save_chat(self, path, chat, pin=False):
+    def save_chat(self, path: pathlib.Path, chat: Chat, pin: bool = False):
         folder = path.with_suffix("")
         used = {attachment.id for attachment in chat.attachments if ATTACHMENT_ID.fullmatch(attachment.id)}
         for key in used:
@@ -204,7 +205,7 @@ class SavedChats(gui.saved_items.SavedItems):
 
     # Handles a button in a list of the chats. delete_all takes no target, and deletes all but the pinned.
     @PySide6.QtCore.Slot(str, str)
-    def act(self, name, target):
+    def act(self, name: str, target: str):
         if name != "delete_all":
             super().act(name, target)
             return
@@ -213,7 +214,7 @@ class SavedChats(gui.saved_items.SavedItems):
             self.deleted_by_user.emit(PySide6.QtCore.QUrl.fromLocalFile(str(path)).toString())
 
     # Deletes these attachments from the folder of the chat at path, and the folder once it's empty.
-    def _forget_attachments(self, path, keys):
+    def _forget_attachments(self, path: pathlib.Path, keys: set[str]):
         folder = path.with_suffix("")
         for key in keys:
             if ATTACHMENT_ID.fullmatch(key):

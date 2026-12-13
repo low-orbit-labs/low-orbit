@@ -1,4 +1,5 @@
 import collections
+import collections.abc
 import contextlib
 import os
 import pathlib
@@ -21,7 +22,7 @@ INTEGRATION = pathlib.Path(__file__).parent / "rc" / "zsh"
 
 # The environment that starts zsh from the integration. LOW_ORBIT_ZDOTDIR tells the integration where the user's own
 # startup files are.
-def make_environment():
+def make_environment() -> dict[str, str]:
     return os.environ | {
         "TERM": "xterm-256color",
         "ZDOTDIR": str(INTEGRATION),
@@ -30,14 +31,14 @@ def make_environment():
 
 
 # A shell's name from its program: zsh, bash or fish. Each has an integration in rc/<name>.
-def get_kind(program):
+def get_kind(program: str) -> str:
     name = pathlib.Path(program).name
     return name.lower().removesuffix(".exe") if sys.platform == "win32" else name
 
 
 # The default shell: zsh, or on Windows, which has none, the bash that comes with Git. The bash on Windows' PATH may be
 # the one that starts Linux instead.
-def find_default():
+def find_default() -> str:
     if sys.platform != "win32":
         return "zsh"
     git = shutil.which("git")
@@ -50,7 +51,7 @@ def find_default():
 
 
 # The command line and environment that start a shell from its integration.
-def build_startup(program):
+def build_startup(program: str) -> tuple[list[str], dict[str, str]]:
     folder = pathlib.Path(__file__).parent / "rc"
     variables = os.environ | {"TERM": "xterm-256color"}
     match get_kind(program):
@@ -72,7 +73,13 @@ class Shell(PySide6.QtCore.QObject):
     remote_changed = PySide6.QtCore.Signal(str)
 
     # wrap, if given, turns the shell's command line into the one that starts it, like a sandbox's.
-    def __init__(self, directory, parent=None, wrap=None, program=None):
+    def __init__(
+        self,
+        directory: pathlib.Path,
+        parent: PySide6.QtCore.QObject | None = None,
+        wrap: collections.abc.Callable[[list[str]], list[str]] | None = None,
+        program: str | None = None,
+    ):
         super().__init__(parent)
         command, variables = build_startup(program or find_default())
         command = wrap(command) if wrap is not None else command
@@ -96,7 +103,7 @@ class Shell(PySide6.QtCore.QObject):
         )
         self._notifier.activated.connect(self._read_output)
 
-    def run(self, command):
+    def run(self, command: str):
         self._commands.append(command)
         self._send_command()
 
@@ -107,11 +114,11 @@ class Shell(PySide6.QtCore.QObject):
             # Sent as a paste, so the shell takes a command of several lines as one.
             self.write(f"\x1b[200~{self._sent}\x1b[201~\r")
 
-    def write(self, text):
+    def write(self, text: str):
         self._process.write(text.encode())
 
     # On Windows, the processes the shell started. Git's bash.exe only starts the real bash, which isn't counted.
-    def _list_started(self):
+    def _list_started(self) -> list:
         try:
             first = psutil.Process(self._process.pid)
             children = first.children()
@@ -120,7 +127,7 @@ class Shell(PySide6.QtCore.QObject):
         except psutil.Error:
             return []
 
-    def resize(self, rows, columns):
+    def resize(self, rows: int, columns: int):
         self._process.setwinsize(rows, columns)
 
     def kill(self):
@@ -158,7 +165,7 @@ class Shell(PySide6.QtCore.QObject):
                 # It ended.
                 pass
 
-    def list_foreground(self):
+    def list_foreground(self) -> list[tuple[str, list[str]]]:
         if sys.platform == "win32":
             programs = []
             for process in self._list_started() if self._running and not self._remote else []:
@@ -191,7 +198,7 @@ class Shell(PySide6.QtCore.QObject):
 
     # How the process ended, once it has: its exit status, or None if a signal ended it.
     @property
-    def status(self):
+    def status(self) -> int | None:
         return self._process.exitstatus
 
     def close(self):
@@ -199,7 +206,7 @@ class Shell(PySide6.QtCore.QObject):
         self._process.close()
 
     def _read_output(self):
-        def pass_on(chunk):
+        def pass_on(chunk: bytes):
             if self._running and chunk:
                 self.output.emit(chunk)
             elif not self._prompted:

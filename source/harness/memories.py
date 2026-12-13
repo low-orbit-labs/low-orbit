@@ -1,3 +1,5 @@
+import pathlib
+
 import harness.workspace_files
 
 # How many of a memory's first lines recall shows, and the most memories it lists, the latest changed first.
@@ -55,7 +57,7 @@ NAMES = {tool["name"] for tool in TOOLS}
 
 
 # What recall returns: the memories in folder that hold query, case ignored, or all of them if query is empty.
-def search_memories(folder, query=""):
+def search_memories(folder: pathlib.Path, query: str = "") -> str:
     found = []
     for path in folder.glob("*.md"):
         if path.name.startswith("."):
@@ -82,8 +84,8 @@ def search_memories(folder, query=""):
 
 # Runs a memory tool on the memories in folder and returns a result like harness.tools.run_tool's. Its changed is always
 # None, since memories aren't part of the work. Raises harness.workspace_files.ToolError.
-def run_tool(folder, name, arguments):
-    def get(key, default=None):
+def run_tool(folder: pathlib.Path, name: str, arguments: dict) -> dict:
+    def get(key: str, default: str | None = None) -> str:
         value = arguments.get(key, default)
         if not isinstance(value, str):
             raise harness.workspace_files.ToolError(f"It needs {key}, as text.")

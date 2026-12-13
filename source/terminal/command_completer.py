@@ -1,4 +1,5 @@
 import os
+import pathlib
 import secrets
 import sys
 
@@ -20,7 +21,7 @@ class CommandCompleter(PySide6.QtCore.QObject):
     # Asks the input box to show this text, with its cursor at this position.
     replace = PySide6.QtCore.Signal(str, int)
 
-    def __init__(self, directory, program, parent):
+    def __init__(self, directory: pathlib.Path, program: str, parent: PySide6.QtCore.QObject | None):
         super().__init__(parent)
         self._directory = str(directory)
         self._program = program
@@ -87,14 +88,14 @@ class CommandCompleter(PySide6.QtCore.QObject):
         self._notifier.activated.connect(self._read_output)
 
     @PySide6.QtCore.Property(str, notify=ghost_changed)
-    def ghost(self):
+    def ghost(self) -> str:
         return self._ghost
 
     @PySide6.QtCore.Property(list, notify=options_changed)
-    def options(self):
+    def options(self) -> list[dict]:
         return self._options
 
-    def set_enabled(self, enabled):
+    def set_enabled(self, enabled: bool):
         self._enabled = enabled
         if not enabled:
             self._pause.stop()
@@ -102,12 +103,12 @@ class CommandCompleter(PySide6.QtCore.QObject):
             self._show_ghost("", None)
             self._list([], None)
 
-    def move(self, directory):
+    def move(self, directory: str):
         self._directory = directory
         self._typed = None
 
     @PySide6.QtCore.Slot(str, int)
-    def on_input_changed(self, text, cursor):
+    def on_input_changed(self, text: str, cursor: int):
         if (text, cursor) == (self._text, self._cursor):
             return
         self._text, self._cursor = text, cursor
@@ -130,7 +131,7 @@ class CommandCompleter(PySide6.QtCore.QObject):
             self._ask("tab", self._text[: self._cursor], self._text[self._cursor :])
 
     @PySide6.QtCore.Slot(int)
-    def pick(self, index):
+    def pick(self, index: int):
         if self._listed is not None and 0 <= index < len(self._options):
             self._ask("pick", *self._listed, self._options[index]["word"])
 
@@ -153,25 +154,25 @@ class CommandCompleter(PySide6.QtCore.QObject):
 
     # Shell commands are completed while the completer is enabled. The arguments of the meta-commands in ARGUMENTS
     # always are, and other meta-commands never are.
-    def _can_complete(self, text, cursor):
+    def _can_complete(self, text: str, cursor: int) -> bool:
         span = gui.meta_commands.find_name_span(text)
         if span is None:
             return self._enabled
         return text[span[0] + 1 : span[1]] in ARGUMENTS and cursor > span[1]
 
-    def _show_ghost(self, ghost, taken):
+    def _show_ghost(self, ghost: str, taken: tuple[str, int] | None):
         self._taken = taken
         if ghost != self._ghost:
             self._ghost = ghost
             self.ghost_changed.emit()
 
-    def _list(self, options, text):
+    def _list(self, options: list[dict], text: str | None):
         self._listed_text = text
         if options != self._options:
             self._options = options
             self.options_changed.emit()
 
-    def _ask(self, kind, before, after="", pick=""):
+    def _ask(self, kind: str, before: str, after: str = "", pick: str = ""):
         # Only the newest request waits: what was typed since makes older ones moot.
         self._number += 1
         self._next = (self._number, kind, before, after, pick)
@@ -221,9 +222,9 @@ class CommandCompleter(PySide6.QtCore.QObject):
         if self._server is None:
             self._take(data)
 
-    def _take(self, data):
-        def handle(answer):
-            def parse_options(matches):
+    def _take(self, data: bytes):
+        def handle(answer: str):
+            def parse_options(matches: list[str]) -> list[dict]:
                 options = {}
                 for match in matches:
                     word, _, shown = match.partition("\x1f")

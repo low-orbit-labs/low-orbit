@@ -33,14 +33,14 @@ OUTPUT_TAIL = 20_000
 ANSI = re.compile(rb"\x1b\[[0-?]*[ -/]*[@-~]|\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)|\x1b[@-Z\\-_]")
 
 
-def fence_text(text, language=""):
+def fence_text(text: str, language: str = "") -> str:
     longest = max((len(run) for run in re.findall(r"`+", text)), default=0)
     fence = "`" * max(3, longest + 1)
     return f"{fence}{language}\n{text}\n{fence}"
 
 
 # The given files that are text, joined into one text with each under its name, for where files can't be attached.
-def read_attached_text(files, most=4000):
+def read_attached_text(files: list[harness.saved_sessions.Attachment], most: int = 4000) -> str:
     texts = []
     for file in files:
         if file.type == "text/plain":
@@ -49,13 +49,13 @@ def read_attached_text(files, most=4000):
 
 
 # Text as a file given to the agent with a note.
-def make_text_file(name, text):
+def make_text_file(name: str, text: str) -> harness.saved_sessions.Attachment:
     return harness.saved_sessions.Attachment(name, "text/plain", base64.b64encode(text.encode()).decode())
 
 
 # A command's output as plain text: without escape sequences, with only what was last written over each line, and
 # with its middle cut if it's long.
-def make_plain(data):
+def make_plain(data: bytes) -> str:
     text = ANSI.sub(b"", data).decode(errors="replace").replace("\r\n", "\n")
     text = "\n".join(line.rsplit("\r", 1)[-1] for line in text.split("\n")).strip("\n")
     if len(text) > OUTPUT_HEAD + OUTPUT_TAIL:
@@ -65,19 +65,21 @@ def make_plain(data):
 
 
 # What the agent said last in a turn.
-def get_last_text(turn):
+def get_last_text(turn: harness.saved_sessions.Turn) -> str:
     return next((step["text"] for step in reversed(turn.steps) if step["kind"] == "text" and step["text"]), "")
 
 
 # Counts a file as changed in the turn: what it held before its first change there, and what it holds now.
-def record_change(turn, path, before, after):
+def record_change(turn: harness.saved_sessions.Turn, path: str, before: str | dict | None, after: str | dict | None):
     turn.changes.setdefault(path, {"before": before})["after"] = after
 
 
 # A call as a line in its reply, as (parts, style, href), with parts in the form gui.markdown.render takes. The style
 # is red if the call failed, and yellow while it waits to be allowed. printed and preview are as build_details takes
 # them. shown is whether the line's details show, which its chevron reflects.
-def build_line(step, subagents, printed=None, preview=None, shown=False):
+def build_line(
+    step: dict, subagents: dict, printed: bytes | None = None, preview: str | None = None, shown: bool = False
+) -> tuple[list[tuple[str, str]], str, str]:
     arguments = step["arguments"] or {}
     state = step["state"]
     command = " ".join(str(arguments.get("command", "")).split())
@@ -161,7 +163,7 @@ def build_line(step, subagents, printed=None, preview=None, shown=False):
 
 # What a call's line shows when it's clicked, as Markdown, or "" for nothing. printed is what the call's command has
 # printed so far, if that's known. preview is the diff of what a call waiting to be allowed would change.
-def build_details(step, printed=None, preview=None):
+def build_details(step: dict, printed: bytes | None = None, preview: str | None = None) -> str:
     arguments = step["arguments"] or {}
     name = step["name"]
     if name in harness.tools.EDITING:
@@ -190,8 +192,8 @@ def build_details(step, printed=None, preview=None):
 
 
 # Turns as text for the assistant to summarize: for each turn, one part for what was asked and one for the agent's work.
-def summarize_turns(turns):
-    def summarize_work(turn):
+def summarize_turns(turns: list[harness.saved_sessions.Turn]) -> list[str]:
+    def summarize_work(turn: harness.saved_sessions.Turn) -> str:
         parts = []
         for step in turn.steps:
             if step["kind"] == "text":

@@ -76,9 +76,9 @@ PUNCTUATION = set("();<>|&")
 
 # Whether a command line runs only commands that read. Each must be in CLEARED, without the options that would make it
 # do more, and nothing may be written except to /dev/null.
-def is_cleared(command):
+def is_cleared(command) -> bool:
     # The characters the shell reads as more than text: unquoted ones, and $ in double quotes.
-    def find_live():
+    def find_live() -> list[str]:
         found, quote, escaped = [], "", False
         for char in command:
             if escaped:
@@ -94,7 +94,7 @@ def is_cleared(command):
         return found
 
     # Each joined command's words, or None when the commands can't be told apart or something is written to a file.
-    def split_commands():
+    def split_commands() -> list[list[str]] | None:
         lexer = shlex.shlex(command, posix=True, punctuation_chars=True)
         lexer.whitespace_split = True
         lexer.commenters = ""
@@ -122,9 +122,9 @@ def is_cleared(command):
         return commands
 
     # Whether a command, given as its words, is cleared.
-    def is_reading(words):
+    def is_reading(words: list[str]) -> bool:
         # Whether a word gives an option. Long options may be shortened, and short ones given together.
-        def matches_option(word, option):
+        def matches_option(word: str, option: str) -> bool:
             if option.startswith("--"):
                 spelled = word[2:].partition("=")[0]
                 return word.startswith("--") and bool(spelled) and option[2:].startswith(spelled)

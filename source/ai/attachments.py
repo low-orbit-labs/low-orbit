@@ -1,3 +1,4 @@
+import collections.abc
 import pathlib
 
 import PySide6.QtCore
@@ -27,13 +28,13 @@ class AttachmentError(Exception):
 
 
 # Codicons' file-media, file-pdf and file.
-def get_icon(kind):
+def get_icon(kind: str) -> str:
     return "" if kind.startswith("image/") else "" if kind == "application/pdf" else ""
 
 
 # Returns the MIME type and data to send. An image may be scaled down or re-encoded. Raises AttachmentError for a file
 # that can't be attached.
-def prepare_file(name, data):
+def prepare_file(name: str, data: bytes) -> tuple[str, bytes]:
     if data.startswith(b"%PDF-"):
         if len(data) > PDF_LIMIT:
             raise AttachmentError(f"{name} is too big to attach: PDFs can be up to 30 MB.")
@@ -80,7 +81,7 @@ def prepare_file(name, data):
 
 
 # Attachments as chips for a block or the input, each {name, icon}. Each attachment has a name and a type.
-def make_chips(items):
+def make_chips(items: collections.abc.Sequence) -> list[dict]:
     return [{"name": item.name, "icon": get_icon(item.type)} for item in items]
 
 
@@ -91,22 +92,26 @@ class PendingAttachments(PySide6.QtCore.QObject):
     # Why something couldn't be attached.
     failed = PySide6.QtCore.Signal(str)
 
-    def __init__(self, keep, parent=None):
+    def __init__(
+        self,
+        keep: collections.abc.Callable,
+        parent: PySide6.QtCore.QObject | None = None,
+    ):
         super().__init__(parent)
         self._keep = keep
         self.items = []
 
     @PySide6.QtCore.Property(list, notify=changed)
-    def chips(self):
+    def chips(self) -> list[dict]:
         return make_chips(self.items)
 
-    def add(self, name, data):
+    def add(self, name: str, data: bytes):
         kind, data = prepare_file(name, data)
         self.items.append(self._keep(name, kind, data))
         self.changed.emit()
 
     # Returns why it couldn't be attached, or None.
-    def add_file(self, path):
+    def add_file(self, path: pathlib.Path) -> str | None:
         try:
             if path.stat().st_size > FILE_LIMIT:
                 raise AttachmentError(f"{path.name} is too big to attach.")
@@ -119,7 +124,7 @@ class PendingAttachments(PySide6.QtCore.QObject):
 
     # Attaches files, like those dropped on the tab or picked. Any that can't be attached emits failed.
     @PySide6.QtCore.Slot(list)
-    def attach(self, urls):
+    def attach(self, urls: list):
         for url in urls:
             url = PySide6.QtCore.QUrl(url)
             if not url.isLocalFile():
@@ -130,7 +135,7 @@ class PendingAttachments(PySide6.QtCore.QObject):
     # Attaches the copied files or image, like a screenshot, and returns whether there were any. If not, the input
     # pastes the text as usual.
     @PySide6.QtCore.Slot(result=bool)
-    def paste(self):
+    def paste(self) -> bool:
         copied = PySide6.QtGui.QGuiApplication.clipboard().mimeData()
         files = [url for url in copied.urls() if url.isLocalFile()] if copied.hasUrls() else []
         if files:
@@ -149,18 +154,18 @@ class PendingAttachments(PySide6.QtCore.QObject):
         return True
 
     @PySide6.QtCore.Slot(int)
-    def detach(self, index):
+    def detach(self, index: int):
         if 0 <= index < len(self.items):
             del self.items[index]
             self.changed.emit()
 
-    def take(self):
+    def take(self) -> list:
         items, self.items = self.items, []
         if items:
             self.changed.emit()
         return items
 
-    def put_back(self, items):
+    def put_back(self, items: list):
         if items:
             self.items = [*items, *self.items]
             self.changed.emit()

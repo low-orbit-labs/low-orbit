@@ -1,16 +1,20 @@
+import collections.abc
 import dataclasses
 import pathlib
 import time
 
 import PySide6.QtCore
 
+import ai.backend_choice
 import ai.llm
 import gui.response_blocks
 import harness.pending_changes
 import harness.sandbox
+import harness.saved_sessions
 import harness.transcript
 import shell.output
 import shell.shell
+import shell.ssh
 
 # Tells the assistant how to name the running commands, for the list that their status bar icon opens.
 LABELING = (
@@ -27,10 +31,10 @@ DROPPED = "Its turn was dropped."
 @dataclasses.dataclass
 class CommandRun:
     step: dict
-    turn: object
+    turn: harness.saved_sessions.Turn | None
     started: float
     since: int
-    layered: object = None
+    layered: harness.sandbox.SandboxPolicy | None = None
     data: bytes = b""
     # The command the agent waits for has a screen, which answers the terminal queries it makes. One in the scratchpad
     # holds the tab's zsh, to put back when it ends. killed is whether the user killed it.
@@ -59,7 +63,15 @@ class CommandRunner(PySide6.QtCore.QObject):
 
     # policy() returns the sandbox's policy as it is now. root is the workspace's folder in the app's data. What's
     # pending of the tab's commands is kept under it, in the session's pending folder, which keep_pending_in sets.
-    def __init__(self, workspace, host, policy, assistant_choice, root, parent=None):
+    def __init__(
+        self,
+        workspace: pathlib.Path,
+        host: shell.ssh.SshHost | None,
+        policy: collections.abc.Callable[[], harness.sandbox.SandboxPolicy],
+        assistant_choice: ai.backend_choice.BackendChoice,
+        root: pathlib.Path,
+        parent: PySide6.QtCore.QObject | None = None,
+    ):
         super().__init__(parent)
         self._workspace = workspace
         self._host = host
@@ -93,50 +105,50 @@ class CommandRunner(PySide6.QtCore.QObject):
 
     # Commands run in the sandbox unless it can't run, or /sandbox turned it off.
     @property
-    def sandboxed(self):
+    def sandboxed(self) -> bool:
         return not self.problem and not self.unsandboxed
 
     @property
-    def running(self):
+    def running(self) -> list[CommandRun]:
         running = [run for run in self._background.values() if run.step.get("code") is None]
         return [self._command, *running] if self._command is not None else running
 
     # Whether a background command is running that will end by itself. A direct command, like a server, may never end.
     @property
-    def working(self):
+    def working(self) -> bool:
         steps = [run.step for run in self._background.values()]
         return any(step.get("code") is None and not step["arguments"].get("direct") for step in steps)
 
     # What a step's command has printed, or None unless it's running or ran in the background.
-    def get_output(self, step):
+    def get_output(self, step: dict) -> bytes | None:
         runs = [*filter(None, [self._command]), *self._background.values()]
         return next((run.data for run in runs if run.step is step), None)
 
     # Whether a step is a command in the background that's still running.
-    def is_running(self, step):
+    def is_running(self, step: dict) -> bool:
         return step.get("background") in self._background and step.get("code") is None
 
     # From the next command on, what's pending of the tab's commands is kept in folder, a session's pending folder.
     # That command starts where the session's last command ended, with what it exported.
-    def keep_pending_in(self, folder):
+    def keep_pending_in(self, folder: pathlib.Path):
         if self._pending is not None:
             self._pending.root = folder
 
-    def resize(self, columns, lines):
+    def resize(self, columns: int, lines: int):
         self._columns = max(20, columns)
         self._lines = max(5, lines)
         if self._shell is not None:
             self._shell.resize(self._lines, self._columns)
 
     # Stops the command the agent waits for, and tells the agent why.
-    def stop(self, why):
+    def stop(self, why: str):
         if self._command is not None:
             if self._shell is not None:
                 self._shell.kill()
             self._end_command(130, why)
 
     # Ends a command in the background without telling the agent, as when its turn is dropped.
-    def drop(self, step):
+    def drop(self, step: dict):
         if self.is_running(step):
             self._end_background(self._background[step["background"]], 137, DROPPED, now=True)
 
@@ -155,7 +167,7 @@ class CommandRunner(PySide6.QtCore.QObject):
                 self.labeler.ask([{"role": "user", "content": run.step["arguments"]["command"]}])
                 return
 
-    def _take_label(self, label):
+    def _take_label(self, label: str):
         step, self._labeling = self._labeling, None
         if step is not None:
             step["label"] = " ".join(label.split()).strip("\"'.")[:40]
@@ -164,7 +176,7 @@ class CommandRunner(PySide6.QtCore.QObject):
 
     # Kills a running command by its call's id. The agent is told, and carries on. The kill is repeated until the
     # command ends, because a command that zsh hasn't started yet isn't in the foreground to be killed.
-    def kill(self, call):
+    def kill(self, call: str):
         if (run := self._find_background(call)) is not None:
             self._end_background(run, 137, "The user killed it.")
             return
@@ -180,14 +192,14 @@ class CommandRunner(PySide6.QtCore.QObject):
             self._kill_timer.stop()
 
     # Why nothing can run in the scratchpad, or "" if it can. There's no scratchpad without the sandbox.
-    def _find_scratch_problem(self):
+    def _find_scratch_problem(self) -> str:
         if self.problem:
             return f"Nothing can run in the scratchpad: {self.problem}"
         if self._policy().scratch is None:
             return "There's no scratchpad here."
         return ""
 
-    def run(self, step, turn):
+    def run(self, step: dict, turn: harness.saved_sessions.Turn | None):
         command = step["arguments"].get("command")
         if not isinstance(command, str) or not command.strip():
             self.finished.emit(step, "It needs a command.", True)
@@ -222,7 +234,7 @@ class CommandRunner(PySide6.QtCore.QObject):
         self._shell.run(command)
 
     # A zsh for a command, under the given policy, like its layer's or the scratchpad's, or the tab's if None.
-    def _make_shell(self, given):
+    def _make_shell(self, given: harness.sandbox.SandboxPolicy | None) -> shell.shell.Shell:
         if self._host is not None:
             made = shell.shell.Shell(pathlib.Path.home(), self, wrap=self._build_remote_program)
         else:
@@ -233,13 +245,13 @@ class CommandRunner(PySide6.QtCore.QObject):
         made.resize(self._lines, self._columns)
         return made
 
-    def _take_output(self, data):
+    def _take_output(self, data: bytes):
         if self._command is not None:
             self._command.data += data
             self._command.screen.feed(data)
             self.printed.emit(self._command.step)
 
-    def _end_command(self, code, note=""):
+    def _end_command(self, code: int, note: str = ""):
         run = self._command
         if run is None:
             return
@@ -272,7 +284,9 @@ class CommandRunner(PySide6.QtCore.QObject):
 
     # Applies a command's layer to the workspace, under the policy it ran with. What it changed counts as the turn's
     # changes, like the file tools' changes. Returns the changes that weren't kept, one "path: why" per line, or "".
-    def _apply_layer(self, policy, since, turn):
+    def _apply_layer(
+        self, policy: harness.sandbox.SandboxPolicy, since: int, turn: harness.saved_sessions.Turn | None
+    ) -> str:
         changed, refused = self._pending.apply_layer(policy, since)
         if turn is not None:
             for path, (before, after) in changed.items():
@@ -280,7 +294,7 @@ class CommandRunner(PySide6.QtCore.QObject):
         return "\n".join(f"{path}: {why}" for path, why in sorted(refused.items()))
 
     # The command line that starts zsh in the workspace, on its machine. A shell runs it in place of its own.
-    def _build_remote_program(self, program):
+    def _build_remote_program(self, program: list[str]) -> list[str]:
         confine = harness.sandbox.build_remote_command(self._policy()) if self.sandboxed else None
         return self._host.build_program(self._workspace, confine)
 
@@ -296,7 +310,7 @@ class CommandRunner(PySide6.QtCore.QObject):
 
     # Starts a command in the background, in its own shell, sandboxed as the tab is now. The call is done at once, and
     # its line's details show what the command prints.
-    def run_background(self, step, turn):
+    def run_background(self, step: dict, turn: harness.saved_sessions.Turn | None):
         command = step["arguments"].get("command")
         if not isinstance(command, str) or not command.strip():
             self.finished.emit(step, "It needs a command.", True)
@@ -331,14 +345,14 @@ class CommandRunner(PySide6.QtCore.QObject):
         self.finished.emit(step, told, False)
 
     # Keeps only the last megabyte printed, since a background command can run for long.
-    def _take_background(self, run, data):
+    def _take_background(self, run: CommandRun, data: bytes):
         if run.step.get("code") is None:
             run.data = (run.data + data)[-1_000_000:]
             self.printed.emit(run.step)
 
     # Ends a background command, whether it ended by itself or is being killed, which closing its shell does. Its layer
     # is applied once the shell is closed: at once if now, like when the tab closes, or else a moment later.
-    def _end_background(self, run, code, note="", now=False):
+    def _end_background(self, run: CommandRun, code: int, note: str = "", now: bool = False):
         step = run.step
         if step.get("code") is not None:
             return
@@ -380,11 +394,11 @@ class CommandRunner(PySide6.QtCore.QObject):
         self._background = {}
 
     # A background command by its name, or by the id of the call that started it, which the status bar uses.
-    def _find_background(self, key):
+    def _find_background(self, key: str) -> CommandRun | None:
         return self._background.get(key) or next((r for r in self._background.values() if r.step["id"] == key), None)
 
     # The agent looks at a command in the background, or stops it.
-    def look(self, step):
+    def look(self, step: dict):
         name = step["arguments"].get("id")
         found = self._find_background(name) if isinstance(name, str) else None
         if found is None:

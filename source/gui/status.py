@@ -1,13 +1,25 @@
 import PySide6.QtCore
 
+import ai.backend_choice
 
-def make_segment(icon, text, style, action=""):
+
+def make_segment(icon: str, text: str, style: str, action: str = "") -> dict[str, str]:
     return {"icon": icon, "text": text, "style": style, "action": action}
 
 
 # A row of a list, like a status bar popup's or a start page's. kind is "heading", "note" or "item", and style names a
 # theme color. expanded is whether a tree folder is open, None for other rows. Extras are passed back on a click.
-def make_row(kind, text, icon="", style="", chosen=False, current=False, depth=0, expanded=None, **extra):
+def make_row(
+    kind: str,
+    text: str,
+    icon: str = "",
+    style: str = "",
+    chosen: bool = False,
+    current: bool = False,
+    depth: int = 0,
+    expanded: bool | None = None,
+    **extra,
+) -> dict:
     return {
         "kind": kind,
         "text": text,
@@ -21,7 +33,7 @@ def make_row(kind, text, icon="", style="", chosen=False, current=False, depth=0
 
 
 # A number of tokens, shortened, like 1.2k.
-def format_count(number):
+def format_count(number: int) -> str:
     for size, suffix in ((1_000_000, "M"), (1_000, "k")):
         if number >= size:
             return f"{number / size:.1f}".removesuffix(".0") + suffix
@@ -30,7 +42,9 @@ def format_count(number):
 
 # The usage segments: the assistant's summary, if the app has an assistant, then the model with its effort, then the
 # tokens used.
-def build_usage(choice, tokens, assistant=None):
+def build_usage(
+    choice: ai.backend_choice.BackendChoice, tokens: int, assistant: ai.backend_choice.BackendChoice | None = None
+) -> list[dict[str, str]]:
     effort = choice.effort_used
     text = f"{choice.model} · {effort}" if effort else choice.model
     # Codicons' sparkle for the assistant, and Material Design's robot for the model.
@@ -48,23 +62,27 @@ class Segments(PySide6.QtCore.QAbstractListModel):
     ROLES = ("icon", "text", "style", "action")
     FIRST_ROLE = int(PySide6.QtCore.Qt.ItemDataRole.UserRole)
 
-    def __init__(self, parent=None):
+    def __init__(self, parent: PySide6.QtCore.QObject | None = None):
         super().__init__(parent)
         self._segments = []
 
     def roleNames(self):
         return {self.FIRST_ROLE + i: role.encode() for i, role in enumerate(self.ROLES)}
 
-    def rowCount(self, parent=None):
+    def rowCount(self, parent: PySide6.QtCore.QModelIndex | PySide6.QtCore.QPersistentModelIndex | None = None) -> int:
         return len(self._segments)
 
-    def data(self, index, role=PySide6.QtCore.Qt.ItemDataRole.DisplayRole):
+    def data(
+        self,
+        index: PySide6.QtCore.QModelIndex | PySide6.QtCore.QPersistentModelIndex,
+        role: int = PySide6.QtCore.Qt.ItemDataRole.DisplayRole,
+    ):
         number = role - self.FIRST_ROLE
         if not 0 <= number < len(self.ROLES):
             return None
         return self._segments[index.row()][self.ROLES[number]]
 
-    def show(self, segments):
+    def show(self, segments: list[dict[str, str]]):
         if len(segments) != len(self._segments):
             self.beginResetModel()
             self._segments = list(segments)

@@ -1,14 +1,19 @@
+import collections.abc
 import html
 import time
 
 import PySide6.QtCore
 
 import ai.attachments
+import gui.fonts
 import gui.markdown
 import gui.response_blocks
+import gui.theme
+import harness.conversation
 import harness.subagents
 import harness.tools
 import harness.transcript
+import harness.workspace_files
 
 # A waiting call's buttons, with Codicons' check and close, and a message's, with refresh, discard and repo-forked.
 APPROVE = {"name": "approve", "icon": "", "tip": "Allow", "shown": True, "style": "green"}
@@ -34,7 +39,7 @@ FIELDS = (
 )
 
 
-def make_block(command="", output="", status=0, **fields):
+def make_block(command: str = "", output: str = "", status: int = 0, **fields) -> dict:
     empty = {field: "" for field in FIELDS} | {"command_actions": [], "output_actions": [], "attachments": []}
     return empty | {"command": command, "output": output, "status": status} | fields
 
@@ -44,7 +49,16 @@ def make_block(command="", output="", status=0, **fields):
 # which every other block comes before. printed(step) returns what the step's command has printed so far, or None if
 # that isn't known.
 class ConversationView(PySide6.QtCore.QObject):
-    def __init__(self, conversation, files, theme, fonts, start, printed, parent=None):
+    def __init__(
+        self,
+        conversation: harness.conversation.Conversation,
+        files: harness.workspace_files.WorkspaceFiles,
+        theme: gui.theme.Theme,
+        fonts: gui.fonts.Fonts,
+        start: collections.abc.Callable[[], int],
+        printed: collections.abc.Callable[[dict], bytes | None],
+        parent: PySide6.QtCore.QObject | None = None,
+    ):
         super().__init__(parent)
         self._conversation = conversation
         self._files = files
@@ -76,16 +90,16 @@ class ConversationView(PySide6.QtCore.QObject):
         fonts.changed.connect(self._show_replies)
 
     # Adds a block above those of the waiting messages, and returns its row.
-    def add(self, entry):
+    def add(self, entry: dict) -> int:
         row = self._start()
         self.blocks.insert(row, entry)
         return row
 
-    def show_notice(self, text):
+    def show_notice(self, text: str):
         self.add(make_block(output=gui.response_blocks.format_notice(text), status=1))
 
     # Shows the conversation from its start, as when a session is opened. Covered is how many turns are compacted.
-    def open(self, covered):
+    def open(self, covered: int):
         self._divider_row = None
         self._places = {}
         self._unshown = {}
@@ -124,7 +138,7 @@ class ConversationView(PySide6.QtCore.QObject):
             self.blocks.update(self.rows[covered], "divider", DIVIDER)
 
     # The agent started on the turn at index, asked at this time, by time.monotonic.
-    def start_turn(self, index, asked):
+    def start_turn(self, index: int, asked: float):
         self._forget_places()
         self._asked = asked
         row = self.rows[index]
@@ -135,7 +149,7 @@ class ConversationView(PySide6.QtCore.QObject):
 
     # Gives a new step of the turn being worked on its place: the reply block of the step before it, or a new block
     # if the step follows a message of the user's.
-    def place(self, step):
+    def place(self, step: dict):
         if id(step) in self._places:
             return
         turn = self._conversation.turn
@@ -151,40 +165,40 @@ class ConversationView(PySide6.QtCore.QObject):
         self._places[id(step)] = {"step": step, "row": row, "expanded": False}
 
     # A message given to the agent while it works shows in the block at row, or nowhere if row is None.
-    def place_message(self, step, row):
+    def place_message(self, step: dict, row: int | None):
         self._places[id(step)] = {"step": step, "row": row, "expanded": False}
 
     # Shows a step as it is now, if it still has a place.
-    def show(self, step):
+    def show(self, step: dict):
         self._unshown.pop(id(step), None)
         place = self._places.get(id(step))
         if place is not None and place["row"] is not None:
             self._show_reply(place["row"])
 
     # Shows a step as it is now, or a moment later if steps were shown only just now.
-    def show_soon(self, step):
+    def show_soon(self, step: dict):
         self._unshown[id(step)] = step
         if not self._show_timer.isActive():
             self._show_unshown()
 
     # The call with the id key that shows in the block at row, or None.
-    def find_call(self, row, key):
+    def find_call(self, row: int, key: str) -> dict | None:
         steps = [place["step"] for place in self._places.values() if place["row"] == row]
         return next((step for step in steps if step["kind"] == "call" and step["id"] == key), None)
 
     # The call waiting to be allowed in the block at row, if one is.
-    def find_asking(self, row):
+    def find_asking(self, row: int) -> dict | None:
         steps = [place["step"] for place in self._places.values() if place["row"] == row]
         return next((step for step in steps if step["kind"] == "call" and step["state"] == "asking"), None)
 
     # Shows a call's details, or hides them.
-    def toggle_details(self, step):
+    def toggle_details(self, step: dict):
         place = self._places[id(step)]
         place["expanded"] = not place["expanded"]
         self._show_reply(place["row"])
 
     # The turn at index ended. Its block shows how, and the replies that hold the given steps are shown again.
-    def end_turn(self, index, steps):
+    def end_turn(self, index: int, steps: list[dict]):
         self._clock_timer.stop()
         self._show_timer.stop()
         self._unshown = {}
@@ -203,7 +217,7 @@ class ConversationView(PySide6.QtCore.QObject):
             self.add(make_block(output=html.escape(turn.error), status=1))
 
     # The turn at index is asked again, with this message and these chips. The blocks after its own are removed.
-    def retry_turn(self, index, message, chips):
+    def retry_turn(self, index: int, message: str, chips: list[dict]):
         row = self.rows[index]
         self.blocks.keep(range(row + 1))
         self.blocks.update(row, "command", message)
@@ -211,7 +225,7 @@ class ConversationView(PySide6.QtCore.QObject):
 
     # Keeps only the first count turns, as the conversation now has, with the blocks that came before the next turn's,
     # like a notice.
-    def drop_turns(self, count):
+    def drop_turns(self, count: int):
         if count < len(self.rows):
             if self._divider_row is not None and self._divider_row >= self.rows[count]:
                 self._divider_row = None
@@ -221,7 +235,7 @@ class ConversationView(PySide6.QtCore.QObject):
 
     # The turns up to count are being compacted. If a /compact asked for it, a block of its own says so. Otherwise the
     # message that waits for it does.
-    def show_compacting(self, count, asked):
+    def show_compacting(self, count: int, asked: bool):
         self._compact_row = self.add(make_block(status=-1, divider=COMPACTING)) if asked else None
         if not asked and count < len(self.rows):
             self.blocks.update(self.rows[count], "divider", COMPACTING)
@@ -229,7 +243,7 @@ class ConversationView(PySide6.QtCore.QObject):
     # Shows how compacting ended. The block of a /compact that asked for it becomes the divider, or shows why it
     # failed. Compacting that started by itself shows a notice only if it failed, since the waiting message shows the
     # divider.
-    def end_compacting(self, count, text, status):
+    def end_compacting(self, count: int, text: str, status: int):
         if status == 0:
             self._divider_row = None
             if count < len(self.rows):
@@ -249,7 +263,7 @@ class ConversationView(PySide6.QtCore.QObject):
             self.show_notice(text)
 
     # The summary that covered this many turns no longer stands, so nothing shows the divider.
-    def forget_summary(self, covered):
+    def forget_summary(self, covered: int):
         if covered < len(self.rows):
             self.blocks.update(self.rows[covered], "divider", "")
         if self._divider_row is not None and self._divider_row < self.blocks.rowCount():
@@ -282,7 +296,7 @@ class ConversationView(PySide6.QtCore.QObject):
 
     # Shows the reply block at row as it is now: the text of its steps, with its calls as lines among the text, and the
     # details of the calls that were clicked or wait to be allowed. A call that waits gives the block its buttons.
-    def _show_reply(self, row):
+    def _show_reply(self, row: int):
         places = [place for place in self._places.values() if place["row"] == row]
         places = [place for place in places if place["step"]["kind"] != "message"]
         turn = next(

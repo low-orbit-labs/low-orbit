@@ -12,7 +12,7 @@ class Voice(PySide6.QtCore.QObject):
     # What was heard for the session, and whether to send the input then.
     heard = PySide6.QtCore.Signal(PySide6.QtCore.QObject, str, bool)
 
-    def __init__(self, speech, parent=None):
+    def __init__(self, speech: ai.input_speech.InputSpeech, parent: PySide6.QtCore.QObject | None = None):
         super().__init__(parent)
         self._speech = speech
         self._owner = None
@@ -27,21 +27,21 @@ class Voice(PySide6.QtCore.QObject):
 
     # The session it listens for, or last listened for.
     @PySide6.QtCore.Property(PySide6.QtCore.QObject, notify=changed)
-    def owner(self):
+    def owner(self) -> PySide6.QtCore.QObject | None:
         return self._owner
 
     # "listening", "hearing" while what was said is made into text, or "" for neither.
     @PySide6.QtCore.Property(str, notify=changed)
-    def state(self):
+    def state(self) -> str:
         return self._state
 
     # Why the last attempt to hear the owner failed, or "". Cleared when it's toggled again.
     @PySide6.QtCore.Property(str, notify=changed)
-    def problem(self):
+    def problem(self) -> str:
         return self._problem
 
     @PySide6.QtCore.Slot(PySide6.QtCore.QObject)
-    def toggle(self, owner):
+    def toggle(self, owner: PySide6.QtCore.QObject):
         if self._state == "listening":
             self._stop()
         elif self._state == "":
@@ -68,7 +68,7 @@ class Voice(PySide6.QtCore.QObject):
         self._problem = ""
         self.changed.emit()
 
-    def _listen(self, owner):
+    def _listen(self, owner: PySide6.QtCore.QObject):
         self._owner = owner
         self._send = False
         self._problem = ""
@@ -129,7 +129,7 @@ class Voice(PySide6.QtCore.QObject):
         count = self._count
         self._speech.transcribe(samples, lambda text, error: self._take_text(count, text, error))
 
-    def _take_text(self, count, text, error):
+    def _take_text(self, count: int, text: str, error: str):
         if count != self._count:
             return
         self._state = ""
@@ -140,7 +140,7 @@ class Voice(PySide6.QtCore.QObject):
         self.heard.emit(self._owner, text, self._send)
 
     # The microphone button shows why in any app. A session that shows notices, like the chat's, shows it there too.
-    def _fail(self, error):
+    def _fail(self, error: str):
         self._state = ""
         self._problem = error
         self.changed.emit()

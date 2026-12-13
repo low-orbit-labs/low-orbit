@@ -1,5 +1,7 @@
 import PySide6.QtCore
 
+import ai.backend_accounts
+import ai.backend_choice
 import ai.llm
 
 # Compaction is due once the last request used this share of the model's context window, or of CONTEXT when the
@@ -15,7 +17,14 @@ class Compactor(PySide6.QtCore.QObject):
     # How many turns it was compacting, and why it couldn't.
     failed = PySide6.QtCore.Signal(int, str)
 
-    def __init__(self, choice, assistant_choice, accounts, instructions, parent=None):
+    def __init__(
+        self,
+        choice: ai.backend_choice.BackendChoice,
+        assistant_choice: ai.backend_choice.BackendChoice,
+        accounts: ai.backend_accounts.BackendAccounts,
+        instructions: str,
+        parent: PySide6.QtCore.QObject | None = None,
+    ):
         super().__init__(parent)
         self._choice = choice
         self._accounts = accounts
@@ -28,50 +37,50 @@ class Compactor(PySide6.QtCore.QObject):
         self._failed = None
 
     @property
-    def running(self):
+    def running(self) -> bool:
         return self._count is not None
 
     @property
-    def covered(self):
+    def covered(self) -> int:
         return self.summary["turns"] if self.summary else 0
 
-    def restore(self, summary):
+    def restore(self, summary: dict | None):
         self.summary = summary if isinstance(summary, dict) and summary.get("text") else None
         self._failed = None
 
     def forget(self):
         self.summary = None
 
-    def get_saved_summary(self, count):
+    def get_saved_summary(self, count: int) -> dict | None:
         return self.summary if self.summary and self.covered <= count else None
 
     # What the instructions end with once the conversation is compacted. what names the conversation, like "chat".
-    def format_summary(self, what):
+    def format_summary(self, what: str) -> str:
         return f"\n\nThe {what} so far was compacted to this summary:\n\n{self.summary['text']}" if self.summary else ""
 
     # Whether to compact automatically before the next turn. count is how many turns there are, and tokens is what the
     # last one took.
-    def is_due(self, count, tokens):
+    def is_due(self, count: int, tokens: int) -> bool:
         limit = COMPACT_AT * (self._choice.context or CONTEXT)
         return self._accounts.auto_compact and count > self.covered and tokens >= limit and count != self._failed
 
     # Parts are the turns since the summary, up to count, as text.
-    def start(self, count, parts):
+    def start(self, count: int, parts: list[str]):
         before = [f"The summary so far:\n\n{self.summary['text']}"] if self.summary else []
         self._count = count
         self.summarizer.ask([{"role": "user", "content": "\n\n---\n\n".join([*before, *parts])}])
 
     # Returns how many turns it was compacting.
-    def cancel(self):
+    def cancel(self) -> int | None:
         self.summarizer.cancel()
         count, self._count = self._count, None
         return count
 
-    def _take_summary(self, text):
+    def _take_summary(self, text: str):
         self.summary = {"text": text, "turns": self._count}
         self._count = None
         self.finished.emit()
 
-    def _fail(self, error):
+    def _fail(self, error: str):
         self._failed, self._count = self._count, None
         self.failed.emit(self._failed, error)

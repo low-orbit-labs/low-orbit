@@ -1,4 +1,5 @@
 import bisect
+import collections.abc
 import itertools
 import re
 
@@ -9,6 +10,7 @@ import gui.code_blocks
 import gui.fonts
 import gui.latex
 import gui.meta_commands
+import gui.theme
 
 # Codicons' search icon, which starts the line that shows a search in a reply.
 SEARCH_ICON = ""
@@ -57,14 +59,20 @@ class Styles:
         self._code = {}
 
     # Yields the block's formats as (start in the block, length, format). code is the format that code gets.
-    def make_formats(self, document, block, theme, code):
+    def make_formats(
+        self,
+        document: str,
+        block: PySide6.QtGui.QTextBlock,
+        theme: gui.theme.Theme,
+        code: PySide6.QtGui.QTextCharFormat,
+    ) -> collections.abc.Iterator[tuple[int, int, PySide6.QtGui.QTextCharFormat]]:
         # A line's inline styles as (start, end, style). The block marks before start are skipped.
-        def find_inline(line, start):
+        def find_inline(line: str, start: int) -> list[tuple[int, int, dict]]:
             styles = []
             # What's already matched is hidden from the patterns after it, like a * in code or a URL.
             hidden = "\0" * start + line[start:]
 
-            def hide(begin, end):
+            def hide(begin: int, end: int):
                 nonlocal hidden
                 hidden = hidden[:begin] + "\0" * (end - begin) + hidden[end:]
 
@@ -89,14 +97,14 @@ class Styles:
             return styles
 
         # Lines are read in order, so an unclosed code block runs to the end, as it does while being typed.
-        def find_styles(document):
+        def find_styles(document: str) -> list[tuple[int, int, dict]]:
             offsets = list(itertools.accumulate((2 if ord(c) > 0xFFFF else 1 for c in document), initial=0))
             found = []
             # The open code block's fence, language and where its code starts.
             fence = None
             colored = {}
 
-            def color_code(language, start, end):
+            def color_code(language: str, start: int, end: int):
                 key = (language, document[start:end])
                 colored[key] = self._code[key] if key in self._code else list(gui.code_blocks.find_colors(*key))
                 # The uncolored stretches get the code style too.
@@ -173,11 +181,16 @@ class Styles:
 # Colors Markdown in the input box, for apps whose input is Markdown, like the chat. A sent message keeps its colors in
 # its block; see search.py's SearchHighlighter.
 class MarkdownHighlighter(gui.meta_commands.MetaCommandHighlighter):
-    def __init__(self, theme, parent=None, fonts=None):
+    def __init__(
+        self,
+        theme: gui.theme.Theme,
+        parent: PySide6.QtCore.QObject | None = None,
+        fonts: gui.fonts.Fonts | None = None,
+    ):
         super().__init__(theme, parent, fonts)
         self._styles = Styles()
 
-    def highlight_input(self, text, document):
+    def highlight_input(self, text: str, document: str):
         for start, length, form in self._styles.make_formats(
             document, self.currentBlock(), self._theme, self.make_code_format()
         ):
@@ -187,7 +200,14 @@ class MarkdownHighlighter(gui.meta_commands.MetaCommandHighlighter):
 # Markdown as rich text in the theme's colors. Each of searches adds a muted line at its position, at. A {query, at}
 # shows the search. A {line, at, style, href} shows line, a list of (text, kind) parts, in the theme color style and as
 # a link to href, where given. The kinds are prose, code, which stands out, and icon, which is muted like prose.
-def render(markdown, theme, fonts, searches=(), searching=False, truncated=False):
+def render(
+    markdown: str,
+    theme: gui.theme.Theme,
+    fonts: gui.fonts.Fonts,
+    searches: collections.abc.Sequence[dict] = (),
+    searching: bool = False,
+    truncated: bool = False,
+) -> str:
     # Each search's place is marked by a paragraph of its own, which its line later replaces. The marks go in from the
     # last, so the positions before them stay valid.
     lines = {}

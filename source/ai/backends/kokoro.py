@@ -42,7 +42,7 @@ class Kokoro:
 
     # Says text in the voice, or in the default one if Kokoro doesn't have it, as mono 16-bit samples and their rate.
     # It's called on another thread.
-    def synthesize(self, voice, text):
+    def synthesize(self, voice: str, text: str) -> tuple[bytes, int]:
         if voice not in VOICES:
             voice = DEFAULT
         with self._lock:

@@ -1,3 +1,4 @@
+import collections.abc
 import functools
 import re
 import threading
@@ -5,6 +6,7 @@ import threading
 import PySide6.QtCore
 import PySide6.QtTextToSpeech
 
+import ai.backend_accounts
 import ai.backends.kokoro
 import ai.backends.router
 import ai.backends.xai
@@ -32,7 +34,7 @@ BATCH = 600
 
 
 # The part of a reply's Markdown that's read aloud: its prose, without code, math or link addresses.
-def extract_prose(markdown):
+def extract_prose(markdown: str) -> str:
     text = re.sub(r"(?ms)^ {0,3}(`{3,}|~{3,}).*?(?:^ {0,3}\1\s*$|\Z)", "\n", markdown)
     text = re.sub(r"(?s)\$\$.*?(?:\$\$|\Z)", " ", text)
     text = re.sub(r"(?s)\\\[.*?(?:\\\]|\Z)", " ", text)
@@ -54,7 +56,7 @@ def extract_prose(markdown):
 
 # A reply's speakable text as the pieces it's said in: the sentences of each line. Each piece ends with punctuation, so
 # there's a pause after a heading or a list item.
-def split_pieces(markdown):
+def split_pieces(markdown: str) -> list[str]:
     found = []
     for line in extract_prose(markdown).splitlines():
         # What was taken out, like math, can leave a space before punctuation.
@@ -66,13 +68,13 @@ def split_pieces(markdown):
 
 
 # The provider that speaks replies, as the settings pick it.
-def get_output_provider(settings):
+def get_output_provider(settings) -> str:
     provider = settings.get("speech.output", "kokoro")
     return provider if provider in OUTPUTS else "kokoro"
 
 
 # The voice picked for a provider, or its default if the provider no longer has that voice.
-def get_voice(settings, provider):
+def get_voice(settings, provider: str) -> str:
     picked = settings.get(f"speech.voices.{provider}", "")
     return picked if picked in VOICES.get(provider, ()) else DEFAULT_VOICES.get(provider, "")
 
@@ -80,7 +82,9 @@ def get_voice(settings, provider):
 # A function that says text with the provider the settings pick, returning mono 16-bit samples and their rate. It's made
 # on the thread that has the providers' clients, and called on another. kokoro is the ai.backends.kokoro.Kokoro. Returns
 # None for the system's voices, which the OutputSpeech's own engine speaks.
-def make_synthesizer(settings, accounts, kokoro):
+def make_synthesizer(
+    settings, accounts: ai.backend_accounts.BackendAccounts, kokoro: ai.backends.kokoro.Kokoro
+) -> collections.abc.Callable[[str], tuple[bytes, int]] | None:
     provider = get_output_provider(settings)
     if provider == "system":
         return None
@@ -104,7 +108,13 @@ class OutputSpeech(PySide6.QtCore.QObject):
     failed = PySide6.QtCore.Signal(PySide6.QtCore.QObject, str)
     _said = PySide6.QtCore.Signal(int, object, str)
 
-    def __init__(self, settings, accounts, player, parent=None):
+    def __init__(
+        self,
+        settings,
+        accounts: ai.backend_accounts.BackendAccounts,
+        player,
+        parent: PySide6.QtCore.QObject | None = None,
+    ):
         super().__init__(parent)
         self._settings = settings
         self._accounts = accounts
@@ -131,7 +141,7 @@ class OutputSpeech(PySide6.QtCore.QObject):
 
     # What reads aloud, as the AI page shows it, like "Kokoro · Heart".
     @PySide6.QtCore.Property(str, notify=voices_changed)
-    def summary(self):
+    def summary(self) -> str:
         provider = get_output_provider(self._settings)
         voice = self._get_voice(provider)
         names = {entry["id"]: entry["name"] for entry in self._list_voices(provider)}
@@ -140,7 +150,7 @@ class OutputSpeech(PySide6.QtCore.QObject):
     # The choices in the AI page's voice output picker, each {id, name}: Kokoro and the system's voice, then each
     # provider that's set up.
     @PySide6.QtCore.Property(list, notify=voices_changed)
-    def models(self):
+    def models(self) -> list[dict]:
         return [
             {"id": provider, "name": name}
             for provider, name in OUTPUTS.items()
@@ -148,35 +158,35 @@ class OutputSpeech(PySide6.QtCore.QObject):
         ]
 
     @PySide6.QtCore.Property(str, notify=voices_changed)
-    def model(self):
+    def model(self) -> str:
         return get_output_provider(self._settings)
 
     @PySide6.QtCore.Slot(str)
-    def choose_model(self, provider):
+    def choose_model(self, provider: str):
         self._settings.set("speech.output", provider)
         self.voices_changed.emit()
 
     # The picked provider's voices, each {id, name, tip}. name is short, like Heart, and tip is the full one, like
     # "Heart, American woman".
     @PySide6.QtCore.Property(list, notify=voices_changed)
-    def voices(self):
+    def voices(self) -> list[dict]:
         return self._list_voices(self.model)
 
     @PySide6.QtCore.Property(str, notify=voices_changed)
-    def voice(self):
+    def voice(self) -> str:
         return self._get_voice(self.model)
 
     @PySide6.QtCore.Slot(str)
-    def choose_voice(self, voice):
+    def choose_voice(self, voice: str):
         self._settings.set(f"speech.voices.{self.model}", voice)
         self.voices_changed.emit()
 
     # Whether it's reading for the session and, if key is given, that part of it.
-    def is_reading(self, owner, key=None):
+    def is_reading(self, owner: PySide6.QtCore.QObject, key: int | None = None) -> bool:
         return self._owner is owner and (key is None or self._key == key)
 
     # Why the picked voice can't be used, like a missing provider key, or "".
-    def find_voice_problem(self):
+    def find_voice_problem(self) -> str:
         try:
             make_synthesizer(self._settings, self._accounts, self._kokoro)
         except ai.llm.AIError as error:
@@ -184,7 +194,7 @@ class OutputSpeech(PySide6.QtCore.QObject):
         return ""
 
     # Starts reading for the session, stopping what it read before. Returns why it couldn't, or "".
-    def start(self, owner, key):
+    def start(self, owner: PySide6.QtCore.QObject, key: int) -> str:
         self.stop()
         provider = get_output_provider(self._settings)
         try:
@@ -203,7 +213,7 @@ class OutputSpeech(PySide6.QtCore.QObject):
         self.changed.emit()
         return ""
 
-    def add(self, pieces):
+    def add(self, pieces: list[str]):
         if self._owner is None or not pieces:
             return
         if self._synthesizer is None:
@@ -215,7 +225,7 @@ class OutputSpeech(PySide6.QtCore.QObject):
 
     # Reads a reply as it comes. text is all of the reply so far. The last piece is held back, since it may be
     # unfinished, unless complete says the reply has ended.
-    def follow(self, text, complete=False):
+    def follow(self, text: str, complete: bool = False):
         found = split_pieces(text)
         if not complete:
             found = found[:-1]
@@ -241,7 +251,7 @@ class OutputSpeech(PySide6.QtCore.QObject):
             self.changed.emit()
 
     # A provider's voices, each {id, name, tip}.
-    def _list_voices(self, provider):
+    def _list_voices(self, provider: str) -> list[dict]:
         if provider == "kokoro":
             return [
                 {"id": voice, "name": name.split(",")[0], "tip": name}
@@ -255,14 +265,14 @@ class OutputSpeech(PySide6.QtCore.QObject):
 
     # The system's voices for the desktop's language, or all of them if there are none for it. eSpeak NG lists each
     # voice again in each of its variants, like "English (America)+Adam", which are left out.
-    def _list_system_voices(self):
+    def _list_system_voices(self) -> list[PySide6.QtTextToSpeech.QVoice]:
         voices = self._get_engine().availableVoices()
         language = PySide6.QtCore.QLocale.system().language()
         voices = [voice for voice in voices if voice.locale().language() == language] or voices
         return [voice for voice in voices if "+" not in voice.name()] or voices
 
     # The voice picked for a provider, or its default if the provider no longer has that voice.
-    def _get_voice(self, provider):
+    def _get_voice(self, provider: str) -> str:
         if provider == "kokoro":
             picked = self._settings.get("speech.voices.kokoro", "")
             return picked if picked in ai.backends.kokoro.VOICES else ai.backends.kokoro.DEFAULT
@@ -275,11 +285,11 @@ class OutputSpeech(PySide6.QtCore.QObject):
             )
         return get_voice(self._settings, provider)
 
-    def _get_engine(self):
+    def _get_engine(self) -> PySide6.QtTextToSpeech.QTextToSpeech:
         if self._system is None:
             self._system = PySide6.QtTextToSpeech.QTextToSpeech(self)
 
-            def follow(state):
+            def follow(state: PySide6.QtTextToSpeech.QTextToSpeech.State):
                 if state == PySide6.QtTextToSpeech.QTextToSpeech.State.Error and self._owner is not None:
                     owner = self._owner
                     self.stop()
@@ -310,7 +320,7 @@ class OutputSpeech(PySide6.QtCore.QObject):
 
         threading.Thread(target=work, daemon=True).start()
 
-    def _take_sound(self, count, sound, error):
+    def _take_sound(self, count: int, sound: tuple[bytes, int] | None, error: str):
         if count != self._count:
             return
         self._saying = False

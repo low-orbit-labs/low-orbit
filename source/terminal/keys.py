@@ -1,7 +1,7 @@
 import PySide6.QtCore
 
 
-def encode_key(key, modifiers, text, application=False):
+def encode_key(key: int, modifiers: int, text: str, application: bool = False) -> str:
     Key = PySide6.QtCore.Qt.Key
     shift = PySide6.QtCore.Qt.KeyboardModifier.ShiftModifier.value
     alt = PySide6.QtCore.Qt.KeyboardModifier.AltModifier.value

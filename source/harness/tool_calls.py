@@ -1,7 +1,9 @@
+import collections.abc
 import re
 
 import PySide6.QtCore
 
+import ai.backend_choice
 import ai.llm
 import harness.reads
 import harness.tools
@@ -32,7 +34,7 @@ CHECKING = (
 
 # Whether a call is a command in the scratchpad. It can change nothing outside the scratchpad, so it's never asked
 # about or checked, and it runs in Chat mode too. Without a scratchpad, it's turned down.
-def is_in_scratch(step):
+def is_in_scratch(step: dict) -> bool:
     return step["name"] == "run" and (step["arguments"] or {}).get("scratch") is True
 
 
@@ -49,7 +51,15 @@ class ToolCalls(PySide6.QtCore.QObject):
     done = PySide6.QtCore.Signal(list)
 
     # checker() returns the model that checks commands, and is called again for each check.
-    def __init__(self, checker, mode, run, describe, working, parent=None):
+    def __init__(
+        self,
+        checker: collections.abc.Callable[[], ai.backend_choice.BackendChoice],
+        mode: str,
+        run: collections.abc.Callable[[dict], None],
+        describe: collections.abc.Callable[[dict], str],
+        working: collections.abc.Callable[[], bool],
+        parent: PySide6.QtCore.QObject | None = None,
+    ):
         super().__init__(parent)
         self.mode = mode
         self._run = run
@@ -65,16 +75,16 @@ class ToolCalls(PySide6.QtCore.QObject):
 
     # Whether a call waits for the user to allow it.
     @property
-    def asking(self):
+    def asking(self) -> bool:
         return any(step["state"] == "asking" for step in self.batch)
 
-    def take(self, steps):
+    def take(self, steps: list[dict]):
         self.batch += steps
         self.changed.emit(self.batch[-1])
         self._run_next()
 
     # A call that was asking goes ahead if the new mode doesn't ask about it.
-    def set_mode(self, mode):
+    def set_mode(self, mode: str):
         self.mode = mode
         for step in self.batch:
             if step["state"] == "asking" and not self._should_ask(step):
@@ -85,7 +95,7 @@ class ToolCalls(PySide6.QtCore.QObject):
 
     # The user allowed or refused a call that's asking. A step that isn't in the batch, like one a saved session was
     # left asking about, is ignored.
-    def answer(self, step, allowed):
+    def answer(self, step: dict, allowed: bool):
         if step not in self.batch:
             return
         if allowed:
@@ -96,7 +106,7 @@ class ToolCalls(PySide6.QtCore.QObject):
 
     # Ends a call with content, which the agent is told. A failed call shows the reason, or else the content's first
     # line.
-    def finish(self, step, content, failed=False, reason=""):
+    def finish(self, step: dict, content: str, failed: bool = False, reason: str = ""):
         step["failed"] = failed
         step["state"] = "failed" if failed else "done"
         step["content"] = content
@@ -106,7 +116,7 @@ class ToolCalls(PySide6.QtCore.QObject):
         PySide6.QtCore.QTimer.singleShot(0, self._run_next)
 
     # Ends the batch, as when the turn ends. Calls that haven't run fail, with why as their content. Returns the batch.
-    def stop(self, why):
+    def stop(self, why: str) -> list[dict]:
         self.checker.cancel()
         self._checking = None
         batch, self.batch = self.batch, []
@@ -117,7 +127,7 @@ class ToolCalls(PySide6.QtCore.QObject):
                 self.changed.emit(step)
         return batch
 
-    def _should_ask(self, step):
+    def _should_ask(self, step: dict) -> bool:
         if step["name"] in harness.tools.UNASKED or is_in_scratch(step):
             return False
         if step["name"] in harness.tools.EDITING:
@@ -127,7 +137,7 @@ class ToolCalls(PySide6.QtCore.QObject):
     # Runs the next call, or asks about it first. Once all have run, emits done with their results.
     def _run_next(self):
         # Whether a call is a sleep command while something runs in the background.
-        def is_sleep_command(step):
+        def is_sleep_command(step: dict) -> bool:
             command = (step["arguments"] or {}).get("command") if step["name"] == "run" else None
             if not isinstance(command, str) or not re.match(r"\s*sleep\b", command):
                 return False
@@ -173,7 +183,7 @@ class ToolCalls(PySide6.QtCore.QObject):
 
     # A command the checker turned down doesn't run: the agent is told to do something else, and the user isn't asked.
     # A command that couldn't be checked asks the user, and so does one the mode has since come to ask about.
-    def _take_check(self, answer, failed=False):
+    def _take_check(self, answer: str, failed: bool = False):
         step, self._checking = self._checking, None
         if step is None or step["state"] != "checking" or not any(step is other for other in self.batch):
             return

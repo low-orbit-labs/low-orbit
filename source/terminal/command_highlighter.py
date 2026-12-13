@@ -1,3 +1,4 @@
+import collections.abc
 import itertools
 import os
 import pathlib
@@ -8,10 +9,11 @@ import PySide6.QtCore
 import PySide6.QtGui
 
 import gui.meta_commands
+import gui.theme
 import terminal.shells
 
 
-def _make_style(color=None, bold=False, underline=False):
+def _make_style(color: str | None = None, bold: bool = False, underline: bool = False) -> PySide6.QtGui.QTextCharFormat:
     style = PySide6.QtGui.QTextCharFormat()
     if color:
         style.setForeground(PySide6.QtGui.QColor(color))
@@ -51,27 +53,38 @@ STYLES = {
 HISTORY = re.compile(r"!(?:[!$^*]|-?\d+)")
 
 
-def find_spans(text, command_style, is_path, fish):
+def find_spans(
+    text: str,
+    command_style: collections.abc.Callable[[str, bool], str | None],
+    is_path: collections.abc.Callable[[str], bool],
+    fish: bool,
+) -> list[tuple[int, int, str]]:
     scanner = _Scanner(text, command_style, is_path, fish)
     scanner.scan_commands(0, None)
     return scanner.spans
 
 
 class _Scanner:
-    def __init__(self, text, command_style, is_path, fish):
+    def __init__(
+        self,
+        text: str,
+        command_style: collections.abc.Callable[[str, bool], str | None],
+        is_path: collections.abc.Callable[[str], bool],
+        fish: bool,
+    ):
         self.text = text
         self.command_style = command_style
         self.is_path = is_path
         self.fish = fish
         self.spans = []
 
-    def add(self, start, end, style):
+    def add(self, start: int, end: int, style: str):
         end = min(end, len(self.text))
         if start < end:
             self.spans.append((start, end, style))
 
-    def scan_commands(self, i, closer):
-        def has_argument(option, letters):
+    def scan_commands(self, i: int, closer: str | None) -> int:
+        def has_argument(option: str, letters: str) -> bool:
             if option.startswith("--"):
                 return False
             for index, letter in enumerate(option[1:], 1):
@@ -159,7 +172,7 @@ class _Scanner:
                     command, first, options = False, word, None
         return i
 
-    def scan_word(self, i, closer):
+    def scan_word(self, i: int, closer: str | None) -> tuple[int, bool]:
         text = self.text
         start = i
         plain = True
@@ -203,7 +216,7 @@ class _Scanner:
             plain = False
         return min(i, len(text)), plain
 
-    def scan_nested(self, i, width, closer):
+    def scan_nested(self, i: int, width: int, closer: str) -> int:
         self.add(i, i + width, "delimiter")
         i = self.scan_commands(i + width, closer)
         if i < len(self.text):
@@ -211,8 +224,8 @@ class _Scanner:
             i += 1
         return i
 
-    def scan_dollar(self, i, quoted):
-        def find_matching(text, i, opening, closing):
+    def scan_dollar(self, i: int, quoted: bool) -> int:
+        def find_matching(text: str, i: int, opening: str, closing: str) -> int:
             depth = 0
             for j in range(i, len(text)):
                 if text[j] == opening:
@@ -238,7 +251,7 @@ class _Scanner:
             self.add(i, end, "dollar-double-quoted")
         return end
 
-    def scan_dollar_quoted(self, i):
+    def scan_dollar_quoted(self, i: int) -> int:
         text = self.text
         start = i
         i += 2
@@ -248,7 +261,7 @@ class _Scanner:
         self.add(start, i, "quoted")
         return i
 
-    def scan_double_quoted(self, i):
+    def scan_double_quoted(self, i: int) -> int:
         text = self.text
         start = i
         index = len(self.spans)
@@ -275,7 +288,7 @@ class _Scanner:
 
 
 class CommandHighlighter(gui.meta_commands.MetaCommandHighlighter):
-    def __init__(self, directory, theme, program, parent):
+    def __init__(self, directory: pathlib.Path, theme: gui.theme.Theme, program: str, parent: PySide6.QtCore.QObject):
         super().__init__(theme, parent)
         self._enabled = True
         # The shell's working directory, for telling which words are files.
@@ -289,17 +302,17 @@ class CommandHighlighter(gui.meta_commands.MetaCommandHighlighter):
         self._process.finished.connect(self._load_names)
         self._process.start(program, ["-i", "-c", terminal.shells.get_kind(program).listing])
 
-    def set_enabled(self, enabled):
+    def set_enabled(self, enabled: bool):
         if enabled != self._enabled:
             self._enabled = enabled
             self.rehighlight()
 
-    def move(self, directory):
+    def move(self, directory: str):
         self.directory = pathlib.Path(directory)
         self._text = None
         self.rehighlight()
 
-    def _get_command_style(self, word):
+    def _get_command_style(self, word: str) -> str | None:
         if "/" in word:
             path = self.directory / os.path.expanduser(word)
             return "arg0" if path.is_file() and os.access(path, os.X_OK) else "unknown-token"
@@ -310,8 +323,8 @@ class CommandHighlighter(gui.meta_commands.MetaCommandHighlighter):
     # Whether text, like the AI's answer, is a shell command rather than prose: none of its commands is unknown. Quotes
     # are stripped first, so the I'm of "I'm sorry" is checked too. A command that starts with an expansion, like
     # "$EDITOR", passes.
-    def is_command(self, text):
-        def get_command_style(word, plain):
+    def is_command(self, text: str) -> bool:
+        def get_command_style(word: str, plain: bool) -> str | None:
             if not plain:
                 word = re.sub(r"\\(.)|['\"]", r"\1", word)
                 if word.startswith(("$", "`")):
@@ -321,11 +334,11 @@ class CommandHighlighter(gui.meta_commands.MetaCommandHighlighter):
         found = find_spans(text, get_command_style, lambda word: False, self._fish)
         return bool(text.strip()) and all(style != "unknown-token" for _, _, style in found)
 
-    def highlight_input(self, text, document):
-        def get_command_style(word, plain):
+    def highlight_input(self, text: str, document: str):
+        def get_command_style(word: str, plain: bool) -> str | None:
             return self._get_command_style(word) if plain else None
 
-        def is_path(word):
+        def is_path(word: str) -> bool:
             return (self.directory / os.path.expanduser(word)).exists()
 
         if not self._enabled:

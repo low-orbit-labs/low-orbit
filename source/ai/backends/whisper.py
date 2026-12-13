@@ -16,7 +16,7 @@ class Whisper:
         self._lock = threading.Lock()
         self._model = None
 
-    def transcribe(self, language, samples):
+    def transcribe(self, language: str, samples: numpy.ndarray) -> str:
         with self._lock:
             segments = self._load_model().transcribe(samples.astype(numpy.float32), language=language or "auto")
         texts = [segment.text.strip() for segment in segments]

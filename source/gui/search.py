@@ -1,4 +1,5 @@
 import bisect
+import collections.abc
 import re
 
 import PySide6.QtCore
@@ -7,12 +8,14 @@ import PySide6.QtQuick
 
 import gui.fonts
 import gui.markdown
+import gui.response_blocks
+import gui.theme
 
 
 # Yields the (start, end) of each match of the query, ignoring case. Positions are in UTF-16 units, as Qt counts them,
 # so a character past the first 65,536, like some Nerd Font icons, counts as two.
-def find_spans(query, text):
-    def count_units(part):
+def find_spans(query: str, text: str) -> collections.abc.Iterator[tuple[int, int]]:
+    def count_units(part: str) -> int:
         return len(part.encode("utf-16-le")) // 2
 
     end = 0
@@ -35,7 +38,7 @@ class Search(PySide6.QtCore.QObject):
     # A new query or a step moved the current match, so the view goes to it. Not emitted when the blocks change.
     moved = PySide6.QtCore.Signal()
 
-    def __init__(self, parent=None):
+    def __init__(self, parent: PySide6.QtCore.QObject | None = None):
         super().__init__(parent)
         self._blocks = None
         self._query = ""
@@ -45,10 +48,10 @@ class Search(PySide6.QtCore.QObject):
         # Each rich field's (rich text, plain text) by (row, field), so the rich text is converted only once.
         self._plain = {}
 
-    def _get_blocks(self):
+    def _get_blocks(self) -> gui.response_blocks.ResponseBlocks | None:
         return self._blocks
 
-    def _set_blocks(self, blocks):
+    def _set_blocks(self, blocks: gui.response_blocks.ResponseBlocks):
         self._blocks = blocks
         blocks.rowsInserted.connect(lambda *_: self._find_matches(moved=False))
         blocks.dataChanged.connect(lambda *_: self._find_matches(moved=False))
@@ -58,11 +61,11 @@ class Search(PySide6.QtCore.QObject):
     blocks = PySide6.QtCore.Property(PySide6.QtCore.QObject, _get_blocks, _set_blocks)
 
     @PySide6.QtCore.Property(str, notify=query_changed)
-    def query(self):
+    def query(self) -> str:
         return self._query
 
     @query.setter
-    def query(self, query):
+    def query(self, query: str):
         if query != self._query:
             self._query = query
             if not query:
@@ -71,35 +74,35 @@ class Search(PySide6.QtCore.QObject):
             self._find_matches(moved=True)
 
     @PySide6.QtCore.Property(int, notify=changed)
-    def count(self):
+    def count(self) -> int:
         return len(self._matches)
 
     @PySide6.QtCore.Property(int, notify=changed)
-    def index(self):
+    def index(self) -> int:
         return self._index
 
     @PySide6.QtCore.Property(int, notify=changed)
-    def row(self):
+    def row(self) -> int:
         return self._matches[self._index][0] if self._matches else -1
 
     @PySide6.QtCore.Property(str, notify=changed)
-    def field(self):
+    def field(self) -> str:
         return FIELDS[self._matches[self._index][1]] if self._matches else ""
 
     @PySide6.QtCore.Property(int, notify=changed)
-    def start(self):
+    def start(self) -> int:
         return self._matches[self._index][2] if self._matches else -1
 
     # Steps forward by this many matches, or back if negative, wrapping around at either end.
     @PySide6.QtCore.Slot(int)
-    def step(self, by):
+    def step(self, by: int):
         if self._matches:
             self._index = (self._index + by) % len(self._matches)
             self.changed.emit()
             self.moved.emit()
 
-    def _find_matches(self, moved):
-        def make_plain(row, field, text):
+    def _find_matches(self, moved: bool):
+        def make_plain(row: int, field: str, text: str) -> str:
             if field != "output":
                 return text
             source, converted = self._plain.get((row, field), (None, ""))
@@ -132,13 +135,13 @@ class Search(PySide6.QtCore.QObject):
             self.moved.emit()
 
 
-def _make_highlight_setting(name, kind):
+def _make_highlight_setting(name: str, kind: type) -> PySide6.QtCore.Property:
     attribute = "_" + name
 
-    def get(self):
+    def get(self: SearchHighlighter):
         return getattr(self, attribute)
 
-    def set(self, value):
+    def set(self: SearchHighlighter, value):
         if value != getattr(self, attribute):
             setattr(self, attribute, value)
             self.rehighlight()
@@ -149,7 +152,7 @@ def _make_highlight_setting(name, kind):
 # Marks a search's matches in a block's text, the current match more strongly. A document takes only one highlighter,
 # so this one also colors a block's Markdown, like a chat message's, under the marks.
 class SearchHighlighter(PySide6.QtGui.QSyntaxHighlighter):
-    def __init__(self, parent=None):
+    def __init__(self, parent: PySide6.QtCore.QObject | None = None):
         super().__init__(parent)
         self._text_document = None
         self._query = ""
@@ -162,10 +165,10 @@ class SearchHighlighter(PySide6.QtGui.QSyntaxHighlighter):
         self._theme = None
         self._styles = gui.markdown.Styles()
 
-    def _get_text_document(self):
+    def _get_text_document(self) -> PySide6.QtQuick.QQuickTextDocument | None:
         return self._text_document
 
-    def _set_text_document(self, document):
+    def _set_text_document(self, document: PySide6.QtQuick.QQuickTextDocument):
         self._text_document = document
         self.setDocument(document.textDocument())
 
@@ -180,10 +183,10 @@ class SearchHighlighter(PySide6.QtGui.QSyntaxHighlighter):
     # The font for code in the Markdown.
     code_font = _make_highlight_setting("code_font", PySide6.QtGui.QFont)
 
-    def _get_theme(self):
+    def _get_theme(self) -> gui.theme.Theme | None:
         return self._theme
 
-    def _set_theme(self, theme):
+    def _set_theme(self, theme: gui.theme.Theme):
         if self._theme is not None:
             self._theme.changed.disconnect(self.rehighlight)
         self._theme = theme
@@ -193,7 +196,7 @@ class SearchHighlighter(PySide6.QtGui.QSyntaxHighlighter):
     # The theme the Markdown is colored in.
     theme = PySide6.QtCore.Property(PySide6.QtCore.QObject, _get_theme, _set_theme)
 
-    def highlightBlock(self, text):
+    def highlightBlock(self, text: str):
         if self._markdown and self._theme is not None:
             document = self.document().toPlainText()
             code = gui.fonts.make_char_format(self._code_font)

@@ -1,3 +1,5 @@
+import collections.abc
+
 import anthropic
 import google.genai.errors
 import httpx2
@@ -36,7 +38,7 @@ SOURCES = {"anthropic": "Anthropic", "openai": "OpenAI", "gemini": "Google", "gr
 
 
 # Runs a function that calls a provider, and turns what goes wrong into an AIError that names the provider.
-def call(provider, function):
+def call(provider: str, function: collections.abc.Callable):
     source = SOURCES[provider]
     starting = source[:1].upper() + source[1:]
     try:
@@ -65,29 +67,29 @@ def call(provider, function):
 
 
 # A provider's client, made with its key. url is a custom server's address.
-def make_client(provider, key, url):
+def make_client(provider: str, key: str, url: str):
     return BACKENDS[provider].make_client(key, URLS.get(provider, url))
 
 
 # A provider's models, each {id, name, efforts, adaptive, search}, with context where the provider gives it.
-def list_models(provider, client):
+def list_models(provider: str, client) -> list[dict]:
     return call(provider, lambda: BACKENDS[provider].list_models(client))
 
 
 # What was said in a WAV file, as a provider's model hears it. key is for a provider that's called without its client.
-def hear(provider, client, key, model, language, data):
+def hear(provider: str, client, key: str, model: str, language: str, data: bytes) -> str:
     return call(provider, lambda: SPEECH[provider].hear(client, key, model, language, data))
 
 
 # Text said by a provider's model in a voice, as mono 16-bit samples and their rate.
-def say(provider, client, key, model, voice, text):
+def say(provider: str, client, key: str, model: str, voice: str, text: str) -> tuple[bytes, int]:
     return call(provider, lambda: SPEECH[provider].say(client, key, model, voice, text))
 
 
 # Sends request, an ai.backends.exchange.ModelRequest, to its provider's model, and returns the answer as {content,
 # calls, native, truncated}, as in ai.backends.exchange.ModelReply. The answer streams in, and each piece is passed to
 # show as it comes.
-def answer(request, show):
+def answer(request: ai.backends.exchange.ModelRequest, show: collections.abc.Callable[[str], None]) -> dict:
     info = request.info
     # Only Anthropic's models say whether they can read images and PDFs.
     kinds = {file["type"] for message in request.messages for file in message.get("attachments") or []}

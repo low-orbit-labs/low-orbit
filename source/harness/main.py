@@ -16,7 +16,7 @@ import harness.subagents
 import shell.ssh
 
 
-def main():
+def main() -> int:
     parser = argparse.ArgumentParser(
         prog="lo-harness", description="An AI agent that works in a folder of your choice."
     )
@@ -150,7 +150,9 @@ def main():
 
     # A tab's target is a folder or a saved session, either of which may be on another machine. Returns None for
     # anything else, or for a folder that can't be used.
-    def make_session(target, parent):
+    def make_session(
+        target: PySide6.QtCore.QUrl, parent: PySide6.QtCore.QObject
+    ) -> harness.harness_tab.HarnessTab | None:
         # A subagent's transcript, as long as its parent session still holds it.
         if target.scheme() == "subagent":
             return harness.subagents.SUBAGENTS.get(target.path())
@@ -184,7 +186,9 @@ def main():
     starting = {target.toString() for target in targets}
 
     # Only the tabs the harness starts with take the command line's options.
-    def open_session(target, parent):
+    def open_session(
+        target: PySide6.QtCore.QUrl, parent: PySide6.QtCore.QObject
+    ) -> harness.harness_tab.HarnessTab | None:
         session = make_session(target, parent)
         if session is None or target.toString() not in starting:
             return session

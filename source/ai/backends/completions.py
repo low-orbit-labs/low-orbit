@@ -10,8 +10,8 @@ import ai.llm
 
 # Asks a custom server's model, like LM Studio's, and returns the answer's text. Such servers mostly have only Chat
 # Completions, which can't search.
-def ask(request, reply):
-    def build_content(message):
+def ask(request: ai.backends.exchange.ModelRequest, reply: ai.backends.exchange.ModelReply) -> str:
+    def build_content(message: dict) -> str | list[dict]:
         text, files = ai.backends.exchange.split(message)
         parts = []
         for file in files:
@@ -24,7 +24,7 @@ def ask(request, reply):
             return text
         return [*parts, {"type": "text", "text": text}] if text else parts
 
-    def build_conversation():
+    def build_conversation() -> list[dict]:
         sent = []
         for message in request.messages:
             role = message["role"]
@@ -102,13 +102,13 @@ EFFORTS = ["default", "low", "medium", "high"]
 
 
 # A server that needs no key still has to be sent one.
-def make_client(key, url):
+def make_client(key: str, url: str) -> openai.OpenAI:
     return openai.OpenAI(api_key=key or "none", base_url=url, timeout=60.0)
 
 
 # Every model the server has, newest first. Some servers, like LM Studio, don't say when a model was made. No model is
 # assumed to search.
-def list_models(client):
+def list_models(client: openai.OpenAI) -> list[dict]:
     listed = sorted(client.models.list(), key=lambda model: getattr(model, "created", 0) or 0, reverse=True)
     return [
         {"id": model.id, "name": model.id, "efforts": EFFORTS, "adaptive": False, "search": False} for model in listed

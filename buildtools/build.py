@@ -170,16 +170,16 @@ def main():
 
     # The license texts for everything from others that Nuitka reported including: Python, Qt, each package and each
     # system library, plus those in licenses.
-    def build_notices():
-        def normalize(name):
+    def build_notices() -> str:
+        def normalize(name: str) -> str:
             return re.sub(r"[-_.]+", "-", name).lower()
 
-        def make_section(heading, texts):
+        def make_section(heading: str, texts: list[str]) -> str:
             rule = "=" * 120
             return f"{rule}\n{heading}\n{rule}\n\n" + "\n\n".join(text.strip("\n") for text in texts) + "\n"
 
         # The system package a library came from.
-        def find_system_package(path):
+        def find_system_package(path: pathlib.Path) -> str:
             candidates = []
             for candidate in (str(path), str(path.resolve())):
                 candidates += [candidate, candidate[4:] if candidate.startswith("/usr/") else f"/usr{candidate}"]

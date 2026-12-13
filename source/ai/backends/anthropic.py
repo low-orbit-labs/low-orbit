@@ -14,8 +14,8 @@ THINKING_BINDING = "thinking-binding-controls-2026-08-01"
 
 
 # Asks one of Anthropic's models, through its Messages API, and returns the answer's text.
-def ask(request, reply):
-    def build_content(message):
+def ask(request: ai.backends.exchange.ModelRequest, reply: ai.backends.exchange.ModelReply) -> str:
+    def build_content(message: dict) -> str | list[dict]:
         text, files = ai.backends.exchange.split(message)
         parts = []
         for file in files:
@@ -26,7 +26,7 @@ def ask(request, reply):
             return text
         return [*parts, {"type": "text", "text": text}] if text else parts
 
-    def build_conversation():
+    def build_conversation() -> list[dict]:
         sent = []
         for number, message in enumerate(request.messages):
             role = message["role"]
@@ -149,12 +149,12 @@ def ask(request, reply):
 EFFORTS = ("low", "medium", "high", "xhigh", "max")
 
 
-def make_client(key, url):
+def make_client(key: str, url: str) -> anthropic.Anthropic:
     return anthropic.Anthropic(api_key=key, timeout=60.0)
 
 
 # Anthropic's models that aren't deprecated or retired, each with the capabilities it reports.
-def list_models(client):
+def list_models(client: anthropic.Anthropic) -> list[dict]:
     models = []
     for info in client.models.list(limit=1000):
         if info.lifecycle in ("deprecated", "retired"):

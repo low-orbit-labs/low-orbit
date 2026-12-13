@@ -8,7 +8,7 @@ import tempfile
 
 # Why bubblewrap can't run here, worded for the status bar, or None if it can.
 @functools.cache
-def find_sandbox_problem():
+def find_sandbox_problem() -> str | None:
     if shutil.which("bwrap") is None:
         return "bubblewrap isn't installed, so commands can't be sandboxed."
     try:
@@ -30,7 +30,7 @@ def find_sandbox_problem():
 # Whether commands in workspace can write to a layer kept in folder. An overlay needs bubblewrap 0.9 or later, and a
 # kernel and folders that allow one, so this tries a mount.
 @functools.cache
-def can_layer(workspace, folder):
+def can_layer(workspace: pathlib.Path, folder: pathlib.Path) -> bool:
     if find_sandbox_problem() is not None:
         return False
     # The trial goes in the nearest folder that exists, so none is made for it.
@@ -58,7 +58,7 @@ def can_layer(workspace, folder):
 
 
 # The command line that runs program, a list of its arguments, under the policy.
-def build_command(policy, program):
+def build_command(policy, program: list[str]) -> list[str]:
     arguments = ["bwrap", "--die-with-parent", "--unshare-pid"]
     if policy.confined:
         arguments += build_confined(policy)
@@ -89,7 +89,7 @@ def build_command(policy, program):
 
 # The arguments that confine a command to the policy. The sandbox starts empty and each mount covers what came before,
 # so hiding the secrets and making the protected files read-only come last.
-def build_confined(policy):
+def build_confined(policy) -> list[str]:
     arguments = ["--unshare-ipc", "--unshare-uts"]
     if not policy.network:
         arguments.append("--unshare-net")
@@ -146,7 +146,7 @@ def build_confined(policy):
 
 # Like build_confined, but for another machine, so no file is checked here: bubblewrap skips a mount whose folder is
 # missing there. Its home folder stays empty.
-def build_remote(policy):
+def build_remote(policy) -> list[str]:
     arguments = ["--die-with-parent", "--unshare-pid", "--unshare-ipc", "--unshare-uts"]
     if not policy.network:
         arguments.append("--unshare-net")
