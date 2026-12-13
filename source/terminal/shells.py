@@ -19,10 +19,10 @@ KINDS = {
 }
 
 
-def get_kind(program):
+def get_kind(program: str) -> Kind:
     return KINDS[shell.shell.get_kind(program)]
 
 
-def get_completion(program):
+def get_completion(program: str) -> pathlib.Path:
     name = shell.shell.get_kind(program)
     return pathlib.Path(__file__).parent / "completions" / f"completion.{name}"

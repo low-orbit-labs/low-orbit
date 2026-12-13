@@ -14,20 +14,26 @@ class Conversation:
         self.text = None
 
     @property
-    def turn(self):
+    def turn(self) -> harness.saved_sessions.Turn | None:
         return None if self.replying is None else self.turns[self.replying]
 
-    def load(self, turns):
+    def load(self, turns: list[harness.saved_sessions.Turn]):
         self.turns = turns
 
     # Adds a turn, which keeps its attached and included files as they were when it was sent. Returns its index.
-    def begin_turn(self, text, attached, included, note=False):
+    def begin_turn(
+        self,
+        text: str,
+        attached: list[harness.saved_sessions.Attachment],
+        included: list[harness.saved_sessions.Attachment],
+        note: bool = False,
+    ) -> int:
         turn = harness.saved_sessions.Turn(note=note, message=text, attached=attached, included=included)
         self.turns.append(turn)
         return len(self.turns) - 1
 
     # The agent starts on the turn at index. What an earlier try at it produced is cleared.
-    def start_turn(self, index):
+    def start_turn(self, index: int):
         turn = self.turns[index]
         turn.steps = []
         turn.messages = []
@@ -41,14 +47,14 @@ class Conversation:
         self.text = None
 
     # say, search and answer each return the step they changed or made, or None.
-    def say(self, piece):
+    def say(self, piece: str) -> dict | None:
         if self.replying is None or (self.text is None and not piece.strip()):
             return None
         step = self._start_text()
         step["text"] += piece
         return step
 
-    def search(self, query, finished):
+    def search(self, query: str, finished: bool) -> dict | None:
         if self.replying is None:
             return None
         step = self._start_text()
@@ -63,7 +69,7 @@ class Conversation:
 
     # Ends the text step with the answer's final content. That lacks the leading whitespace the streamed text had, so
     # the searches' positions move back by as much.
-    def answer(self, content):
+    def answer(self, content: str) -> dict | None:
         step, self.text = self.text, None
         if step is None:
             return None
@@ -75,7 +81,7 @@ class Conversation:
         return step
 
     # Adds an answer's calls, each {id, name, arguments}, as steps, and returns the steps.
-    def call(self, calls):
+    def call(self, calls: list[dict]) -> list[dict]:
         if self.replying is None:
             return []
         steps = [
@@ -95,13 +101,19 @@ class Conversation:
         return steps
 
     # Adds a message given to the agent while it works. user is whether the user sent it, rather than the harness.
-    def tell(self, text, attached, included, user):
+    def tell(
+        self,
+        text: str,
+        attached: list[harness.saved_sessions.Attachment],
+        included: list[harness.saved_sessions.Attachment],
+        user: bool,
+    ) -> dict:
         step = {"kind": "message", "text": text, "attached": attached, "included": included, "user": user}
         self.turn.steps.append(step)
         return step
 
     # Adds a request's tokens to the turn's. The latest request's count is how much of the model's context is filled.
-    def spend_tokens(self, count):
+    def spend_tokens(self, count: int):
         if self.replying is not None:
             self.turn.tokens += count
             self.turn.context = count
@@ -113,7 +125,9 @@ class Conversation:
     # Ends the turn being worked on, with an error if it failed, and returns it. sent is the messages exchanged with
     # the agent since the turn started, and batch is the steps of its last answer's calls. A call that didn't run, as
     # when the turn was stopped, gets STOPPED as its result, so the conversation can go on from there.
-    def end_turn(self, error, took, model, sent, batch):
+    def end_turn(
+        self, error: str | None, took: str, model: str, sent: list[dict], batch: list[dict]
+    ) -> harness.saved_sessions.Turn:
         turn = self.turn
         self.replying = None
         # The messages are kept without their attachments, since the message steps keep those.
@@ -141,7 +155,7 @@ class Conversation:
 
     # The files changed by the turns from index on, as {path: {before, after}}: each file's content before its first
     # change and after its last.
-    def collect_changes(self, index=0):
+    def collect_changes(self, index: int = 0) -> dict[str, dict]:
         changes = {}
         for turn in self.turns[index:]:
             for path, change in turn.changes.items():
@@ -149,7 +163,7 @@ class Conversation:
         return changes
 
     @property
-    def last_output(self):
+    def last_output(self) -> str:
         for turn in reversed(self.turns):
             for step in reversed(turn.steps):
                 if step["kind"] == "text" and step["text"]:
@@ -157,12 +171,14 @@ class Conversation:
         return ""
 
     @property
-    def last_error(self):
+    def last_error(self) -> str | None:
         return next((turn.error for turn in reversed(self.turns) if turn.error), None)
 
     # The message of the turn at index joined with those the user sent while the agent worked, and all their files, as
     # (message, attached, included).
-    def merge_messages(self, index):
+    def merge_messages(
+        self, index: int
+    ) -> tuple[str, list[harness.saved_sessions.Attachment], list[harness.saved_sessions.Attachment]]:
         turn = self.turns[index]
         sent = [step for step in turn.steps if step["kind"] == "message" and step.get("user")]
         message = "\n\n".join(filter(None, [turn.message, *(step["text"] for step in sent)]))
@@ -172,17 +188,17 @@ class Conversation:
 
     # The messages the agent is sent to start the turn at index: those of the turns from start up to it, then its own
     # message, if that turn exists yet.
-    def build_messages(self, start, index):
-        def decode_files(items):
+    def build_messages(self, start: int, index: int) -> list[dict]:
+        def decode_files(items: list[harness.saved_sessions.Attachment]) -> list[dict]:
             files = [{"name": item.name, "type": item.type, "data": base64.b64decode(item.data)} for item in items]
             return files
 
-        def build_user_message(earlier):
+        def build_user_message(earlier: harness.saved_sessions.Turn) -> dict:
             attachments = decode_files([*earlier.attached, *earlier.included])
             return {"role": "user", "content": earlier.message, "attachments": attachments}
 
         # An earlier turn's messages. Those sent while the agent worked get their attachments back from their steps.
-        def build_followups(earlier):
+        def build_followups(earlier: harness.saved_sessions.Turn) -> list[dict]:
             sent = iter(step for step in earlier.steps if step["kind"] == "message")
             messages = []
             for message in earlier.messages:
@@ -199,7 +215,7 @@ class Conversation:
             messages.append(build_user_message(self.turns[index]))
         return messages
 
-    def _start_text(self):
+    def _start_text(self) -> dict:
         if self.text is None:
             self.text = {"kind": "text", "text": "", "searches": []}
             self.turn.steps.append(self.text)

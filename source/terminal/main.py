@@ -13,7 +13,7 @@ import terminal.apps
 import terminal.terminal_tab
 
 
-def main():
+def main() -> int:
     parser = argparse.ArgumentParser(
         prog="lo-terminal", description="A terminal that shows commands and their output in boxes."
     )
@@ -33,7 +33,7 @@ def main():
 
     # A tab opens in the folder it's given, or else the home folder. One opened from a tab on another machine logs in
     # to that machine with the same arguments.
-    def make_session(target, parent):
+    def make_session(target: PySide6.QtCore.QUrl, parent: PySide6.QtCore.QObject) -> terminal.terminal_tab.TerminalTab:
         directory = pathlib.Path(target.toLocalFile()) if target.isLocalFile() else pathlib.Path.home()
         session = terminal.terminal_tab.TerminalTab(directory, apps, app.theme, app.accounts, parent)
         if target.scheme() == "ssh":

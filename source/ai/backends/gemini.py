@@ -14,13 +14,13 @@ import ai.llm
 
 # Asks one of Google's models and returns the answer's text. Calls are sent back without ids, since Google doesn't
 # always give them.
-def ask(request, reply):
-    def build_content(message):
+def ask(request: ai.backends.exchange.ModelRequest, reply: ai.backends.exchange.ModelReply) -> str:
+    def build_content(message: dict) -> list[dict]:
         text, files = ai.backends.exchange.split(message)
         parts = [{"inline_data": {"mime_type": file["type"], "data": file["data"]}} for file in files]
         return [*parts, {"text": text}] if text else parts
 
-    def build_conversation():
+    def build_conversation() -> list:
         sent = []
         for number, message in enumerate(request.messages):
             role = message["role"]
@@ -129,12 +129,12 @@ def ask(request, reply):
 EFFORTS = ["default", "minimal", "low", "medium", "high", "xhigh"]
 
 
-def make_client(key, url):
+def make_client(key: str, url: str) -> google.genai.Client:
     # Its timeout is in milliseconds.
     return google.genai.Client(api_key=key, vertexai=False, http_options={"timeout": 60_000})
 
 
-def list_models(client):
+def list_models(client: google.genai.Client) -> list[dict]:
     # Google also lists models for images, speech, music, video and embeddings, and pinned copies of others. Gemma
     # models take no instructions, which every question is sent with.
     unusable = re.compile(r"image|veo|lyria|tts|audio|live|embed|aqa|robotics|computer-use|gemma|-\d{3}$")
@@ -205,14 +205,14 @@ TRANSCRIBING = (
 
 
 # What was said in a WAV file.
-def hear(client, key, model, language, data):
+def hear(client: google.genai.Client, key: str, model: str, language: str, data: bytes) -> str:
     audio = google.genai.types.Part.from_bytes(data=data, mime_type="audio/wav")
     reply = client.models.generate_content(model=model, contents=[audio, TRANSCRIBING])
     return (reply.text or "").strip()
 
 
 # Text said in a voice, as mono 16-bit samples and their rate.
-def say(client, key, model, voice, text):
+def say(client: google.genai.Client, key: str, model: str, voice: str, text: str) -> tuple[bytes, int]:
     interaction = client.interactions.create(
         model=model,
         input=text,

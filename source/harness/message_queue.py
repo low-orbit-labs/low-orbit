@@ -1,6 +1,11 @@
+import collections.abc
+
 import PySide6.QtCore
 
+import ai.backend_choice
 import ai.llm
+import gui.response_blocks
+import harness.saved_sessions
 import harness.transcript
 
 # The assistant's instructions for judging whether a message sent while the agent works is given to the agent at once
@@ -18,7 +23,13 @@ SEND_NOW = {"name": "send", "icon": "\uec0f", "tip": "Send now", "shown": True}
 # the message goes to the agent with its calls' next results, as the assistant judged or the user chose, or None until
 # it's judged. Their blocks are the last ones, in order. working() returns the turn the agent is working on, or None.
 class MessageQueue(PySide6.QtCore.QObject):
-    def __init__(self, blocks, choice, working, parent=None):
+    def __init__(
+        self,
+        blocks: gui.response_blocks.ResponseBlocks,
+        choice: ai.backend_choice.BackendChoice,
+        working: collections.abc.Callable[[], harness.saved_sessions.Turn | None],
+        parent: PySide6.QtCore.QObject | None = None,
+    ):
         super().__init__(parent)
         self._blocks = blocks
         self._working = working
@@ -31,11 +42,17 @@ class MessageQueue(PySide6.QtCore.QObject):
 
     # The row of the first waiting message. Every other block comes before it.
     @property
-    def start(self):
+    def start(self) -> int:
         return self._blocks.rowCount() - len(self.items)
 
     # Entry is the message's block.
-    def add(self, text, attached, included, entry):
+    def add(
+        self,
+        text: str,
+        attached: list[harness.saved_sessions.Attachment],
+        included: list[harness.saved_sessions.Attachment],
+        entry: dict,
+    ):
         self.items.append({"text": text, "attached": attached, "included": included, "send": None})
         actions = [SEND_NOW] if self._working() is not None else []
         self._blocks.append(entry | {"command_actions": actions})
@@ -48,7 +65,7 @@ class MessageQueue(PySide6.QtCore.QObject):
         self._judge_next()
 
     # The message at row is to be sent now, as its button says.
-    def send(self, row):
+    def send(self, row: int):
         position = row - self.start
         if self._working() is not None and 0 <= position < len(self.items):
             self._mark(self.items[position], True)
@@ -64,7 +81,7 @@ class MessageQueue(PySide6.QtCore.QObject):
             self._blocks.update(self.start + position, "command_actions", [])
 
     # Removes the messages to be sent now, moving their blocks above the rest, and returns each as (item, row).
-    def take_sent(self):
+    def take_sent(self) -> list[tuple[dict, int]]:
         sent = []
         for item in [item for item in self.items if item["send"]]:
             start = self.start
@@ -85,13 +102,13 @@ class MessageQueue(PySide6.QtCore.QObject):
             self._blocks.update(self.start + position, "command_actions", [])
 
     # Removes the first waiting message, to start a turn with it, and returns (item, row).
-    def pop(self):
+    def pop(self) -> tuple[dict, int]:
         row = self.start
         self._blocks.update(row, "status", 0)
         return self.items.pop(0), row
 
     # Removes all the waiting messages, with their blocks, and returns the messages.
-    def clear(self):
+    def clear(self) -> list[dict]:
         waiting, self.items = self.items, []
         self.judge.cancel()
         self._judging = None
@@ -116,13 +133,13 @@ class MessageQueue(PySide6.QtCore.QObject):
         parts.append(f"The new message:\n\n{item['text']}")
         self.judge.ask([{"role": "user", "content": "\n\n".join(parts)}])
 
-    def _take_judgment(self, now):
+    def _take_judgment(self, now: bool):
         item, self._judging = self._judging, None
         if item is not None:
             self._mark(item, now)
 
     # A message to be sent now loses its Send now button.
-    def _mark(self, item, now):
+    def _mark(self, item: dict, now: bool):
         position = next((position for position, queued in enumerate(self.items) if queued is item), None)
         if position is None:
             return

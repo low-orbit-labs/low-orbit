@@ -8,7 +8,9 @@ import PySide6.QtCore
 import PySide6.QtGui
 
 import ai.attachments
+import gui.fonts
 import gui.markdown
+import gui.theme
 import harness.saved_sessions
 import harness.workspace_files
 
@@ -25,7 +27,9 @@ SHOWN = 50
 
 # The files and folders a message includes, each a harness.saved_sessions.Attachment, as a turn keeps them. Also returns
 # why any couldn't be included.
-def collect_included(files, text):
+def collect_included(
+    files: harness.workspace_files.WorkspaceFiles, text: str
+) -> tuple[list[harness.saved_sessions.Attachment], list[str]]:
     included = []
     problems = []
     for path in dict.fromkeys(match.group(1).strip() for match in INCLUDE.finditer(text)):
@@ -52,11 +56,11 @@ def collect_included(files, text):
 
 
 # A turn's included files as a message's attachments, in the form that answer in ai.backends.router takes.
-def make_attachments(included):
+def make_attachments(included: list[harness.saved_sessions.Attachment]) -> list[dict]:
     return [{"name": item.name, "type": item.type, "data": base64.b64decode(item.data)} for item in included]
 
 
-def has_path(files, path):
+def has_path(files: harness.workspace_files.WorkspaceFiles, path: str) -> bool:
     try:
         files.get_kind(path.strip())
     except harness.workspace_files.ToolError:
@@ -66,11 +70,17 @@ def has_path(files, path):
 
 # Colors the input as Markdown, and each @[path] in it green if the workspace has it, or red if it doesn't.
 class IncludeHighlighter(gui.markdown.MarkdownHighlighter):
-    def __init__(self, theme, files, parent=None, fonts=None):
+    def __init__(
+        self,
+        theme: gui.theme.Theme,
+        files: harness.workspace_files.WorkspaceFiles,
+        parent: PySide6.QtCore.QObject | None = None,
+        fonts: gui.fonts.Fonts | None = None,
+    ):
         super().__init__(theme, parent, fonts)
         self._files = files
 
-    def highlight_input(self, text, document):
+    def highlight_input(self, text: str, document: str):
         super().highlight_input(text, document)
         for match in INCLUDE.finditer(text):
             style = self.make_code_format()
@@ -85,7 +95,7 @@ class IncludeCompleter(PySide6.QtCore.QObject):
     options_changed = PySide6.QtCore.Signal()
     replace = PySide6.QtCore.Signal(str, int)
 
-    def __init__(self, files, parent=None):
+    def __init__(self, files: harness.workspace_files.WorkspaceFiles, parent: PySide6.QtCore.QObject | None = None):
         super().__init__(parent)
         self._files = files
         self._text = ""
@@ -98,15 +108,15 @@ class IncludeCompleter(PySide6.QtCore.QObject):
         self._dismissed = None
 
     @PySide6.QtCore.Property(str, notify=ghost_changed)
-    def ghost(self):
+    def ghost(self) -> str:
         return ""
 
     @PySide6.QtCore.Property(list, notify=options_changed)
-    def options(self):
+    def options(self) -> list[dict]:
         return [{"word": path, "description": "folder" if path.endswith("/") else ""} for path in self._matches]
 
     @PySide6.QtCore.Slot(str, int)
-    def on_input_changed(self, text, cursor):
+    def on_input_changed(self, text: str, cursor: int):
         self._text, self._cursor = text, cursor
         if text != self._dismissed:
             self._dismissed = None
@@ -131,7 +141,7 @@ class IncludeCompleter(PySide6.QtCore.QObject):
                 self._put(f"@{shared}" if " " not in shared else f"@[{shared}")
 
     @PySide6.QtCore.Slot(int)
-    def pick(self, index):
+    def pick(self, index: int):
         if self._typing is None or not 0 <= index < len(self._matches):
             return
         path = self._matches[index]
@@ -146,24 +156,24 @@ class IncludeCompleter(PySide6.QtCore.QObject):
         self._show([])
 
     # Puts what's picked in place of the @ being typed, with the cursor after it.
-    def _put(self, inserted):
+    def _put(self, inserted: str):
         start = self._typing[0]
         text = self._text[:start] + inserted + self._text[self._cursor :]
         self.replace.emit(text, start + len(inserted))
 
-    def _list_paths(self):
+    def _list_paths(self) -> list[str]:
         files = list(itertools.islice(self._files.walk("."), LISTED))
         folders = {
             str(parent) + "/" for path in files for parent in pathlib.PurePath(path).parents if str(parent) != "."
         }
         return [*sorted(folders), *files]
 
-    def _match_paths(self, typed):
+    def _match_paths(self, typed: str) -> list[str]:
         folded = typed.casefold()
         if not folded:
             return [path for path in self._paths if path.rstrip("/").count("/") == 0][:SHOWN]
 
-        def rank(path):
+        def rank(path: str) -> tuple[int, int, str]:
             lowered = path.casefold()
             name = pathlib.PurePath(path).name.casefold()
             order = 0 if lowered.startswith(folded) else 1 if name.startswith(folded) else 2
@@ -172,7 +182,7 @@ class IncludeCompleter(PySide6.QtCore.QObject):
         found = [path for path in self._paths if folded in path.casefold()]
         return sorted(found, key=rank)[:SHOWN]
 
-    def _show(self, matches):
+    def _show(self, matches: list[str]):
         if matches != self._matches:
             self._matches = matches
             self.options_changed.emit()

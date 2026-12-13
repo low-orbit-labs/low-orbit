@@ -6,13 +6,13 @@ import ai.llm
 
 
 # Mono 16-bit samples as a WAV file.
-def pack(pcm, rate):
+def pack(pcm: bytes, rate: int) -> bytes:
     header = (b"RIFF", 36 + len(pcm), b"WAVE", b"fmt ", 16, 1, 1, rate, rate * 2, 2, 16, b"data", len(pcm))
     return struct.pack("<4sI4s4sIHHIIHH4sI", *header) + pcm
 
 
 # A WAV file's sound as mono 16-bit samples, and their rate. A server that streams the file may not fill in its sizes.
-def read(data):
+def read(data: bytes) -> tuple[bytes, int]:
     if data[:4] != b"RIFF" or data[8:12] != b"WAVE":
         raise ai.llm.AIError("The voice came in a form that can't be played.")
     channels, rate, bits = 1, 24000, 16

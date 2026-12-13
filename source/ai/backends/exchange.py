@@ -1,3 +1,4 @@
+import collections.abc
 import dataclasses
 import html
 import json
@@ -16,16 +17,16 @@ class ModelRequest:
     source: str
     client: object
     model: str
-    effort: str
-    info: dict
+    effort: str | None
+    info: dict | None
     instructions: str = ""
-    messages: list = ()
+    messages: collections.abc.Sequence[dict] = ()
     search: bool = False
     cache: bool = False
-    tools: list = ()
-    stopped: object = None
-    spend: object = None
-    searched: object = None
+    tools: collections.abc.Sequence[dict] = ()
+    stopped: collections.abc.Callable[[], bool] | None = None
+    spend: collections.abc.Callable[[int], None] | None = None
+    searched: collections.abc.Callable[[str, bool], None] | None = None
 
 
 # An answer as it arrives. Its text comes in pieces, each passed to show. calls are the tools it calls, each {id, name,
@@ -33,7 +34,7 @@ class ModelRequest:
 # {provider, model, items}, which is sent back to the same model so it keeps its thinking. truncated is whether it was
 # cut at its length limit.
 class ModelReply:
-    def __init__(self, show):
+    def __init__(self, show: collections.abc.Callable[[str], None]):
         self._show = show
         self.pieces = []
         self.calls = []
@@ -42,7 +43,7 @@ class ModelReply:
         # Text that comes after a search starts a paragraph of its own.
         self.after_search = False
 
-    def take(self, text):
+    def take(self, text: str):
         if self.after_search and self.pieces:
             text = "\n\n" + text
         self.after_search = False
@@ -50,11 +51,11 @@ class ModelReply:
         self._show(text)
 
     @property
-    def text(self):
+    def text(self) -> str:
         return "".join(self.pieces)
 
     # The text with the cited pages listed at the end. sources is {address: title}.
-    def cite(self, sources):
+    def cite(self, sources: dict) -> str:
         if not sources:
             return self.text
         links = []
@@ -67,7 +68,7 @@ class ModelReply:
 
 # A message's text and its files. Text files go into the text, each in a tag with its name. Other files, like images
 # and PDFs, are given apart, since each API takes them as parts of their own.
-def split(message):
+def split(message: dict) -> tuple[str, list[dict]]:
     files = message.get("attachments") or []
     texts = [
         f'<file name="{html.escape(file["name"])}">\n{file["data"].decode()}\n</file>'
@@ -79,7 +80,7 @@ def split(message):
 
 
 # A call's arguments from the JSON they came as, or None if they aren't valid.
-def parse_arguments(arguments):
+def parse_arguments(arguments: str | None) -> dict | None:
     try:
         value = json.loads(arguments or "{}")
     except ValueError:

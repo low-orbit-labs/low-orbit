@@ -32,10 +32,10 @@ MARKS = re.compile("[\U00100000-\U0010fffd]")
 
 # Takes the math out of Markdown, so it isn't read as Markdown, leaving a mark for make_html where each was. Returns the
 # Markdown and the maths, each (source text, LaTeX, displayed). Displayed math on lines of its own becomes a paragraph.
-def take_math(markdown):
+def take_math(markdown: str) -> tuple[str, list[tuple[str, str, bool]]]:
     maths = []
 
-    def mark(match):
+    def mark(match: re.Match[str]) -> str:
         kind = match.lastgroup
         if kind == "code":
             return match.group()
@@ -54,7 +54,12 @@ def take_math(markdown):
 
 # The document's HTML, with each math that take_math() marked drawn in its place, sized to the font and in the color.
 # Displayed math in a paragraph of its own is centered.
-def make_html(document, maths, font, color):
+def make_html(
+    document: PySide6.QtGui.QTextDocument,
+    maths: list[tuple[str, str, bool]],
+    font: PySide6.QtGui.QFont,
+    color: PySide6.QtGui.QColor,
+) -> str:
     if not maths:
         return document.toHtml()
     metrics = PySide6.QtGui.QFontMetricsF(font)
@@ -85,7 +90,7 @@ def make_html(document, maths, font, color):
             cursor.setBlockFormat(style)
         block = block.next()
 
-    def make_picture(match):
+    def make_picture(match: re.Match[str]) -> str:
         index = marks.get(match.group())
         if index is None:
             return match.group()
@@ -107,7 +112,9 @@ def make_html(document, maths, font, color):
 # Draws the LaTeX as a PNG. Returns its data URL, width and height in pixels. ratio is device pixels per pixel. padding
 # is (the text's ascent, its descent, how much further the picture reaches above its baseline than below), or None.
 @functools.lru_cache(maxsize=1000)
-def draw(latex, display, size, color, ratio, padding):
+def draw(
+    latex: str, display: bool, size: float, color: str, ratio: float, padding: tuple[float, float, float] | None
+) -> tuple[str, int, float]:
     formula = ziamath.Latex(latex, size=size, color=color, inline=not display)
     renderer = PySide6.QtSvg.QSvgRenderer(PySide6.QtCore.QByteArray(formula.svg().encode()))
     box = renderer.viewBoxF()

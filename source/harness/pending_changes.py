@@ -43,12 +43,12 @@ GIT_CONFIGS = ("config", "config.worktree")
 
 # Whether a tab's commands in workspace can each write to a layer kept in root. They can't when root is inside the
 # workspace.
-def is_possible(workspace, root):
+def is_possible(workspace: pathlib.Path, root: pathlib.Path) -> bool:
     return not root.resolve().is_relative_to(workspace) and harness.sandbox.can_layer(workspace, root)
 
 
 # Deletes one of a tab's folders, including the unreadable folder that an overlay leaves in its work folder.
-def remove(folder):
+def remove(folder: pathlib.Path):
     if not folder.exists():
         return
     for top, folders, _ in os.walk(folder):
@@ -65,11 +65,11 @@ def remove(folder):
 # exactly. The tab's /tmp and its shell's state are kept too, so a reopened session carries on from them: a command
 # starts in the last one's folder, with its exports.
 class PendingChanges:
-    def __init__(self, root):
+    def __init__(self, root: pathlib.Path):
         self.root = root
 
     # The policy for a command, with a layer of its own. With saves, its shell's state is left for the next command.
-    def make_policy(self, policy, saves=True):
+    def make_policy(self, policy: harness.sandbox.SandboxPolicy, saves: bool = True) -> harness.sandbox.SandboxPolicy:
         self.root.mkdir(parents=True, exist_ok=True)
         tmp, state = self.root / "tmp", self.root / "state"
         tmp.mkdir(exist_ok=True)
@@ -128,17 +128,19 @@ class PendingChanges:
     # Applies a command's layer under its policy. A workspace file changed since started, a time.time_ns(), keeps that
     # change, going by its status change time, which programs can't set. Returns the text files it changed, as
     # {path: (before, after)}, and the paths it left alone, as {path: why}.
-    def apply_layer(self, policy, started):
+    def apply_layer(
+        self, policy: harness.sandbox.SandboxPolicy, started: int
+    ) -> tuple[dict[str, tuple], dict[str, str]]:
         changed = {}
         refused = {}
         upper = policy.layer[0]
         if not upper.is_dir():
             return changed, refused
 
-        def is_made(path):
+        def is_made(path: str) -> bool:
             return any(part in harness.sandbox.SKIPPED for part in path.split("/"))
 
-        def record(path, before, after):
+        def record(path: str, before: bytes | None, after: bytes | None):
             if is_made(path) or any(data is not None and b"\0" in data[:8192] for data in (before, after)):
                 return
             if before != after:
@@ -148,7 +150,7 @@ class PendingChanges:
                 )
 
         # Whether path may be changed. A path in a repository the command made isn't protected like git's other files.
-        def is_allowed(path, found, made_repository=False):
+        def is_allowed(path: str, found: os.stat_result | None, made_repository: bool = False) -> bool:
             real = policy.workspace / path
             if harness.sandbox.is_hidden(policy, real):
                 refused[path] = "it holds secrets"
@@ -160,18 +162,18 @@ class PendingChanges:
                 return True
             return False
 
-        def look(folder, name):
+        def look(folder: int, name: str) -> os.stat_result | None:
             try:
                 return os.stat(name, dir_fd=folder, follow_symlinks=False)
             except FileNotFoundError:
                 return None
 
-        def read(folder, name):
+        def read(folder: int, name: str) -> bytes:
             with os.fdopen(os.open(name, os.O_RDONLY | os.O_NOFOLLOW, dir_fd=folder), "rb") as file:
                 return file.read()
 
         # Deletes what the workspace has at path, which is name in folder, a descriptor. Returns whether it's gone.
-        def delete(folder, name, path):
+        def delete(folder: int, name: str, path: str) -> bool:
             found = look(folder, name)
             if found is None:
                 return True
@@ -196,7 +198,7 @@ class PendingChanges:
 
         # A config for a repository the command made, holding only the GIT_SETTINGS from the config the command wrote.
         # Git reads that config without its includes or the user's settings.
-        def build_git_config(source):
+        def build_git_config(source: pathlib.Path) -> bytes:
             environment = {
                 "PATH": os.environ.get("PATH", ""),
                 "HOME": str(upper.parent),
@@ -229,7 +231,7 @@ class PendingChanges:
 
         # Applies the layer's folder at path to the workspace's, folder, a descriptor. In a repository the command
         # made, a folder with a HEAD is a git folder, and is applied without what could run programs.
-        def merge_layer(layer, folder, path, made_repository=False):
+        def merge_layer(layer: pathlib.Path, folder: int, path: str, made_repository: bool = False):
             names = sorted(os.listdir(layer))
             git_folder = made_repository and "HEAD" in names
             with contextlib.suppress(OSError):

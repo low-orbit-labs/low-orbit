@@ -1,6 +1,8 @@
 import PySide6.QtCore
 import PySide6.QtGui
 
+import gui.settings
+
 ACTIONS = {
     "new_tab": ("New tab", "Ctrl+T"),
     "close_tab": ("Close tab", "Ctrl+W"),
@@ -37,7 +39,13 @@ EDITING = {
 class Keybindings(PySide6.QtCore.QObject):
     changed = PySide6.QtCore.Signal()
 
-    def __init__(self, settings, actions, commands, parent=None):
+    def __init__(
+        self,
+        settings: gui.settings.Settings,
+        actions: dict[str, tuple[str, str]],
+        commands: dict[str, tuple[str, str]],
+        parent: PySide6.QtCore.QObject | None = None,
+    ):
         super().__init__(parent)
         self._settings = settings
         # As the Keybindings page shows them.
@@ -45,22 +53,22 @@ class Keybindings(PySide6.QtCore.QObject):
         self._all = ACTIONS | actions | EDITING | commands
 
     @PySide6.QtCore.Property(dict, notify=changed)
-    def keys(self):
+    def keys(self) -> dict[str, str]:
         return {action: self._settings.get(f"keys.{action}", default) for action, (_, default) in self._all.items()}
 
     # The names of the meta-commands that can be run by keys.
     @PySide6.QtCore.Property(list, constant=True)
-    def commands(self):
+    def commands(self) -> list[str]:
         return [action.removeprefix("commands.") for action in self._sections["Meta-commands"]]
 
     # The input box's edits, as {keys: action}.
     @PySide6.QtCore.Property(dict, notify=changed)
-    def edits(self):
+    def edits(self) -> dict[str, str]:
         keys = self.keys
         return {keys[action]: action for action in EDITING if keys[action]}
 
     @PySide6.QtCore.Property(list, notify=changed)
-    def sections(self):
+    def sections(self) -> list[dict]:
         keys = self.keys
         return [
             {
@@ -76,7 +84,7 @@ class Keybindings(PySide6.QtCore.QObject):
     # Keys taken from another action leave that action unbound, since Qt runs neither of two shortcuts with the same
     # keys. In the app's own table a default is written out, or the shared binding would show through.
     @PySide6.QtCore.Slot(str, str)
-    def bind(self, action, keys):
+    def bind(self, action: str, keys: str):
         own = self._settings.is_overridden(f"keys.{action}")
         for other, current in self.keys.items():
             if keys and other != action and current == keys:
@@ -86,7 +94,7 @@ class Keybindings(PySide6.QtCore.QObject):
         self.changed.emit()
 
     @PySide6.QtCore.Slot(int, int, result=str)
-    def describe_key(self, key, modifiers):
+    def describe_key(self, key: int, modifiers: int) -> str:
         Key = PySide6.QtCore.Qt.Key
         alone = (
             Key.Key_Control,

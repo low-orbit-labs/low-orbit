@@ -21,7 +21,7 @@ PERSIST = 600
 
 
 # ssh's options for the shared login.
-def build_options():
+def build_options() -> list[str]:
     # Windows' ssh can't share a login, which everything here counts on.
     if sys.platform == "win32":
         raise OSError("Logging in to another machine isn't supported on Windows yet.")
@@ -41,7 +41,7 @@ def build_options():
 
 # A script for sh that starts zsh with the integration. It writes the integration to a temporary folder, which is
 # deleted once zsh has read it. confine is bubblewrap's arguments, to start zsh sandboxed.
-def build_bootstrap(folder=None, confine=None):
+def build_bootstrap(folder: pathlib.PurePath | None = None, confine: list[str] | None = None) -> str:
     names = (".zshenv", ".zprofile", ".zshrc")
     missing = "zsh isn't installed on $(hostname), and it's needed there."
     lines = [f"cd -- {shlex.quote(str(folder))} || exit 1"] if folder is not None else []
@@ -81,7 +81,7 @@ def build_bootstrap(folder=None, confine=None):
 
 # A command that runs script with sh, for whatever shell the machine has: printf's octal escapes mean the same in all.
 # Piped, sh reads the script from its input. Not piped, its input stays free for data.
-def build_remote(script, arguments=(), piped=True):
+def build_remote(script: str, arguments: tuple[str, ...] = (), piped: bool = True) -> str:
     script = (f"set -- {shlex.join(arguments)}\n" if arguments else "") + script
     octal = "".join(f"\\{byte:03o}" for byte in script.encode())
     return f"printf '{octal}' | sh" if piped else f"sh -c \"$(printf '{octal}')\""
@@ -98,7 +98,7 @@ rm -f -- "$LOW_ORBIT_PASSWORD"
 
 # The command line that logs in and starts zsh there, and the password's file, for the caller to delete. ssh never
 # waits for an answer: without a password, only keys work.
-def build_login(arguments, password=""):
+def build_login(arguments: list[str], password: str = "") -> tuple[list[str], str | None]:
     shared = build_options()
     words = ["ssh", "-tt", "-oStrictHostKeyChecking=accept-new", "-oConnectTimeout=20"]
     if not password:
@@ -109,7 +109,7 @@ def build_login(arguments, password=""):
 
 
 # The variables that make ssh read the password from a file, and the file, for the caller to delete.
-def write_password(password):
+def write_password(password: str) -> tuple[list[str], str]:
     askpass = SOCKETS / "askpass"
     if not askpass.exists():
         written = SOCKETS / f"askpass.{os.getpid()}"
@@ -125,7 +125,7 @@ def write_password(password):
 
 # ssh's arguments for a login box's user and server. The server may end with :port. Raises ValueError saying why it
 # can't log in with them.
-def build_arguments(user, server):
+def build_arguments(user: str, server: str) -> list[str]:
     user, server = user.strip(), server.strip()
     host, _, port = server.rpartition(":")
     # A port, unless the server's an IPv6 address, which has colons of its own.
@@ -139,21 +139,21 @@ def build_arguments(user, server):
 
 
 # The reverse of build_arguments: a login box's user and server from ssh's arguments.
-def get_fields(arguments):
+def get_fields(arguments: list[str]) -> tuple[str, str]:
     user, _, host = arguments[-1].rpartition("@")
     port = next((arguments[index + 1] for index in range(len(arguments) - 1) if arguments[index] == "-p"), None)
     return user, host + (f":{port}" if port else "")
 
 
 # Remembers a machine logged in to, for list_connections to find: its ssh arguments go in a file named by their hash.
-def remember(arguments):
+def remember(arguments: list[str]):
     folder = SOCKETS / "connections"
     folder.mkdir(mode=0o700, parents=True, exist_ok=True)
     (folder / hashlib.sha1(shlex.join(arguments).encode()).hexdigest()).write_text(shlex.join(arguments))
 
 
 # The machines still logged in to, as ssh's arguments, the newest first. Those whose logins have ended are forgotten.
-def list_connections():
+def list_connections() -> list[list[str]]:
     found = []
     folder = SOCKETS / "connections"
     paths = sorted(folder.iterdir(), key=lambda path: path.stat().st_mtime, reverse=True) if folder.is_dir() else []
@@ -172,19 +172,19 @@ def list_connections():
 
 
 # ssh's arguments as the user sees them: the destination, with the port if there is one, like me@box:2222.
-def describe_host(arguments):
+def describe_host(arguments: list[str]) -> str:
     port = next((arguments[index + 1] for index in range(len(arguments) - 1) if arguments[index] == "-p"), None)
     return arguments[-1] + (f":{port}" if port else "")
 
 
 # A folder on another machine as a target, for a harness tab and its saved sessions: ssh:/the/folder?ssh's arguments,
 # percent-encoded.
-def make_target(arguments, folder):
+def make_target(arguments: list[str], folder: pathlib.PurePath) -> str:
     return "ssh:" + urllib.parse.quote(str(folder)) + "?" + urllib.parse.quote(shlex.join(arguments), safe="")
 
 
 # A target's ssh arguments and folder, or None for one that isn't a folder on another machine.
-def parse_target(target):
+def parse_target(target: str) -> tuple[list[str], pathlib.PurePosixPath] | None:
     if not target.startswith("ssh:") or "?" not in target:
         return None
     folder, _, arguments = target.removeprefix("ssh:").partition("?")
@@ -198,7 +198,7 @@ def parse_target(target):
 
 # A machine reached with ssh's arguments, through the login every tab on it shares.
 class SshHost:
-    def __init__(self, arguments):
+    def __init__(self, arguments: list[str]):
         self.arguments = list(arguments)
         # Set by connect: its home folder, and why commands can't be sandboxed there, or None if they can.
         self.home = None
@@ -206,12 +206,12 @@ class SshHost:
 
     # Its name, from the destination, which is the last argument, like box for me@box.
     @property
-    def name(self):
+    def name(self) -> str:
         return self.arguments[-1].rpartition("@")[2]
 
     # Logs in, unless a tab already has, and finds the machine's home and whether it can sandbox. Returns the folder's
     # real path, or raises OSError.
-    def connect(self, folder, password=""):
+    def connect(self, folder: pathlib.PurePath | str, password: str = "") -> pathlib.PurePosixPath:
         try:
             check = ["ssh", *build_options(), "-Ocheck", *self.arguments]
             alive = subprocess.run(check, check=False, capture_output=True, timeout=10).returncode == 0
@@ -249,7 +249,7 @@ class SshHost:
 
     # Starts the shared login, which keeps running in the background, so it mustn't hold any of this process's pipes.
     # What ssh says goes to a file instead, which tells why a login failed.
-    def _log_in(self, password):
+    def _log_in(self, password: str):
         words = ["ssh", "-oStrictHostKeyChecking=accept-new", "-oConnectTimeout=20"]
         environment = None
         secret = None
@@ -280,7 +280,9 @@ class SshHost:
 
     # Runs script with sh on the machine, and returns what subprocess.run does. It never asks for a password. Status
     # 255 means the machine couldn't be reached.
-    def run(self, script, *arguments, data=b"", timeout=60):
+    def run(
+        self, script: str, *arguments: str, data: bytes = b"", timeout: float = 60
+    ) -> subprocess.CompletedProcess[bytes]:
         words = ["ssh", "-T", "-oBatchMode=yes", "-oControlMaster=no", *build_options(), *self.arguments]
         words.append(build_remote(script, arguments, piped=False))
         try:
@@ -290,5 +292,5 @@ class SshHost:
 
     # The command line that starts zsh on the machine, in folder, with the integration, for a pseudo-terminal. confine
     # is bubblewrap's arguments, to start zsh sandboxed.
-    def build_program(self, folder, confine=None):
+    def build_program(self, folder: pathlib.PurePath, confine: list[str] | None = None) -> list[str]:
         return ["ssh", "-tt", *build_options(), *self.arguments, build_remote(build_bootstrap(folder, confine))]

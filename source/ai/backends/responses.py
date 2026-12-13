@@ -10,8 +10,8 @@ import ai.llm
 
 # Asks one of OpenAI's or xAI's models through the Responses API, and returns the answer's text. These models link their
 # sources in the text itself.
-def ask(request, reply):
-    def build_content(message):
+def ask(request: ai.backends.exchange.ModelRequest, reply: ai.backends.exchange.ModelReply) -> str:
+    def build_content(message: dict) -> str | list[dict]:
         text, files = ai.backends.exchange.split(message)
         parts = []
         for file in files:
@@ -24,7 +24,7 @@ def ask(request, reply):
             return text
         return [*parts, {"type": "input_text", "text": text}] if text else parts
 
-    def build_conversation():
+    def build_conversation() -> list[dict]:
         sent = []
         for message in request.messages:
             role = message["role"]
@@ -137,11 +137,11 @@ def ask(request, reply):
 EFFORTS = ["default", "low", "medium", "high"]
 
 
-def make_client(key, url):
+def make_client(key: str, url: str) -> openai.OpenAI:
     return openai.OpenAI(api_key=key, base_url=url, timeout=60.0)
 
 
-def list_models(client):
+def list_models(client: openai.OpenAI) -> list[dict]:
     # OpenAI and xAI list every model, including those for images, speech and embeddings, and dated copies.
     unusable = re.compile(
         r"audio|realtime|tts|transcribe|whisper|image|dall-e|sora|embed|moderation|search|computer-use|"

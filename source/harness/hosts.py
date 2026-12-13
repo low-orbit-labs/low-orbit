@@ -15,7 +15,7 @@ class Hosts(PySide6.QtCore.QObject):
     # Emitted from a login's thread when it ends: the attempt's number, its target or "", and why it failed or "".
     _ended = PySide6.QtCore.Signal(int, str, str)
 
-    def __init__(self, parent=None):
+    def __init__(self, parent: PySide6.QtCore.QObject | None = None):
         super().__init__(parent)
         self._connecting = False
         self._problem = ""
@@ -24,20 +24,20 @@ class Hosts(PySide6.QtCore.QObject):
         self._ended.connect(self._end)
 
     @PySide6.QtCore.Property(bool, notify=changed)
-    def connecting(self):
+    def connecting(self) -> bool:
         return self._connecting
 
     @PySide6.QtCore.Property(str, notify=changed)
-    def problem(self):
+    def problem(self) -> str:
         return self._problem
 
-    def _show(self, connecting, problem):
+    def _show(self, connecting: bool, problem: str):
         self._connecting, self._problem = connecting, problem
         self.changed.emit()
 
     # Rows for the login box: each machine logged in to, with its user and server, then one for a new connection.
     @PySide6.QtCore.Slot(result=list)
-    def list_connections(self):
+    def list_connections(self) -> list[dict]:
         rows = []
         for arguments in shell.ssh.list_connections():
             user, server = shell.ssh.get_fields(arguments)
@@ -50,7 +50,7 @@ class Hosts(PySide6.QtCore.QObject):
 
     # A recent folder's target, as the login box's user, server and folder.
     @PySide6.QtCore.Slot(str, result="QVariantMap")
-    def get_fields(self, target):
+    def get_fields(self, target: str) -> dict[str, str]:
         arguments, folder = shell.ssh.parse_target(target)
         user, server = shell.ssh.get_fields(arguments)
         return {"user": user, "server": server, "folder": str(folder)}
@@ -58,7 +58,7 @@ class Hosts(PySide6.QtCore.QObject):
     # Logs in with the login box's fields, then opens the folder. password may be empty, and an empty folder means
     # home. Returns whether the login could start, which it can't without a server.
     @PySide6.QtCore.Slot(str, str, str, str, result=bool)
-    def open(self, user, server, password, folder):
+    def open(self, user: str, server: str, password: str, folder: str) -> bool:
         try:
             arguments = shell.ssh.build_arguments(user, server)
         except ValueError as error:
@@ -87,7 +87,7 @@ class Hosts(PySide6.QtCore.QObject):
     def forget_problem(self):
         self._show(self._connecting, "")
 
-    def _end(self, attempt, target, problem):
+    def _end(self, attempt: int, target: str, problem: str):
         if attempt != self._attempt:
             return
         self._show(False, problem)

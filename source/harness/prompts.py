@@ -1,9 +1,11 @@
 import os
+import pathlib
 import platform
 
 import harness.saved_sessions
 import places
 import shell.shell
+import shell.ssh
 
 INSTRUCTIONS = (
     "You're the agent in Low-Orbit Harness, a desktop app, working in the folder {workspace} on {system}. Do what "
@@ -94,9 +96,9 @@ MEMORIES = (
 SENT_WHILE_WORKING = "(The user sent this while you worked. Take it into account from here on.)"
 
 
-def build_instructions(workspace, host=None):
+def build_instructions(workspace: pathlib.Path, host: shell.ssh.SshHost | None = None) -> str:
     # Returns the system's name, and each folder's instructions, outermost first, as (where they're from, their text).
-    def read_local():
+    def read_local() -> tuple[str, list[tuple[str, str]]]:
         folders = [workspace]
         while not (folders[-1] / ".git").exists() and folders[-1].parent != folders[-1]:
             folders.append(folders[-1].parent)
@@ -120,7 +122,7 @@ def build_instructions(workspace, host=None):
 
     # The same from another machine, in one round trip. The script prints the system's name, then for each folder from
     # the workspace up: whether it's a repository's root, and its instructions' path and text.
-    def read_remote():
+    def read_remote() -> tuple[str, list[tuple[str, str]]]:
         names = " ".join(INSTRUCTION_FILES)
         script = (
             "uname -sr | tr -d '\\n'; printf '\\0'\n"

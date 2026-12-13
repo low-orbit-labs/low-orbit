@@ -7,6 +7,7 @@ import urllib.parse
 
 import PySide6.QtCore
 
+import gui.settings
 import shell.shell
 import terminal.shells
 
@@ -20,12 +21,12 @@ HARNESSES = {"claude-desktop": "Claude", "chatgpt": "Codex", "grok-build": "Grok
 LINKS = {"claude-desktop": "claude://code/new?folder={}", "chatgpt": "codex://threads/new?path={}"}
 
 
-def start(program, folder):
+def start(program: list[str], folder: pathlib.Path) -> bool:
     return bool(program[0]) and PySide6.QtCore.QProcess.startDetached(program[0], program[1:], str(folder))[0]
 
 
 # A setting's program as its full path when it's a bare name found on PATH, like code. Otherwise as it's set.
-def resolve_program(program):
+def resolve_program(program: str) -> str:
     if program and pathlib.Path(program).name == program:
         return shutil.which(program) or program
     return program
@@ -36,13 +37,13 @@ def resolve_program(program):
 class Apps(PySide6.QtCore.QObject):
     changed = PySide6.QtCore.Signal()
 
-    def __init__(self, settings, parent=None):
+    def __init__(self, settings: gui.settings.Settings, parent: PySide6.QtCore.QObject | None = None):
         super().__init__(parent)
         self._settings = settings
 
     # The shell the settings name, if there's an integration for it. Otherwise zsh, or on Windows Git's bash.
     @PySide6.QtCore.Property(str, notify=changed)
-    def shell(self):
+    def shell(self) -> str:
         program = resolve_program(str(self._settings.get("shell", "")))
         return (
             program
@@ -51,7 +52,7 @@ class Apps(PySide6.QtCore.QObject):
         )
 
     @PySide6.QtCore.Property(list, notify=changed)
-    def shells(self):
+    def shells(self) -> list[dict]:
         found = [shutil.which(name) for name in terminal.shells.KINDS]
         # On Windows, the bash on PATH may be the one that starts Linux, so Git's is offered instead.
         if sys.platform == "win32":
@@ -65,18 +66,18 @@ class Apps(PySide6.QtCore.QObject):
         return choices
 
     @PySide6.QtCore.Slot(str)
-    def set_shell(self, program):
+    def set_shell(self, program: str):
         if shell.shell.get_kind(program) in terminal.shells.KINDS:
             self._settings.set("shell", program)
         self.changed.emit()
 
     @PySide6.QtCore.Property(str, notify=changed)
-    def editor(self):
+    def editor(self) -> str:
         return resolve_program(str(self._settings.get("editor", "")))
 
     # The choices on the Settings page: the editors found installed, plus the one set if it isn't among them.
     @PySide6.QtCore.Property(list, notify=changed)
-    def editors(self):
+    def editors(self) -> list[dict]:
         found = [(name, shutil.which(command)) for name, commands in EDITORS for command in commands]
         choices = [{"id": "", "name": "Automatic"}] + [
             {"id": path, "name": f"{name} — {path}"} for name, path in found if path
@@ -86,22 +87,22 @@ class Apps(PySide6.QtCore.QObject):
         return choices
 
     @PySide6.QtCore.Slot(str)
-    def set_editor(self, editor):
+    def set_editor(self, editor: str):
         self._settings.set("editor", editor or None)
         self.changed.emit()
 
     @PySide6.QtCore.Property(str, notify=changed)
-    def harness(self):
+    def harness(self) -> str:
         harness = str(self._settings.get("harness_app", ""))
         return "" if harness == "low-orbit" else resolve_program(harness)
 
     @property
-    def harness_name(self):
+    def harness_name(self) -> str:
         name = pathlib.Path(self.harness).name
         return HARNESSES.get(name.lower(), name) if self.harness else "Low-Orbit"
 
     @PySide6.QtCore.Property(list, notify=changed)
-    def harnesses(self):
+    def harnesses(self) -> list[dict]:
         found = [(name, shutil.which(command)) for command, name in HARNESSES.items()]
         choices = [{"id": "", "name": "Low-Orbit"}] + [
             {"id": path, "name": f"{name} — {path}"} for name, path in found if path
@@ -111,16 +112,16 @@ class Apps(PySide6.QtCore.QObject):
         return choices
 
     @PySide6.QtCore.Slot(str)
-    def set_harness(self, harness):
+    def set_harness(self, harness: str):
         self._settings.set("harness_app", harness or None)
         self.changed.emit()
 
     # A program picked in a file dialog, as its path.
     @PySide6.QtCore.Slot(PySide6.QtCore.QUrl, result=str)
-    def get_path(self, url):
+    def get_path(self, url: PySide6.QtCore.QUrl) -> str:
         return url.toLocalFile()
 
-    def open_editor(self, path):
+    def open_editor(self, path: pathlib.Path) -> bool:
         # A file that isn't there yet is made when the editor saves it.
         if not path.parent.is_dir():
             return False
@@ -129,7 +130,7 @@ class Apps(PySide6.QtCore.QObject):
         return start([program, str(path)], path if path.is_dir() else path.parent)
 
     # Claude asks each time whether to trust a folder its link gives it.
-    def open_harness(self, folder):
+    def open_harness(self, folder: pathlib.Path) -> bool:
         if not folder.is_dir():
             return False
         folder = folder.resolve()
@@ -144,7 +145,7 @@ class Apps(PySide6.QtCore.QObject):
         return start([sys.executable, "-P", "-m", "harness.main", str(folder)], folder)
 
     # Low-Orbit's harness on a folder on another machine, logged in to with ssh's arguments.
-    def open_remote_harness(self, arguments, folder):
+    def open_remote_harness(self, arguments: list[str], folder: pathlib.Path) -> bool:
         given = ["--ssh", shlex.join(arguments), os.path.normpath(folder)]
         if "__compiled__" in globals():
             return start(["lo-harness", *given], pathlib.Path.home())

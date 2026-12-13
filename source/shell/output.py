@@ -1,4 +1,5 @@
 import collections
+import collections.abc
 import html
 import itertools
 import re
@@ -21,7 +22,7 @@ Cell = collections.namedtuple(
 )
 
 
-def make_palette(theme):
+def make_palette(theme) -> dict[str, str]:
     colors = {
         "foreground": theme.get_color("text").name(),
         "background": theme.get_color("surface").name(),
@@ -34,7 +35,7 @@ def make_palette(theme):
 
 
 class Output(pyte.Screen):
-    def __init__(self, columns, lines, colors, reply):
+    def __init__(self, columns: int, lines: int, colors: dict[str, str], reply: collections.abc.Callable[[str], None]):
         super().__init__(columns, lines)
         self._stream = pyte.ByteStream(self)
         self._colors = colors
@@ -45,11 +46,11 @@ class Output(pyte.Screen):
         self._unread = b""
 
     @property
-    def application_keys(self):
+    def application_keys(self) -> bool:
         return 1 << 5 in self.mode
 
     @property
-    def alternate(self):
+    def alternate(self) -> bool:
         return self._main is not None
 
     @property
@@ -61,8 +62,8 @@ class Output(pyte.Screen):
         # pyte's cursor starts with pyte's kind of cell, which has no link.
         self.cursor.attrs = self.default_char
 
-    def feed(self, data):
-        def follow(link):
+    def feed(self, data: bytes):
+        def follow(link: bytes):
             # ls --hyperlink names this machine in a file's link, and the link opens here only without the name.
             url = urllib.parse.urlsplit(link.decode(errors="replace"))
             if url.scheme == "file" and url.hostname in (socket.gethostname().lower(), "localhost"):
@@ -82,7 +83,7 @@ class Output(pyte.Screen):
             follow(link[1])
         self._stream.feed(data[position:])
 
-    def render_html(self, cursor=False):
+    def render_html(self, cursor: bool = False) -> str:
         lines = [
             self._render_line(
                 self.buffer[y], self.cursor.x if cursor and y == self.cursor.y and not self.cursor.hidden else None
@@ -101,14 +102,14 @@ class Output(pyte.Screen):
             self._scrolled.append(self._render_line(self.buffer[top]))
         super().index()
 
-    def set_mode(self, *modes, **kwargs):
+    def set_mode(self, *modes: int, **kwargs):
         if kwargs.get("private") and ALTERNATE_SCREEN.intersection(modes) and self._main is None:
             self.save_cursor()
             self._main = dict(self.buffer)
             self.buffer.clear()
         super().set_mode(*modes, **kwargs)
 
-    def reset_mode(self, *modes, **kwargs):
+    def reset_mode(self, *modes: int, **kwargs):
         if kwargs.get("private") and ALTERNATE_SCREEN.intersection(modes) and self._main is not None:
             self.buffer.clear()
             self.buffer.update(self._main)
@@ -116,28 +117,28 @@ class Output(pyte.Screen):
             self.restore_cursor()
         super().reset_mode(*modes, **kwargs)
 
-    def write_process_input(self, data):
+    def write_process_input(self, data: str):
         self._reply(data)
 
     # pyte passes private=True to every handler of a CSI ? sequence, but only some of its handlers take it. Programs
     # like vim send private sequences pyte doesn't support, such as to ask how keys are reported, so these ignore them.
-    def select_graphic_rendition(self, *attrs, private=False):
+    def select_graphic_rendition(self, *attrs: int, private: bool = False):
         if not private:
             # A link lasts until the program ends it, whatever colors it changes.
             link = self.cursor.attrs.link
             super().select_graphic_rendition(*attrs)
             self.cursor.attrs = self.cursor.attrs._replace(link=link)
 
-    def report_device_status(self, mode, private=False):
+    def report_device_status(self, mode: int, private: bool = False):
         if not private:
             super().report_device_status(mode)
 
-    def set_margins(self, top=None, bottom=None, private=False):
+    def set_margins(self, top: int | None = None, bottom: int | None = None, private: bool = False):
         if not private:
             super().set_margins(top, bottom)
 
-    def _render_line(self, line, cursor=None):
-        def get_style(cell):
+    def _render_line(self, line: dict, cursor: int | None = None) -> str:
+        def get_style(cell: Cell) -> tuple:
             return (
                 cell.fg,
                 cell.bg,
@@ -149,8 +150,8 @@ class Output(pyte.Screen):
                 cell.link,
             )
 
-        def make_span(style, text):
-            def get_color(name):
+        def make_span(style: tuple, text: str) -> str:
+            def get_color(name: str) -> str:
                 # Colors past the sixteen named ones come as hex codes without the #.
                 return self._colors.get(name, "#" + name)
 
@@ -180,7 +181,7 @@ class Output(pyte.Screen):
             text = html.escape(text)
             return f'<span style="{"; ".join(css)}">{text}</span>' if css else text
 
-        def link_cells(link, cells):
+        def link_cells(link: str, cells: collections.abc.Iterator[Cell]) -> str:
             text = "".join(
                 make_span(style, "".join(cell.data for cell in run))
                 for style, run in itertools.groupby(cells, get_style)

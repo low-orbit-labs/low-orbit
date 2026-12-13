@@ -1,3 +1,4 @@
+import collections.abc
 import dataclasses
 import threading
 
@@ -10,7 +11,7 @@ class AIError(Exception):
     pass
 
 
-def strip_fences(text):
+def strip_fences(text: str) -> str:
     lines = text.strip().splitlines()
     if len(lines) >= 2 and lines[0].startswith("```") and lines[-1].strip() == "```":
         return "\n".join(lines[1:-1]).strip()
@@ -18,7 +19,7 @@ def strip_fences(text):
 
 
 # A title as the assistant gave it, without the quotes or full stop it may come with.
-def clean_title(answer):
+def clean_title(answer: str) -> str:
     return " ".join(answer.split()).strip("\"'.").strip()[:60]
 
 
@@ -26,18 +27,18 @@ def clean_title(answer):
 class TokenUsage(PySide6.QtCore.QObject):
     changed = PySide6.QtCore.Signal()
 
-    def __init__(self, models, parent=None):
+    def __init__(self, models: list, parent: PySide6.QtCore.QObject | None = None):
         super().__init__(parent)
         self.total = 0
 
-        def add(count):
+        def add(count: int):
             self.total += count
             self.changed.emit()
 
         for model in models:
             model.spent.connect(add)
 
-    def restore(self, total):
+    def restore(self, total: int):
         self.total = total
 
 
@@ -61,7 +62,14 @@ class LLM(PySide6.QtCore.QObject):
 
     # choice is an ai.backend_choice.BackendChoice. With cache, Anthropic caches the conversation for the next question.
     # Without thinking, the model thinks as little as it allows.
-    def __init__(self, choice, instructions, parent=None, cache=False, thinking=True):
+    def __init__(
+        self,
+        choice,
+        instructions: str,
+        parent: PySide6.QtCore.QObject | None = None,
+        cache: bool = False,
+        thinking: bool = True,
+    ):
         super().__init__(parent)
         self.choice = choice
         self._thinking = thinking
@@ -75,7 +83,13 @@ class LLM(PySide6.QtCore.QObject):
 
     # Messages and tools are as ai.backends.exchange.ModelRequest has them. Instructions, if given, replace the LLM's
     # own.
-    def ask(self, messages, instructions=None, search=False, tools=()):
+    def ask(
+        self,
+        messages: list[dict],
+        instructions: str | None = None,
+        search: bool = False,
+        tools: collections.abc.Sequence[dict] = (),
+    ):
         self._current += 1
         number = self._current
         try:
@@ -108,17 +122,17 @@ class LLM(PySide6.QtCore.QObject):
         self._current += 1
 
     @PySide6.QtCore.Slot(int, str)
-    def _stream(self, number, piece):
+    def _stream(self, number: int, piece: str):
         if number == self._current:
             self.streamed.emit(piece)
 
     @PySide6.QtCore.Slot(int, str, bool)
-    def _search(self, number, query, finished):
+    def _search(self, number: int, query: str, finished: bool):
         if number == self._current:
             self.searched.emit(query, finished)
 
     @PySide6.QtCore.Slot(int, object, bool)
-    def _finish(self, number, reply, succeeded):
+    def _finish(self, number: int, reply, succeeded: bool):
         if number != self._current:
             return
         if succeeded:

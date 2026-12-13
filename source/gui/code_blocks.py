@@ -1,12 +1,16 @@
+import collections.abc
 import itertools
 import pathlib
 
+import pygments.lexer
 import pygments.lexers
 import pygments.token
 import pygments.util
 import PySide6.QtCore
 import PySide6.QtGui
 import PySide6.QtQuick
+
+import gui.theme
 
 COLORS = {
     pygments.token.Comment: "muted",
@@ -33,7 +37,7 @@ TABLES = {"csv": ",", "tsv": "\t"}
 
 # Yields the colored runs of code as (start, end, theme color name), in UTF-16 units as Qt counts. A language that
 # Pygments doesn't know, or none, yields nothing.
-def find_colors(language, code):
+def find_colors(language: str, code: str) -> collections.abc.Iterator[tuple[int, int, str]]:
     if language.lower() in TABLES:
         runs = _find_table_runs(code, TABLES[language.lower()])
     else:
@@ -48,7 +52,7 @@ def find_colors(language, code):
 
 # The colored runs of a file's text as (start, end, theme color name), in characters. The file's name picks the
 # language.
-def find_file_colors(name, text):
+def find_file_colors(name: str, text: str) -> collections.abc.Iterable[tuple[int, int, str]]:
     extension = pathlib.PurePath(name).suffix[1:].lower()
     if extension in TABLES:
         return _find_table_runs(text, TABLES[extension])
@@ -58,8 +62,8 @@ def find_file_colors(name, text):
         return ()
 
 
-def _find_lexer_runs(lexer, code):
-    def find_color(kind):
+def _find_lexer_runs(lexer: pygments.lexer.Lexer, code: str) -> collections.abc.Iterator[tuple[int, int, str]]:
+    def find_color(kind) -> str | None:
         while kind is not None and kind not in COLORS:
             kind = kind.parent
         return COLORS.get(kind)
@@ -73,7 +77,7 @@ def _find_lexer_runs(lexer, code):
 
 
 # A quoted field can hold the separator, a line break, or a quote as two quotes.
-def _find_table_runs(table, separator):
+def _find_table_runs(table: str, separator: str) -> collections.abc.Iterator[tuple[int, int, str]]:
     column = start = 0
     quoted = False
     # Where the last quoted run ended. A quote right after it is a doubled quote, so the field goes on.
@@ -91,7 +95,7 @@ def _find_table_runs(table, separator):
 
 
 # Colors the code blocks of a document made from Markdown, each by the language it names.
-def highlight(document, theme):
+def highlight(document: PySide6.QtGui.QTextDocument, theme: gui.theme.Theme):
     # Each code block as (language, start, lines). Qt makes each line a block of its own.
     runs = []
     previous = None
@@ -122,15 +126,15 @@ class CodeBlocks(PySide6.QtCore.QObject):
     count_changed = PySide6.QtCore.Signal()
     spans_changed = PySide6.QtCore.Signal()
 
-    def __init__(self, parent=None):
+    def __init__(self, parent: PySide6.QtCore.QObject | None = None):
         super().__init__(parent)
         self._document = None
         self._spans = []
 
-    def _get_text_document(self):
+    def _get_text_document(self) -> PySide6.QtQuick.QQuickTextDocument | None:
         return self._document
 
-    def _set_text_document(self, document):
+    def _set_text_document(self, document: PySide6.QtQuick.QQuickTextDocument | None):
         if self._document is not None:
             self._document.textDocument().contentsChanged.disconnect(self._find_blocks)
         self._document = document
@@ -141,16 +145,16 @@ class CodeBlocks(PySide6.QtCore.QObject):
     text_document = PySide6.QtCore.Property(PySide6.QtQuick.QQuickTextDocument, _get_text_document, _set_text_document)
 
     @PySide6.QtCore.Property(int, notify=count_changed)
-    def count(self):
+    def count(self) -> int:
         return len(self._spans)
 
     # Each as [start, end], from its first character to its last.
     @PySide6.QtCore.Property(list, notify=spans_changed)
-    def spans(self):
+    def spans(self) -> list[list[int]]:
         return self._spans
 
     @PySide6.QtCore.Slot(int, result=str)
-    def get_text(self, index):
+    def get_text(self, index: int) -> str:
         start, end = self._spans[index]
         cursor = PySide6.QtGui.QTextCursor(self._document.textDocument())
         cursor.setPosition(start)

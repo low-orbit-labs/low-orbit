@@ -2,6 +2,8 @@ import numpy
 import PySide6.QtCore
 import PySide6.QtMultimedia
 
+import gui.settings
+
 RATE = 44100
 # Each sound's notes as (frequency, start, length), with times in seconds: two rising for work done in another tab, two
 # falling for a failure, one short and low for a closed tab, and one high note twice for work that waits on the user.
@@ -18,7 +20,7 @@ class Player(PySide6.QtCore.QObject):
     # Once the last piece has played.
     finished = PySide6.QtCore.Signal()
 
-    def __init__(self, parent=None):
+    def __init__(self, parent: PySide6.QtCore.QObject | None = None):
         super().__init__(parent)
         self.volume = 1.0
         self._waiting = []
@@ -26,10 +28,10 @@ class Player(PySide6.QtCore.QObject):
         self._buffer = None
 
     @property
-    def playing(self):
+    def playing(self) -> bool:
         return self._sink is not None or bool(self._waiting)
 
-    def play(self, pcm, rate):
+    def play(self, pcm: bytes, rate: int):
         self._waiting.append((pcm, rate))
         if self._sink is None:
             self._play_next()
@@ -79,35 +81,35 @@ class Player(PySide6.QtCore.QObject):
 class Sounds(PySide6.QtCore.QObject):
     changed = PySide6.QtCore.Signal()
 
-    def __init__(self, settings, parent=None):
+    def __init__(self, settings: gui.settings.Settings, parent: PySide6.QtCore.QObject | None = None):
         super().__init__(parent)
         self._settings = settings
         self._player = Player(self)
         self._made = {}
 
     @PySide6.QtCore.Property(bool, notify=changed)
-    def enabled(self):
+    def enabled(self) -> bool:
         return self._settings.get("sounds.enabled", True) is True
 
     @PySide6.QtCore.Slot(bool)
-    def set_enabled(self, enabled):
+    def set_enabled(self, enabled: bool):
         self._settings.set("sounds.enabled", enabled)
         self.changed.emit()
 
     # From 0 to 100.
     @PySide6.QtCore.Property(int, notify=changed)
-    def volume(self):
+    def volume(self) -> int:
         volume = self._settings.get("sounds.volume", 50)
         return max(0, min(100, volume)) if isinstance(volume, int) else 50
 
     @PySide6.QtCore.Slot(int)
-    def set_volume(self, volume):
+    def set_volume(self, volume: int):
         self._settings.set("sounds.volume", volume)
         self.changed.emit()
 
     # Plays a sound by its name in SOUNDS, cutting off any that's playing.
     @PySide6.QtCore.Slot(str)
-    def play(self, name):
+    def play(self, name: str):
         if not self.enabled:
             return
         # Each note is a soft bell: a sine and a little of its octave, struck and dying away.

@@ -1,3 +1,5 @@
+import pathlib
+
 import PySide6.QtCore
 import PySide6.QtGui
 
@@ -23,7 +25,7 @@ TOOL = {
 
 # Returns a result like harness.tools.run_tool's, and the artifact's path. Its changed is None, since an artifact isn't
 # part of the work.
-def run_tool(folder, arguments):
+def run_tool(folder: pathlib.Path, arguments: dict) -> tuple[dict, pathlib.Path]:
     name, content = arguments.get("name"), arguments.get("content")
     if not isinstance(name, str) or not isinstance(content, str):
         raise harness.workspace_files.ToolError("It needs name and content, as text.")

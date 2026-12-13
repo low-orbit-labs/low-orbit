@@ -196,14 +196,14 @@ EDITING = {"write_file", "edit_file", "replace"}
 
 # Returns the text with old replaced by new, and how many times old was found. A replacement character in old matches
 # the undecodable bytes it was shown in place of, and each one in new keeps those bytes.
-def apply_edit(before, old, new, every):
+def apply_edit(before: str, old: str, new: str, every: bool) -> tuple[str, int]:
     count = before.count(old)
     if count or "\ufffd" not in old:
         return before.replace(old, new, -1 if every else 1), count
     pattern = re.compile("([\udc80-\udcff]+|\ufffd)".join(map(re.escape, old.split("\ufffd"))))
     parts = new.split("\ufffd")
 
-    def replace_match(match):
+    def replace_match(match: re.Match[str]) -> str:
         runs = match.groups()
         if len(parts) - 1 != len(runs):
             return new
@@ -214,8 +214,8 @@ def apply_edit(before, old, new, every):
 
 # Runs a file tool and returns {content, changed}: what the model is told, and (path, content before) for the file it
 # changed, or None. A tool that changes text also returns diff, which the tab shows. Raises ToolError.
-def run_tool(files, name, arguments):
-    def get(key, kind, default=None):
+def run_tool(files: harness.workspace_files.WorkspaceFiles, name: str, arguments: dict) -> dict:
+    def get(key: str, kind: type, default: str | int | bool | None = None):
         value = arguments.get(key, default)
         if value is None and default is None:
             raise harness.workspace_files.ToolError(f"It needs {key}.")
@@ -355,7 +355,7 @@ def run_tool(files, name, arguments):
 
 # The diff of what a call would change in a file, to show while the call waits to be allowed. "" if it can't be worked
 # out, as when old_text isn't in the file.
-def preview(files, name, arguments):
+def preview(files: harness.workspace_files.WorkspaceFiles, name: str, arguments: dict) -> str:
     try:
         path = arguments["path"]
         before = files.read_text(path) or ""
@@ -373,13 +373,13 @@ def preview(files, name, arguments):
 
 
 # The change from before to after, as a unified diff, for the tab to show.
-def diff(before, after, path):
+def diff(before: str, after: str, path: str) -> str:
     lines = difflib.unified_diff(before.splitlines(), after.splitlines(), f"a/{path}", f"b/{path}", lineterm="", n=2)
     return harness.workspace_files.format_for_display("\n".join(list(lines)[2:]))
 
 
 # A line saying what a call does, as its block shows it, like "Edit gui/tabs.py".
-def summarize_call(name, arguments):
+def summarize_call(name: str, arguments: dict | None) -> str:
     arguments = arguments or {}
     path = arguments.get("path") or "."
     if name == "read_file":

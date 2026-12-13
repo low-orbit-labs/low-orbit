@@ -1,4 +1,6 @@
+import collections.abc
 import contextlib
+import pathlib
 import sys
 
 import PySide6.QtCore
@@ -29,7 +31,7 @@ import places
 # parts from them before run opens its window. folder holds the app's QML: Start.qml, and optionally the other parts
 # that run lists.
 class App:
-    def __init__(self, name, app_id, folder, assistant=False):
+    def __init__(self, name: str, app_id: str, folder: pathlib.Path, assistant: bool = False):
         self._folder = folder
         # Qt gets none of the command line, or it would read its own options from it, like from a folder named -reverse.
         app = PySide6.QtGui.QGuiApplication(sys.argv[:1])
@@ -89,14 +91,14 @@ class App:
     # meta-commands default keys, as {name: keys}.
     def run(
         self,
-        new_session,
-        commands=None,
-        targets=(),
-        tab_keys=None,
-        popup_keys=None,
-        session_keys=None,
-        command_keys=None,
-    ):
+        new_session: collections.abc.Callable,
+        commands: dict[str, tuple[str, str]] | None = None,
+        targets: collections.abc.Iterable[PySide6.QtCore.QUrl] = (),
+        tab_keys: dict[str, tuple[str, str, str]] | None = None,
+        popup_keys: dict[str, tuple[str, str, str]] | None = None,
+        session_keys: dict[str, tuple[str, str, str]] | None = None,
+        command_keys: dict[str, str] | None = None,
+    ) -> int:
         gui.meta_commands.COMMANDS.update(commands or {})
         # Every meta-command can be bound to keys except /close, which the Close tab keybinding covers.
         command_keys = command_keys or {}

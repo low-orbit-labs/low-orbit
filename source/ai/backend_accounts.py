@@ -19,7 +19,7 @@ class BackendAccounts(PySide6.QtCore.QObject):
 
     # Each app keeps its default model in its own table, like [terminal.ai], and falls back to [ai]. An app with an
     # assistant has a default model for it too, and starts with a stronger main model.
-    def __init__(self, settings, app, assistant=False, parent=None):
+    def __init__(self, settings, app: str, assistant: bool = False, parent: PySide6.QtCore.QObject | None = None):
         super().__init__(parent)
         self.settings = settings
         self._keys = {}
@@ -53,21 +53,21 @@ class BackendAccounts(PySide6.QtCore.QObject):
         self.refresh()
 
     @PySide6.QtCore.Property(list, constant=True)
-    def catalog(self):
+    def catalog(self) -> list[dict]:
         return [{"id": provider, "name": name} for provider, name in ai.backends.router.PROVIDERS.items()]
 
     @PySide6.QtCore.Property(dict, notify=changed)
-    def keys(self):
+    def keys(self) -> dict[str, str]:
         return dict(self._keys)
 
     @PySide6.QtCore.Property(dict, notify=changed)
-    def problems(self):
+    def problems(self) -> dict[str, str]:
         return self._problems
 
     # Each provider that's set up, as {id, name, problem, loading, models}. problem is "" for none, loading is true
     # while its models are being listed, and models are each {id, name}.
     @PySide6.QtCore.Property(list, notify=changed)
-    def listing(self):
+    def listing(self) -> list[dict]:
         return [
             {
                 "id": provider,
@@ -81,46 +81,46 @@ class BackendAccounts(PySide6.QtCore.QObject):
         ]
 
     @PySide6.QtCore.Property(str, notify=changed)
-    def url(self):
+    def url(self) -> str:
         return self.settings.get("ai.custom_url", "")
 
     # The app's default model, which new tabs start with.
     @PySide6.QtCore.Property(PySide6.QtCore.QObject, constant=True)
-    def main(self):
+    def main(self) -> ai.backend_choice.BackendChoice:
         return self._main
 
     # The default model of the app's assistant, which does work like naming chats, or None for an app without one.
     @PySide6.QtCore.Property(PySide6.QtCore.QObject, constant=True)
-    def assistant(self):
+    def assistant(self) -> ai.backend_choice.BackendChoice | None:
         return self._assistant
 
     # Whether new tabs search the web, on by default. /search turns it on or off in a tab.
     @PySide6.QtCore.Property(bool, notify=changed)
-    def search(self):
+    def search(self) -> bool:
         return self.settings.get("ai.search", True) is True
 
     @PySide6.QtCore.Slot(bool)
-    def set_search(self, search):
+    def set_search(self, search: bool):
         self.settings.set("ai.search", search, own=True)
         self.changed.emit()
 
     # Whether the assistant compacts a long chat automatically, on by default.
     @PySide6.QtCore.Property(bool, notify=changed)
-    def auto_compact(self):
+    def auto_compact(self) -> bool:
         return self.settings.get("ai.auto_compact") is not False
 
     @PySide6.QtCore.Slot(bool)
-    def set_auto_compact(self, on):
+    def set_auto_compact(self, on: bool):
         self.settings.set("ai.auto_compact", on, own=True)
         self.changed.emit()
 
     @PySide6.QtCore.Slot(str, str)
-    def set_key(self, provider, key):
+    def set_key(self, provider: str, key: str):
         if self._store(provider, key.strip()):
             self._adopt(provider)
 
     @PySide6.QtCore.Slot(str)
-    def set_url(self, url):
+    def set_url(self, url: str):
         url = url.strip()
         if url != self.url:
             self.settings.set("ai.custom_url", url or None)
@@ -129,7 +129,7 @@ class BackendAccounts(PySide6.QtCore.QObject):
 
     @PySide6.QtCore.Slot()
     def refresh(self):
-        def work(provider, client):
+        def work(provider: str, client):
             try:
                 self._listed.emit(provider, client, ai.backends.router.list_models(provider, client), "")
             except ai.llm.AIError as error:
@@ -144,27 +144,29 @@ class BackendAccounts(PySide6.QtCore.QObject):
 
     # A tab's model, or its assistant's, which follows the app's default until one is picked in the tab. With settings,
     # like a workspace's own, the default is read from them instead.
-    def make_tab_choice(self, parent, assistant=False, settings=None):
+    def make_tab_choice(
+        self, parent: PySide6.QtCore.QObject, assistant: bool = False, settings=None
+    ) -> ai.backend_choice.BackendChoice:
         return ai.backend_choice.BackendChoice(
             self, base=self._assistant if assistant else self._main, settings=settings, parent=parent
         )
 
-    def is_configured(self, provider):
+    def is_configured(self, provider: str) -> bool:
         return bool(self.url if provider == "custom" else self._keys[provider])
 
-    def get_client(self, provider):
+    def get_client(self, provider: str):
         if provider not in self._clients:
             self._clients[provider] = ai.backends.router.make_client(provider, self._keys[provider], self.url)
         return self._clients[provider]
 
     # A provider's client. Raises AIError if the provider isn't set up.
-    def connect(self, provider):
+    def connect(self, provider: str):
         if not self.is_configured(provider):
             missing = "server address" if provider == "custom" else f"{ai.backends.router.PROVIDERS[provider]} API key"
             raise ai.llm.AIError(f"No {missing} was given. Add one under AI, in the gear menu.")
         return self.get_client(provider)
 
-    def _store(self, provider, key):
+    def _store(self, provider: str, key: str) -> bool:
         try:
             if key:
                 keyring.set_password(SERVICE, provider, key)
@@ -178,20 +180,20 @@ class BackendAccounts(PySide6.QtCore.QObject):
         self._forget(provider)
         return True
 
-    def _forget(self, provider):
+    def _forget(self, provider: str):
         self._clients.pop(provider, None)
         self.models.pop(provider, None)
         self._problems.pop(provider, None)
         self._listing.discard(provider)
 
     # A default whose provider isn't set up switches to the provider that just was.
-    def _adopt(self, provider):
+    def _adopt(self, provider: str):
         for choice in (self._main, self._assistant):
             if choice is not None and self.is_configured(provider) and not self.is_configured(choice.provider):
                 choice.write(provider=provider, model=None)
         self.refresh()
 
-    def _take_models(self, provider, client, models, problem):
+    def _take_models(self, provider: str, client, models: list[dict] | None, problem: str):
         if self._clients.get(provider) is not client:
             return
         self._listing.discard(provider)

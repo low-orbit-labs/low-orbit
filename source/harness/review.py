@@ -18,7 +18,7 @@ CONFLICT = re.compile(rb"^<<<<<<< ", re.MULTILINE)
 GIT = ["git", "--literal-pathspecs", "-c", "core.fsmonitor=false", "-c", "safe.bareRepository=explicit"]
 
 
-def run_git(folder, *arguments, given=None):
+def run_git(folder: pathlib.Path, *arguments: str, given: bytes | None = None) -> subprocess.CompletedProcess[bytes]:
     return subprocess.run(
         [*GIT, "-C", str(folder), *arguments],
         input=given,
@@ -31,7 +31,7 @@ def run_git(folder, *arguments, given=None):
 
 # Stages each of paths in folder's index as entries has it, in the form list_staged returns, and unstages a path that
 # entries lacks. Returns whether it could, which it can't while the index is busy.
-def restage(folder, paths, entries):
+def restage(folder: pathlib.Path, paths: list[str], entries: dict[str, bytes]) -> bool:
     removed = b"".join(os.fsencode(path) + b"\0" for path in paths if path not in entries)
     given = b"".join(entries[path] for path in paths if path in entries)
     done = (
@@ -41,7 +41,7 @@ def restage(folder, paths, entries):
 
 
 # What a worktree has staged for each of paths, as {path: git ls-files -s records}, one record ending in NUL per stage.
-def list_staged(folder, paths):
+def list_staged(folder: pathlib.Path, paths: list[str]) -> dict[str, bytes]:
     entries = {}
     for record in run_git(folder, "ls-files", "-s", "-z", "--", *paths).stdout.split(b"\0"):
         if b"\t" in record:
@@ -51,7 +51,7 @@ def list_staged(folder, paths):
 
 
 # Deletes a review worktree and has its repository forget it.
-def drop(worktree):
+def drop(worktree: pathlib.Path):
     common = run_git(worktree, "rev-parse", "--path-format=absolute", "--git-common-dir")
     shutil.rmtree(worktree, ignore_errors=True)
     if common.returncode == 0:
@@ -66,7 +66,7 @@ def drop(worktree):
 
 
 # Deletes the review worktrees in a session's folder, its subagents' too, when the session is deleted.
-def forget_worktrees(folder):
+def forget_worktrees(folder: pathlib.Path):
     for worktree in [*folder.glob("review/*/"), *folder.glob("subagents/*/review/*/")]:
         drop(worktree)
 
@@ -74,7 +74,7 @@ def forget_worktrees(folder):
 # Merges the change from base to theirs into current. Returns (the result, whether it's clean), with conflict markers
 # where both changed the same lines. A file that one side lacks is merged as an empty one. A file that isn't text can't
 # be merged, so the result is theirs, and not clean.
-def merge_contents(current, base, theirs):
+def merge_contents(current: bytes | None, base: bytes | None, theirs: bytes | None) -> tuple[bytes | None, bool]:
     if current == theirs or base == theirs:
         return current, True
     if current == base:
@@ -94,11 +94,11 @@ def merge_contents(current, base, theirs):
 
 
 # Whether a file still has the conflict markers that merge put in.
-def is_marked(held):
+def is_marked(held: bytes | None) -> bool:
     return held is not None and CONFLICT.search(held) is not None
 
 
-def read(path):
+def read(path: pathlib.Path) -> bytes | None:
     try:
         return path.read_bytes() if path.is_file() and not path.is_symlink() else None
     except OSError:
@@ -108,7 +108,7 @@ def read(path):
 # A worktree holding only the files a session changed, for the user to stage. Staging there stages in the repository,
 # and edits to its files and the workspace's follow each other. It's made again each time it's opened.
 class Review(PySide6.QtCore.QObject):
-    def __init__(self, parent=None):
+    def __init__(self, parent: PySide6.QtCore.QObject | None = None):
         super().__init__(parent)
         # _staged is what the worktree had staged when the repository last matched it; _held is what both copies of
         # each file last held.
@@ -136,7 +136,15 @@ class Review(PySide6.QtCore.QObject):
     # isn't staged. The session's changes, as its turns keep them, are then merged in, with conflict markers where both
     # changed the same lines. Returns the worktree's folder, or None if it can't be made. The workspace's files are
     # reached only through files.
-    def make_worktree(self, folder, changes, workspace, paths, name, files):
+    def make_worktree(
+        self,
+        folder: pathlib.Path,
+        changes: dict[str, dict],
+        workspace: pathlib.Path,
+        paths: list[str],
+        name: str,
+        files: harness.workspace_files.WorkspaceFiles,
+    ) -> pathlib.Path | None:
         self.close()
         found = run_git(workspace, "rev-parse", "--show-toplevel", "--show-prefix")
         lines = os.fsdecode(found.stdout).split("\n")
@@ -218,7 +226,7 @@ class Review(PySide6.QtCore.QObject):
             self._staged[path] = self._repository[path] = now.get(path)
 
     # What the workspace's file at path holds, as bytes, or None if it's not there, or can't be read.
-    def _read_theirs(self, path):
+    def _read_theirs(self, path: str) -> bytes | None:
         try:
             return self._tools.read_data(path)
         except harness.workspace_files.ToolError:

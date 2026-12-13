@@ -1,4 +1,5 @@
 import base64
+import collections.abc
 
 import httpx2
 
@@ -9,7 +10,7 @@ URL = "https://api.x.ai/v1"
 
 
 # Sends a request straight to xAI, since OpenAI's library doesn't cover xAI's speech, and returns the response.
-def call(send):
+def call(send: collections.abc.Callable[[], httpx2.Response]) -> httpx2.Response:
     try:
         response = send()
     except httpx2.TransportError:
@@ -58,7 +59,7 @@ VOICES = [
 
 
 # What was said in a WAV file.
-def hear(client, key, model, language, data):
+def hear(client, key: str, model: str, language: str, data: bytes) -> str:
     # xAI needs the file to come last, and it does: the fields are sent before it.
     fields = {"model": model} | ({"language": language} if language else {})
     response = call(
@@ -74,7 +75,7 @@ def hear(client, key, model, language, data):
 
 
 # Text said in a voice, as mono 16-bit samples and their rate.
-def say(client, key, model, voice, text):
+def say(client, key: str, model: str, voice: str, text: str) -> tuple[bytes, int]:
     response = call(
         lambda: httpx2.post(
             f"{URL}/tts",

@@ -4,7 +4,7 @@ import PySide6.QtGui
 
 class Clipboard(PySide6.QtCore.QObject):
     @PySide6.QtCore.Slot(str, bool)
-    def copy(self, text, rich):
+    def copy(self, text: str, rich: bool):
         if rich:
             document = PySide6.QtGui.QTextDocument()
             document.setHtml(text)

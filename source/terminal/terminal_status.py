@@ -1,3 +1,4 @@
+import collections.abc
 import os
 import pathlib
 import re
@@ -16,7 +17,7 @@ class TerminalStatus(PySide6.QtCore.QObject):
     entries_changed = PySide6.QtCore.Signal()
     changes_changed = PySide6.QtCore.Signal()
 
-    def __init__(self, folder, parent=None):
+    def __init__(self, folder: pathlib.Path, parent: PySide6.QtCore.QObject | None = None):
         super().__init__(parent)
         self._left = gui.status.Segments(self)
         self._right = gui.status.Segments(self)
@@ -36,18 +37,25 @@ class TerminalStatus(PySide6.QtCore.QObject):
         self._remote = None
 
     @PySide6.QtCore.Property(PySide6.QtCore.QObject, constant=True)
-    def left(self):
+    def left(self) -> gui.status.Segments:
         return self._left
 
     @PySide6.QtCore.Property(PySide6.QtCore.QObject, constant=True)
-    def right(self):
+    def right(self) -> gui.status.Segments:
         return self._right
 
     # The file explorer's rows: ".." to go further up, then the tree from its top folder. A row's insert is its path
     # relative to the shell's folder, quoted for a command.
     @PySide6.QtCore.Property(list, notify=entries_changed)
-    def entries(self):
-        def make_item(name, path, depth, folder, expanded=None, icon=None):
+    def entries(self) -> list[dict]:
+        def make_item(
+            name: str,
+            path: pathlib.Path,
+            depth: int,
+            folder: bool,
+            expanded: bool | None = None,
+            icon: str | None = None,
+        ) -> dict:
             relative = os.path.relpath(path, self._folder)
             # A path starting with a dash would be taken as an option.
             argument = shlex.quote(f"./{relative}" if relative.startswith("-") else relative)
@@ -67,7 +75,7 @@ class TerminalStatus(PySide6.QtCore.QObject):
                 insert=argument,
             )
 
-        def add(folder, depth):
+        def add(folder: pathlib.Path, depth: int):
             try:
                 with os.scandir(folder) as listing:
                     found = sorted(
@@ -99,7 +107,7 @@ class TerminalStatus(PySide6.QtCore.QObject):
         return rows
 
     @PySide6.QtCore.Property(list, notify=changes_changed)
-    def changes(self):
+    def changes(self) -> list[dict]:
         row = gui.status.make_row
         if self._root is None or not any(self._changes.values()):
             return [row("note", "No changes", style="muted")]
@@ -115,8 +123,8 @@ class TerminalStatus(PySide6.QtCore.QObject):
 
     # The rows for a toolchain's popup: the program that gave its version, like python, and its target if it's a link.
     @PySide6.QtCore.Slot(str, result=list)
-    def describe_program(self, name):
-        def make_item(path, icon, style):
+    def describe_program(self, name: str) -> list[dict]:
+        def make_item(path: str, icon: str, style: str) -> dict:
             return gui.status.make_row("item", path, icon, style, insert=shlex.quote(path))
 
         found = next(((entry, command) for each, entry, _, command in self._found if each == name), None)
@@ -142,12 +150,12 @@ class TerminalStatus(PySide6.QtCore.QObject):
 
     # Opens or closes a folder in the file explorer's tree.
     @PySide6.QtCore.Slot(str)
-    def toggle_folder(self, path):
+    def toggle_folder(self, path: str):
         self._expanded ^= {pathlib.Path(path)}
         self.entries_changed.emit()
 
     @PySide6.QtCore.Slot(str)
-    def move(self, folder):
+    def move(self, folder: str):
         if pathlib.Path(folder) != self._folder:
             self._folder = pathlib.Path(folder)
             self._expanded = set()
@@ -158,17 +166,17 @@ class TerminalStatus(PySide6.QtCore.QObject):
 
     # On another machine the status shows only the machine and the folder there, since the rest would be read from this
     # machine. An empty host means the shell is back on this one.
-    def show_remote(self, host, folder=None, home=None):
+    def show_remote(self, host: str, folder: pathlib.Path | None = None, home: pathlib.Path | None = None):
         self._remote = (host, folder, home) if host else None
         self.refresh()
 
     @PySide6.QtCore.Slot()
     def refresh(self):
-        def find_repository(folder):
+        def find_repository(folder: pathlib.Path) -> pathlib.Path | None:
             return next((place for place in (folder, *folder.parents) if (place / ".git").exists()), None)
 
         def ask_git():
-            def read_git_state(root):
+            def read_git_state(root: pathlib.Path) -> str:
                 states = (
                     ("rebase-merge", "REBASING"),
                     ("rebase-apply", "REBASING"),
@@ -182,7 +190,7 @@ class TerminalStatus(PySide6.QtCore.QObject):
                     git = root / git.read_text(encoding="utf-8").removeprefix("gitdir:").strip()
                 return next((state for name, state in states if (git / name).exists()), "")
 
-            def parse_git_summary(output, state):
+            def parse_git_summary(output: str, state: str) -> tuple[tuple[str, str], dict[str, list]]:
                 branch = commit = ""
                 counts = dict.fromkeys(("=", "$", "!", "+", "?", "↑", "↓"), 0)
                 changes = {"Conflicts": [], "Staged": [], "Changes": [], "Untracked": []}
@@ -226,7 +234,7 @@ class TerminalStatus(PySide6.QtCore.QObject):
 
             root = self._root
 
-            def finish(output):
+            def finish(output: str | None):
                 self._git_running = False
                 if root == self._root:
                     self._git, changes = (
@@ -241,8 +249,8 @@ class TerminalStatus(PySide6.QtCore.QObject):
             command = ["git", "--no-optional-locks", "status", "--porcelain=v2", "--branch", "--show-stash", "-z"]
             _run(command, self._folder, finish, self)
 
-        def ask_version(name, entry, where, command):
-            def parse_version(output, pattern):
+        def ask_version(name: str, entry: dict, where: pathlib.Path, command: list[str] | None):
+            def parse_version(output: str | None, pattern: str | None) -> str:
                 if output is None:
                     return ""
                 try:
@@ -258,7 +266,7 @@ class TerminalStatus(PySide6.QtCore.QObject):
             if command is None or key in self._asking or (asked and time.monotonic() - asked[0] < 3):
                 return
 
-            def finish(output):
+            def finish(output: str | None):
                 self._asking.discard(key)
                 self._versions[key] = (time.monotonic(), parse_version(output, entry.get("pattern")))
                 self._publish()
@@ -283,7 +291,7 @@ class TerminalStatus(PySide6.QtCore.QObject):
         self._publish()
 
     def _publish(self):
-        def format_directory(folder, root, home):
+        def format_directory(folder: pathlib.Path, root: pathlib.Path | None, home: pathlib.Path) -> str:
             if root is not None:
                 parts = (root.name, *folder.relative_to(root).parts)
             elif folder.is_relative_to(home):
@@ -318,7 +326,12 @@ class TerminalStatus(PySide6.QtCore.QObject):
         self._left.show(segments)
 
 
-def _run(command, folder, done, parent):
+def _run(
+    command: list[str],
+    folder: pathlib.Path,
+    done: collections.abc.Callable[[str | None], None],
+    parent: PySide6.QtCore.QObject,
+):
     process = PySide6.QtCore.QProcess(parent)
     process.setWorkingDirectory(str(folder))
     process.setProcessChannelMode(PySide6.QtCore.QProcess.ProcessChannelMode.MergedChannels)
@@ -326,14 +339,14 @@ def _run(command, folder, done, parent):
     timer.setSingleShot(True)
     timer.timeout.connect(process.kill)
 
-    def finish(code, status):
+    def finish(code: int, status: PySide6.QtCore.QProcess.ExitStatus):
         succeeded = status == PySide6.QtCore.QProcess.ExitStatus.NormalExit and code == 0
         output = process.readAll().data().decode(errors="replace")
         process.deleteLater()
         if shiboken6.isValid(parent):
             done(output if succeeded else None)
 
-    def fail(error):
+    def fail(error: PySide6.QtCore.QProcess.ProcessError):
         if error == PySide6.QtCore.QProcess.ProcessError.FailedToStart:
             process.deleteLater()
             if shiboken6.isValid(parent):

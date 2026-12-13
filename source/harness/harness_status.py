@@ -5,6 +5,7 @@ import shiboken6
 
 import gui.response_blocks
 import gui.status
+import harness.command_runner
 import harness.saved_sessions
 import harness.subagents
 import harness.transcript
@@ -30,7 +31,14 @@ class HarnessStatus(PySide6.QtCore.QObject):
     # What's running changed, or a second passed while something runs. The lists of commands and subagents follow it.
     running_changed = PySide6.QtCore.Signal()
 
-    def __init__(self, session, sessions, commands, subagents, parent=None):
+    def __init__(
+        self,
+        session,
+        sessions: harness.saved_sessions.SavedSessions,
+        commands: harness.command_runner.CommandRunner,
+        subagents: harness.subagents.Subagents,
+        parent: PySide6.QtCore.QObject | None = None,
+    ):
         super().__init__(parent)
         self._session = session
         self._sessions = sessions
@@ -87,11 +95,11 @@ class HarnessStatus(PySide6.QtCore.QObject):
         self.running_changed.emit()
 
     @PySide6.QtCore.Property(PySide6.QtCore.QObject, constant=True)
-    def left(self):
+    def left(self) -> gui.status.Segments:
         return self._left
 
     @PySide6.QtCore.Property(PySide6.QtCore.QObject, constant=True)
-    def right(self):
+    def right(self) -> gui.status.Segments:
         return self._right
 
     # The status bar calls this every second, which keeps the times in the lists of what's running current.
@@ -104,7 +112,7 @@ class HarnessStatus(PySide6.QtCore.QObject):
     # Asks git for the status of the session's files. The options keep git from reading a repository the agent could
     # have made, and from running a program that a repository's settings name.
     def _ask_git(self):
-        def take(output):
+        def take(output: str | None):
             counts = dict.fromkeys(("=", "!", "+", "?"), 0)
             files = {"Conflicts": [], "Staged": [], "Changes": [], "Untracked": []}
             records = iter((output or "").split("\0"))
@@ -145,7 +153,7 @@ class HarnessStatus(PySide6.QtCore.QObject):
         process.setWorkingDirectory(str(self._session.workspace))
 
         # Neither finish nor fail does anything once the tab has closed, which deletes the process with the status bar.
-        def finish(code, status):
+        def finish(code: int, status: PySide6.QtCore.QProcess.ExitStatus):
             if not shiboken6.isValid(process) or not shiboken6.isValid(self):
                 return
             self._git_running = False
@@ -153,7 +161,7 @@ class HarnessStatus(PySide6.QtCore.QObject):
             process.deleteLater()
             take(output if status == PySide6.QtCore.QProcess.ExitStatus.NormalExit and code == 0 else None)
 
-        def fail(error):
+        def fail(error: PySide6.QtCore.QProcess.ProcessError):
             valid = shiboken6.isValid(process) and shiboken6.isValid(self)
             if valid and error == PySide6.QtCore.QProcess.ProcessError.FailedToStart:
                 self._git_running = False
@@ -170,7 +178,7 @@ class HarnessStatus(PySide6.QtCore.QObject):
     # The files the session changed, grouped as git status groups them, for the git segment's list. Picking one puts it
     # in the input as an @ include. git gives paths from the repository's root, which may be above the workspace.
     @PySide6.QtCore.Property(list, notify=changes_changed)
-    def changes(self):
+    def changes(self) -> list[dict]:
         row = gui.status.make_row
         styles = {"Conflicts": "red", "Staged": "green", "Changes": "yellow", "Untracked": "muted"}
         paths = self._session.changed_files
@@ -192,7 +200,7 @@ class HarnessStatus(PySide6.QtCore.QObject):
         self._session.run_command("git", "")
 
     @PySide6.QtCore.Property(list, notify=left_changed)
-    def sandbox(self):
+    def sandbox(self) -> list[dict]:
         if self._commands.problem:
             text = self._commands.problem
         elif self._commands.unsandboxed:
@@ -206,7 +214,7 @@ class HarnessStatus(PySide6.QtCore.QObject):
 
     # The added folders, each with a button that removes it.
     @PySide6.QtCore.Property(list, notify=left_changed)
-    def folders(self):
+    def folders(self) -> list[dict]:
         return [
             gui.status.make_row(
                 "item",
@@ -222,7 +230,7 @@ class HarnessStatus(PySide6.QtCore.QObject):
     # The running commands, each under the name the assistant gave it, or as typed until it has one, with a button
     # that kills it.
     @PySide6.QtCore.Property(list, notify=running_changed)
-    def commands(self):
+    def commands(self) -> list[dict]:
         running = self._commands.running
         if not running:
             return [gui.status.make_row("note", "No command is running.", style="muted")]
@@ -242,7 +250,7 @@ class HarnessStatus(PySide6.QtCore.QObject):
     # The working subagents, each by its name, marked while it waits for the user, with a button that stops it.
     # Picking one opens its transcript.
     @PySide6.QtCore.Property(list, notify=running_changed)
-    def subagents(self):
+    def subagents(self) -> list[dict]:
         working = self._subagents.working
         if not working:
             return [gui.status.make_row("note", "No subagent is working.", style="muted")]
@@ -266,15 +274,15 @@ class HarnessStatus(PySide6.QtCore.QObject):
         self._commands.name_running()
 
     @PySide6.QtCore.Property(list, notify=sessions_changed)
-    def sessions(self):
+    def sessions(self) -> list[dict]:
         return self.find_sessions("")
 
     @PySide6.QtCore.Slot(str, result=list)
-    def find_sessions(self, query):
+    def find_sessions(self, query: str) -> list[dict]:
         return self._sessions.find_sessions(self._session.key, query, self._session.target.toString())
 
     @PySide6.QtCore.Slot(str, str)
-    def act(self, name, target):
+    def act(self, name: str, target: str):
         if name == "remove_folder":
             self._session.remove_folder(target)
         elif name == "kill":
