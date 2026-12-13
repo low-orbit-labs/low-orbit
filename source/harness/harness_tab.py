@@ -567,6 +567,11 @@ class HarnessTab(PySide6.QtCore.QObject):
         self._refill_input(self._stop())
         return busy
 
+    # The Send now keybinding gives the agent every waiting message, as their buttons do one at a time.
+    @PySide6.QtCore.Slot()
+    def send_waiting(self):
+        self._queue.send_all()
+
     # A block's button was clicked: on a call waiting to be allowed, or on a message, sent or waiting.
     @PySide6.QtCore.Slot(str, int)
     def act(self, name, row):

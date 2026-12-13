@@ -84,9 +84,19 @@ class App:
 
     # Opens the window, and returns the app's exit code once it quits. new_session(target, parent) makes a tab's
     # session. tab_keys are the keybindings that open a tab, as {action: (label, default keys, target)}, and popup_keys
-    # those that open or close a status bar popup, as {action: (label, default keys, popup)}. command_keys gives
+    # those that open or close a status bar popup, as {action: (label, default keys, popup)}. session_keys are those
+    # that call a slot of the current tab's session, as {action: (label, default keys, slot)}. command_keys gives
     # meta-commands default keys, as {name: keys}.
-    def run(self, new_session, commands=None, targets=(), tab_keys=None, popup_keys=None, command_keys=None):
+    def run(
+        self,
+        new_session,
+        commands=None,
+        targets=(),
+        tab_keys=None,
+        popup_keys=None,
+        session_keys=None,
+        command_keys=None,
+    ):
         gui.meta_commands.COMMANDS.update(commands or {})
         # Every meta-command can be bound to keys except /close, which the Close tab keybinding covers.
         command_keys = command_keys or {}
@@ -97,7 +107,9 @@ class App:
         }
         tab_keys = tab_keys or {}
         popup_keys = popup_keys or {}
-        actions = {action: (label, keys) for action, (label, keys, _) in (tab_keys | popup_keys).items()}
+        session_keys = session_keys or {}
+        app_keys = tab_keys | popup_keys | session_keys
+        actions = {action: (label, keys) for action, (label, keys, _) in app_keys.items()}
         keybindings = gui.keybindings.Keybindings(self.settings, actions, bound, self._app)
         PySide6.QtQml.qmlRegisterSingletonInstance(gui.keybindings.Keybindings, "gui", 1, 0, "Keybindings", keybindings)
 
@@ -112,7 +124,14 @@ class App:
         logo = PySide6.QtCore.QUrl.fromLocalFile(str(self._assets / "logo.svg"))
         tab_targets = {action: target for action, (_, _, target) in tab_keys.items()}
         popups = {action: popup for action, (_, _, popup) in popup_keys.items()}
-        properties = {"tabs": self.tabs, "logo": logo, "tabTargets": tab_targets, "popupActions": popups}
+        slots = {action: slot for action, (_, _, slot) in session_keys.items()}
+        properties = {
+            "tabs": self.tabs,
+            "logo": logo,
+            "tabTargets": tab_targets,
+            "popupActions": popups,
+            "sessionActions": slots,
+        }
         parts = {
             "start": "Start.qml",
             "statusPopups": "StatusPopups.qml",

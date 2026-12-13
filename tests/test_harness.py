@@ -432,6 +432,26 @@ def test_send_now_overrides_waiting(qtbot, places):
     assert [turn.message for turn in session._conversation.turns] == ["Write a.txt", "Then list the files"]
 
 
+def test_send_now_key_sends_every_waiting_message(qtbot, places):
+    answers = [
+        fakes.make_reply("", fakes.make_call(1, "write_file", path="a.txt", content="x")),
+        fakes.make_reply("Done."),
+    ]
+    session, choice, _ = start_session(qtbot, places, answers, mode="ask")
+    session.assistant_choice.answers[:0] = [fakes.make_reply("wait")]
+    session.submit("Write a.txt")
+    qtbot.waitUntil(lambda: len(get_rows(session)) == 2 and get_rows(session)[1]["output_actions"] != [])
+    session.submit("Use y instead")
+    session.submit("Name it b.txt")
+    session.send_waiting()
+    assert [row["command_actions"] for row in get_rows(session)[2:]] == [[], []]
+    with qtbot.waitSignal(session.finished, timeout=5000):
+        session.act("approve", 1)
+    sent = [message["content"] for message in choice.asked[1][-2:]]
+    assert sent == [f"{harness.prompts.SENT_WHILE_WORKING}\n\n{text}" for text in ("Use y instead", "Name it b.txt")]
+    assert [turn.message for turn in session._conversation.turns] == ["Write a.txt"]
+
+
 def test_btw_asks_aside_while_working_and_idle(qtbot, places):
     answers = [
         fakes.make_reply("", fakes.make_call(1, "write_file", path="a.txt", content="x")),

@@ -231,6 +231,7 @@ def main():
         harness.harness_tab.COMMANDS,
         targets=targets,
         popup_keys={"toggle_sessions": ("Toggle sessions", "Ctrl+O", "sessions")},
+        session_keys={"send_now": ("Send now", "Ctrl+Return", "send_waiting")},
     )
     # Remembers the saved sessions open in tabs, by folder, to reopen next time. Subagents' transcripts aren't kept.
     tabs = {}
