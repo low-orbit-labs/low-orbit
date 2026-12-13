@@ -20,7 +20,7 @@ class Compactor(PySide6.QtCore.QObject):
         self._choice = choice
         self._accounts = accounts
         self.summarizer = ai.llm.LLM(assistant_choice, instructions, self)
-        self.summarizer.answered.connect(self._take)
+        self.summarizer.answered.connect(self._take_summary)
         self.summarizer.failed.connect(self._fail)
         self.summary = None
         self._count = None
@@ -42,17 +42,17 @@ class Compactor(PySide6.QtCore.QObject):
     def forget(self):
         self.summary = None
 
-    def saved(self, count):
+    def get_saved_summary(self, count):
         return self.summary if self.summary and self.covered <= count else None
 
     # What the instructions end with once the conversation is compacted. what names the conversation, like "chat".
-    def told(self, what):
+    def format_summary(self, what):
         return f"\n\nThe {what} so far was compacted to this summary:\n\n{self.summary['text']}" if self.summary else ""
 
     # Whether to compact automatically before the next turn. count is how many turns there are, and tokens is what the
     # last one took.
-    def due(self, count, tokens):
-        limit = COMPACT_AT * (self._choice.context() or CONTEXT)
+    def is_due(self, count, tokens):
+        limit = COMPACT_AT * (self._choice.context or CONTEXT)
         return self._accounts.auto_compact and count > self.covered and tokens >= limit and count != self._failed
 
     # Parts are the turns since the summary, up to count, as text.
@@ -67,7 +67,7 @@ class Compactor(PySide6.QtCore.QObject):
         count, self._count = self._count, None
         return count
 
-    def _take(self, text):
+    def _take_summary(self, text):
         self.summary = {"text": text, "turns": self._count}
         self._count = None
         self.finished.emit()

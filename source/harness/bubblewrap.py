@@ -8,7 +8,7 @@ import tempfile
 
 # Why bubblewrap can't run here, worded for the status bar, or None if it can.
 @functools.cache
-def available():
+def find_sandbox_problem():
     if shutil.which("bwrap") is None:
         return "bubblewrap isn't installed, so commands can't be sandboxed."
     try:
@@ -30,8 +30,8 @@ def available():
 # Whether commands in workspace can write to a layer kept in folder. An overlay needs bubblewrap 0.9 or later, and a
 # kernel and folders that allow one, so this tries a mount.
 @functools.cache
-def layers(workspace, folder):
-    if available() is not None:
+def can_layer(workspace, folder):
+    if find_sandbox_problem() is not None:
         return False
     # The trial goes in the nearest folder that exists, so none is made for it.
     there = next(parent for parent in [folder, *folder.parents] if parent.is_dir())
@@ -58,10 +58,10 @@ def layers(workspace, folder):
 
 
 # The command line that runs program, a list of its arguments, under the policy.
-def command(policy, program):
+def build_command(policy, program):
     arguments = ["bwrap", "--die-with-parent", "--unshare-pid"]
     if policy.confined:
-        arguments += confined(policy)
+        arguments += build_confined(policy)
     else:
         # The command sees everything except secrets. Writes to the workspace and the added folders go to their layers,
         # but git's files are written directly, so a layer never holds them.
@@ -89,7 +89,7 @@ def command(policy, program):
 
 # The arguments that confine a command to the policy. The sandbox starts empty and each mount covers what came before,
 # so hiding the secrets and making the protected files read-only come last.
-def confined(policy):
+def build_confined(policy):
     arguments = ["--unshare-ipc", "--unshare-uts"]
     if not policy.network:
         arguments.append("--unshare-net")
@@ -144,9 +144,9 @@ def confined(policy):
     return arguments
 
 
-# Like confined, but for another machine, so no file is checked here: bubblewrap skips a mount whose folder is missing
-# there. Its home folder stays empty.
-def remote(policy):
+# Like build_confined, but for another machine, so no file is checked here: bubblewrap skips a mount whose folder is
+# missing there. Its home folder stays empty.
+def build_remote(policy):
     arguments = ["--die-with-parent", "--unshare-pid", "--unshare-ipc", "--unshare-uts"]
     if not policy.network:
         arguments.append("--unshare-net")

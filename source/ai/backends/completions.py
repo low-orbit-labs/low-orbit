@@ -11,7 +11,7 @@ import ai.llm
 # Asks a custom server's model, like LM Studio's, and returns the answer's text. Such servers mostly have only Chat
 # Completions, which can't search.
 def ask(request, reply):
-    def content(message):
+    def build_content(message):
         text, files = ai.backends.exchange.split(message)
         parts = []
         for file in files:
@@ -24,7 +24,7 @@ def ask(request, reply):
             return text
         return [*parts, {"type": "text", "text": text}] if text else parts
 
-    def conversation():
+    def build_conversation():
         sent = []
         for message in request.messages:
             role = message["role"]
@@ -45,7 +45,7 @@ def ask(request, reply):
                 ]
                 sent.append({"role": "assistant", "content": message.get("content") or None, "tool_calls": requests})
             else:
-                sent.append({"role": role, "content": content(message)})
+                sent.append({"role": role, "content": build_content(message)})
         return sent
 
     offered = [
@@ -57,7 +57,7 @@ def ask(request, reply):
     ]
     stream = request.client.chat.completions.create(
         model=request.model,
-        messages=[{"role": "system", "content": request.instructions}, *conversation()],
+        messages=[{"role": "system", "content": request.instructions}, *build_conversation()],
         stream=True,
         stream_options={"include_usage": True},
         **({"reasoning_effort": request.effort} if request.effort else {}),
@@ -90,11 +90,11 @@ def ask(request, reply):
             {
                 "id": call["id"] or f"call-{secrets.token_hex(4)}",
                 "name": call["name"],
-                "arguments": ai.backends.exchange.parsed(call["arguments"]),
+                "arguments": ai.backends.exchange.parse_arguments(call["arguments"]),
             }
             for _, call in sorted(coming.items())
         )
-    return reply.text()
+    return reply.text
 
 
 # Such servers don't say which models take an effort, so "default" sends none.
@@ -102,13 +102,13 @@ EFFORTS = ["default", "low", "medium", "high"]
 
 
 # A server that needs no key still has to be sent one.
-def client(key, url):
+def make_client(key, url):
     return openai.OpenAI(api_key=key or "none", base_url=url, timeout=60.0)
 
 
 # Every model the server has, newest first. Some servers, like LM Studio, don't say when a model was made. No model is
 # assumed to search.
-def models(client):
+def list_models(client):
     listed = sorted(client.models.list(), key=lambda model: getattr(model, "created", 0) or 0, reverse=True)
     return [
         {"id": model.id, "name": model.id, "efforts": EFFORTS, "adaptive": False, "search": False} for model in listed

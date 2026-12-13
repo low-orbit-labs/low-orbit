@@ -1,4 +1,3 @@
-import functools
 import threading
 
 import numpy
@@ -41,16 +40,15 @@ class Kokoro:
         self._lock = threading.Lock()
         self._model = None
 
-    # A function that says text in the voice, or in the default one if Kokoro doesn't have it, as mono 16-bit samples
-    # and their rate. It's called on another thread.
-    def saying(self, voice):
-        return functools.partial(self._say, voice if voice in VOICES else DEFAULT)
-
-    def _say(self, voice, text):
+    # Says text in the voice, or in the default one if Kokoro doesn't have it, as mono 16-bit samples and their rate.
+    # It's called on another thread.
+    def synthesize(self, voice, text):
+        if voice not in VOICES:
+            voice = DEFAULT
         with self._lock:
             if self._model is None:
                 paths = [
-                    ai.backends.local.model_path("kokoro", name, "Kokoro's model") for name in (MODEL, VOICES_FILE)
+                    ai.backends.local.find_model_path("kokoro", name, "Kokoro's model") for name in (MODEL, VOICES_FILE)
                 ]
                 # Imported on first use, since loading it would slow the chat's start.
                 import kokoro_onnx

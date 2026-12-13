@@ -37,20 +37,22 @@ class Hosts(PySide6.QtCore.QObject):
 
     # Rows for the login box: each machine logged in to, with its user and server, then one for a new connection.
     @PySide6.QtCore.Slot(result=list)
-    def connections(self):
+    def list_connections(self):
         rows = []
-        for arguments in shell.ssh.connections():
-            user, server = shell.ssh.fields(arguments)
+        for arguments in shell.ssh.list_connections():
+            user, server = shell.ssh.get_fields(arguments)
             # Font Awesome's globe.
-            rows.append(gui.status.row("item", shell.ssh.shown(arguments), "", "yellow", user=user, server=server))
+            rows.append(
+                gui.status.make_row("item", shell.ssh.describe_host(arguments), "", "yellow", user=user, server=server)
+            )
         # Codicons' add.
-        return [*rows, gui.status.row("item", "New connection", "", "muted", new=True)]
+        return [*rows, gui.status.make_row("item", "New connection", "", "muted", new=True)]
 
     # A recent folder's target, as the login box's user, server and folder.
     @PySide6.QtCore.Slot(str, result="QVariantMap")
-    def fields(self, target):
-        arguments, folder = shell.ssh.parse(target)
-        user, server = shell.ssh.fields(arguments)
+    def get_fields(self, target):
+        arguments, folder = shell.ssh.parse_target(target)
+        user, server = shell.ssh.get_fields(arguments)
         return {"user": user, "server": server, "folder": str(folder)}
 
     # Logs in with the login box's fields, then opens the folder. password may be empty, and an empty folder means
@@ -58,7 +60,7 @@ class Hosts(PySide6.QtCore.QObject):
     @PySide6.QtCore.Slot(str, str, str, str, result=bool)
     def open(self, user, server, password, folder):
         try:
-            arguments = shell.ssh.arguments(user, server)
+            arguments = shell.ssh.build_arguments(user, server)
         except ValueError as error:
             self._show(False, str(error))
             return False
@@ -68,8 +70,8 @@ class Hosts(PySide6.QtCore.QObject):
 
         def log_in():
             try:
-                real = shell.ssh.Host(arguments).connect(folder.strip() or "~", password)
-                self._ended.emit(attempt, shell.ssh.target(arguments, real), "")
+                real = shell.ssh.SshHost(arguments).connect(folder.strip() or "~", password)
+                self._ended.emit(attempt, shell.ssh.make_target(arguments, real), "")
             except OSError as error:
                 self._ended.emit(attempt, "", str(error))
 

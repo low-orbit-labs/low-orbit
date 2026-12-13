@@ -21,14 +21,14 @@ Cell = collections.namedtuple(
 )
 
 
-def palette(theme):
+def make_palette(theme):
     colors = {
-        "foreground": theme.color("text").name(),
-        "background": theme.color("surface").name(),
-        "link": theme.color("accent").name(),
+        "foreground": theme.get_color("text").name(),
+        "background": theme.get_color("surface").name(),
+        "link": theme.get_color("accent").name(),
     }
     pyte_names = ("black", "red", "green", "brown", "blue", "magenta", "cyan", "white")
-    for name, color in zip(pyte_names, theme.ansi()):
+    for name, color in zip(pyte_names, theme.ansi):
         colors[name] = colors["bright" + name] = color.name()
     return colors
 
@@ -82,9 +82,9 @@ class Output(pyte.Screen):
             follow(link[1])
         self._stream.feed(data[position:])
 
-    def html(self, cursor=False):
+    def render_html(self, cursor=False):
         lines = [
-            self._line_html(
+            self._render_line(
                 self.buffer[y], self.cursor.x if cursor and y == self.cursor.y and not self.cursor.hidden else None
             )
             for y in range(self.lines)
@@ -98,7 +98,7 @@ class Output(pyte.Screen):
     def index(self):
         top, bottom = self.margins or (0, self.lines - 1)
         if self.cursor.y == bottom and self._main is None:
-            self._scrolled.append(self._line_html(self.buffer[top]))
+            self._scrolled.append(self._render_line(self.buffer[top]))
         super().index()
 
     def set_mode(self, *modes, **kwargs):
@@ -136,8 +136,8 @@ class Output(pyte.Screen):
         if not private:
             super().set_margins(top, bottom)
 
-    def _line_html(self, line, cursor=None):
-        def style_of(cell):
+    def _render_line(self, line, cursor=None):
+        def get_style(cell):
             return (
                 cell.fg,
                 cell.bg,
@@ -149,8 +149,8 @@ class Output(pyte.Screen):
                 cell.link,
             )
 
-        def span(style, text):
-            def color(name):
+        def make_span(style, text):
+            def get_color(name):
                 # Colors past the sixteen named ones come as hex codes without the #.
                 return self._colors.get(name, "#" + name)
 
@@ -167,9 +167,9 @@ class Output(pyte.Screen):
                 )
             css = []
             if foreground != "default":
-                css.append(f"color: {color(foreground)}")
+                css.append(f"color: {get_color(foreground)}")
             if background != "default":
-                css.append(f"background-color: {color(background)}")
+                css.append(f"background-color: {get_color(background)}")
             if bold:
                 css.append("font-weight: bold")
             if italics:
@@ -180,9 +180,10 @@ class Output(pyte.Screen):
             text = html.escape(text)
             return f'<span style="{"; ".join(css)}">{text}</span>' if css else text
 
-        def linked(link, cells):
+        def link_cells(link, cells):
             text = "".join(
-                span(style, "".join(cell.data for cell in run)) for style, run in itertools.groupby(cells, style_of)
+                make_span(style, "".join(cell.data for cell in run))
+                for style, run in itertools.groupby(cells, get_style)
             )
             return f'<a href="{html.escape(link)}">{text}</a>' if link else text
 
@@ -201,4 +202,4 @@ class Output(pyte.Screen):
             for x in range(owners[url.start()], owners[url.end() - 1] + 1):
                 if not cells[x].link:
                     cells[x] = cells[x]._replace(link=url[0])
-        return "".join(linked(link, run) for link, run in itertools.groupby(cells, lambda cell: cell.link))
+        return "".join(link_cells(link, run) for link, run in itertools.groupby(cells, lambda cell: cell.link))

@@ -17,7 +17,7 @@ SEND_NOW = {"name": "send", "icon": "\uec0f", "tip": "Send now", "shown": True}
 # The messages the user sent while the agent works, which wait, each {text, attached, included, send}. send is whether
 # the message goes to the agent with its calls' next results, as the assistant judged or the user chose, or None until
 # it's judged. Their blocks are the last ones, in order. working() returns the turn the agent is working on, or None.
-class Queue(PySide6.QtCore.QObject):
+class MessageQueue(PySide6.QtCore.QObject):
     def __init__(self, blocks, choice, working, parent=None):
         super().__init__(parent)
         self._blocks = blocks
@@ -99,8 +99,8 @@ class Queue(PySide6.QtCore.QObject):
         if item is None:
             return
         self._judging = item
-        said = harness.transcript.last_text(turn)
-        parts = [f"The request:\n\n{turn['message']}"]
+        said = harness.transcript.get_last_text(turn)
+        parts = [f"The request:\n\n{turn.message}"]
         if said:
             parts.append(f"What the agent said last:\n\n{said[-2000:]}")
         parts.append(f"The new message:\n\n{item['text']}")

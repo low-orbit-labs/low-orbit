@@ -36,7 +36,7 @@ Frame {
     // The duration and the copy button hang halfway below a box, which keeps room there so nothing covers them.
     bottomInset: boxed ? Math.ceil(timing.height / 2) : 0
     bottomPadding: padding + bottomInset
-    onTextChanged: label.show()
+    onTextChanged: label.showText()
 
     function copySelection() {
         if (label.selectedText !== "")
@@ -48,7 +48,7 @@ Frame {
     }
 
     // The rectangle of the text at a position, in item's coordinates.
-    function rectAt(position, item) {
+    function getRectAt(position, item) {
         return label.mapToItem(item, label.positionToRectangle(position));
     }
 
@@ -80,7 +80,7 @@ Frame {
         Text {
             id: glyph
             // The rectangle the glyph's ink fills, measured from the start of its baseline.
-            readonly property rect ink: Glyphs.ink(text, font)
+            readonly property rect ink: Glyphs.measure_ink(text, font)
             x: (icon.width - ink.width) / 2 - ink.x
             y: (icon.height - ink.height) / 2 - ink.y - baselineOffset
         }
@@ -153,7 +153,7 @@ Frame {
             }
 
             // Setting the text clears the selection, as when a running command prints, so it's put back.
-            function show() {
+            function showText() {
                 const anchor = cursorPosition === selectionStart ? selectionEnd : selectionStart;
                 const position = cursorPosition;
                 text = block.text;
@@ -220,7 +220,7 @@ Frame {
                     text: codeCopied.running ? "" : ""
                     palette.buttonText: hovered ? Theme.text : Theme.muted
                     onClicked: {
-                        Clipboard.copy(codeBlocks.text(code.index), false);
+                        Clipboard.copy(codeBlocks.get_text(code.index), false);
                         codeCopied.restart();
                     }
 

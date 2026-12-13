@@ -4,7 +4,7 @@ import types
 import pytest
 
 import shell.shell
-import terminal.completer
+import terminal.command_completer
 
 SHELLS = [
     pytest.param(name, marks=pytest.mark.skipif(not shutil.which(name), reason=f"{name} isn't installed"))
@@ -82,11 +82,11 @@ def test_a_killed_command_stops_its_line(qtbot, home, name):
     ],
 )
 def test_tab_completes_files(qtbot, home, name, typed, completed):
-    completer = terminal.completer.Completer(home / "project", shutil.which(name), None)
+    completer = terminal.command_completer.CommandCompleter(home / "project", shutil.which(name), None)
     try:
-        completer.changed(typed, len(typed))
+        completer.on_input_changed(typed, len(typed))
         with qtbot.waitSignal(completer.replace, timeout=10000) as replaced:
-            completer.tab()
+            completer.on_tab_pressed()
         assert replaced.args == [completed, len(completed)]
     finally:
         completer.close()
@@ -95,16 +95,16 @@ def test_tab_completes_files(qtbot, home, name, typed, completed):
 # On Windows the completer asks bash over a connection. That works anywhere, so the test fakes the platform.
 @pytest.mark.skipif(not shutil.which("bash"), reason="bash isn't installed")
 def test_bash_completes_over_a_connection(qtbot, home, monkeypatch):
-    monkeypatch.setattr(terminal.completer, "sys", types.SimpleNamespace(platform="win32"))
-    completer = terminal.completer.Completer(home / "project", shutil.which("bash"), None)
+    monkeypatch.setattr(terminal.command_completer, "sys", types.SimpleNamespace(platform="win32"))
+    completer = terminal.command_completer.CommandCompleter(home / "project", shutil.which("bash"), None)
     try:
-        completer.changed("ls sr", 5)
+        completer.on_input_changed("ls sr", 5)
         with qtbot.waitSignal(completer.replace, timeout=10000) as replaced:
-            completer.tab()
+            completer.on_tab_pressed()
         assert replaced.args == ["ls src/", 7]
-        completer.changed("ls src/fo", 9)
+        completer.on_input_changed("ls src/fo", 9)
         with qtbot.waitSignal(completer.options_changed, timeout=10000):
-            completer.tab()
+            completer.on_tab_pressed()
         assert [option["word"] for option in completer.options] == ["fob.py", "foo.py"]
     finally:
         completer.close()
@@ -112,11 +112,11 @@ def test_bash_completes_over_a_connection(qtbot, home, monkeypatch):
 
 @pytest.mark.parametrize("name", SHELLS)
 def test_tab_lists_the_options_and_picks_one(qtbot, home, name):
-    completer = terminal.completer.Completer(home / "project", shutil.which(name), None)
+    completer = terminal.command_completer.CommandCompleter(home / "project", shutil.which(name), None)
     try:
-        completer.changed("ls src/fo", 9)
+        completer.on_input_changed("ls src/fo", 9)
         with qtbot.waitSignal(completer.options_changed, timeout=10000):
-            completer.tab()
+            completer.on_tab_pressed()
         assert [option["word"] for option in completer.options] == ["fob.py", "foo.py"]
         with qtbot.waitSignal(completer.replace, timeout=10000) as replaced:
             completer.pick(1)

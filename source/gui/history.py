@@ -36,7 +36,7 @@ class History(PySide6.QtCore.QObject):
         self.position_changed.emit()
 
     @PySide6.QtCore.Slot(str, result=str)
-    def older(self, text):
+    def go_older(self, text):
         if self._take_back is not None and self._position == len(self._entries) and (taken := self._take_back()):
             return f"{taken}\n\n{text}" if text else taken
         if self._position == 0:
@@ -47,7 +47,7 @@ class History(PySide6.QtCore.QObject):
         return self._entries[self._position]
 
     @PySide6.QtCore.Slot(str, result=str)
-    def newer(self, text):
+    def go_newer(self, text):
         if self._position == len(self._entries):
             return text
         self._move(self._position + 1)

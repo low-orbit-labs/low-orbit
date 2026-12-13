@@ -9,8 +9,8 @@ import harness.bubblewrap
 import places
 import shell.shell
 
-# What enforces the policy on commands. Another backend, like nono, must offer the same functions: available, layers,
-# command and remote.
+# What enforces the policy on commands. Another backend, like nono, must offer the same functions: find_sandbox_problem,
+# can_layer, build_command and build_remote.
 BACKEND = harness.bubblewrap
 
 # Folders of generated files, which listing and searching skip.
@@ -181,7 +181,7 @@ CACHE = pathlib.Path.home() / ".cache" / "low-orbit" / "sandbox"
 
 
 @dataclasses.dataclass
-class Policy:
+class SandboxPolicy:
     workspace: pathlib.Path
     home: pathlib.Path
     system: list
@@ -216,31 +216,31 @@ class Policy:
 
 # The policy for commands in a workspace. settings is a gui.settings.Settings, or None for the defaults. A scratchpad
 # or artifacts folder inside the workspace or an added folder is treated as part of it.
-def policy(workspace, settings=None, added=(), scratch=None, artifacts=None):
+def make_policy(workspace, settings=None, added=(), scratch=None, artifacts=None):
     home = pathlib.Path.home()
     workspace = pathlib.Path(workspace).resolve()
     added = [pathlib.Path(folder).resolve() for folder in added]
 
-    def setting(name, default):
+    def get_setting(name, default):
         value = settings.get(f"harness.sandbox.{name}") if settings is not None else None
         return [str(entry) for entry in value] if isinstance(value, list) else default
 
     # The agent's zsh starts from the shell integration, so it's readable like a system folder.
     extra = [str(shell.shell.INTEGRATION.resolve())]
-    variables = [name for name in os.environ if secret(name)]
+    variables = [name for name in os.environ if is_secret(name)]
     network = settings.get("harness.sandbox.network", True) is not False if settings is not None else True
     if scratch is not None and any(scratch.is_relative_to(folder) for folder in [workspace, *added]):
         scratch = None
     if artifacts is not None and any(artifacts.is_relative_to(folder) for folder in [workspace, *added]):
         artifacts = None
-    return Policy(
+    return SandboxPolicy(
         workspace=workspace,
         home=home,
-        system=[*SYSTEM, *extra, *resolver()],
-        read=[home / entry for entry in setting("read", READ)],
-        write=[home / entry for entry in setting("write", WRITE)],
+        system=[*SYSTEM, *extra, *find_resolver()],
+        read=[home / entry for entry in get_setting("read", READ)],
+        write=[home / entry for entry in get_setting("write", WRITE)],
         # The session bus and the keyring's socket lead to the keyring, so they're hidden too.
-        hidden=[*(home / entry for entry in HIDDEN), *runtime_secrets()],
+        hidden=[*(home / entry for entry in HIDDEN), *find_runtime_secrets()],
         protected=[folder / entry for folder in [workspace, *added] for entry in PROTECTED],
         unset=sorted(set(variables)),
         network=network,
@@ -254,13 +254,13 @@ def policy(workspace, settings=None, added=(), scratch=None, artifacts=None):
 
 # A workspace's policy with the sandbox off. It still hides secrets but protects nothing, so it needs a layer to record
 # what commands change in the workspace.
-def unconfined(policy):
+def unconfine(policy):
     return dataclasses.replace(policy, confined=False, protected=[])
 
 
 # A workspace's policy for a command in the scratchpad. It's confined even with the sandbox off, and writes only the
 # scratchpad and the artifacts. Its home folder and /tmp are temporary, and it inherits nothing from earlier commands.
-def in_scratch(policy):
+def confine_to_scratch(policy):
     return dataclasses.replace(
         policy,
         confined=True,
@@ -278,20 +278,20 @@ def in_scratch(policy):
 
 # The policy for a workspace on another machine. Commands are sandboxed there only if that machine has bubblewrap. The
 # file tools keep to the workspace either way.
-def remote(workspace, home, settings=None):
+def make_remote_policy(workspace, home, settings=None):
     workspace, home = pathlib.Path(workspace), pathlib.Path(home)
 
-    def setting(name, default):
+    def get_setting(name, default):
         value = settings.get(f"harness.sandbox.{name}") if settings is not None else None
         return [str(entry) for entry in value] if isinstance(value, list) else default
 
-    return Policy(
+    return SandboxPolicy(
         workspace=workspace,
         home=home,
         # /etc/resolv.conf may link into systemd's resolver folder.
         system=[*SYSTEM, "/run/systemd/resolve"],
-        read=[home / entry for entry in setting("read", READ)],
-        write=[home / entry for entry in setting("write", WRITE)],
+        read=[home / entry for entry in get_setting("read", READ)],
+        write=[home / entry for entry in get_setting("write", WRITE)],
         hidden=[home / entry for entry in HIDDEN],
         protected=[workspace / entry for entry in PROTECTED],
         unset=[],
@@ -300,31 +300,31 @@ def remote(workspace, home, settings=None):
 
 
 # Whether the sandbox unsets an environment variable.
-def secret(name):
+def is_secret(name):
     return bool(SECRET_VARIABLES.search(name)) or name in UNSET
 
 
 # The folder /etc/resolv.conf links into, when that's outside /etc, like systemd's resolver folder.
-def resolver():
+def find_resolver():
     found = pathlib.Path("/etc/resolv.conf").resolve()
     return [str(found.parent)] if found.exists() and not found.is_relative_to("/etc") else []
 
 
 # A path part as Windows' file system reads it: in lowercase, without the trailing dots, spaces and stream name that
 # it ignores, so .GIT. is .git. Other systems read it as it is.
-def named(part):
+def normalize_part(part):
     if sys.platform != "win32" or part.endswith(("\\", "/")):
         return part
     return part.partition(":")[0].rstrip(". ").lower() or part
 
 
-# Whether the agent mustn't see a path (hidden) or mustn't change it (protected). The path is already resolved.
-def hidden(policy, path):
+# Whether the agent mustn't see a path (is_hidden) or mustn't change it (is_protected). The path is already resolved.
+def is_hidden(policy, path):
     return any(path == entry or path.is_relative_to(entry) for entry in [*policy.hidden, *SYSTEM_HIDDEN])
 
 
-def protected(policy, path):
-    path = path.with_segments(*(named(part) for part in path.parts))
+def is_protected(policy, path):
+    path = path.with_segments(*(normalize_part(part) for part in path.parts))
     if any(path == entry or path.is_relative_to(entry) for entry in policy.protected):
         return True
     if not policy.confined:
@@ -343,33 +343,33 @@ def protected(policy, path):
 
 
 # Whether a file's name says it holds secrets, like .env or a private key.
-def secret_file(path):
-    name = named(pathlib.PurePath(path).name)
+def is_secret_file(path):
+    name = normalize_part(pathlib.PurePath(path).name)
     return name not in EXAMPLES and any(fnmatch.fnmatch(name, pattern) for pattern in SECRET_FILES)
 
 
 # Why a folder can't be a workspace, or None if it can. The home folder, or a folder that contains it, would put the
 # shell's startup files and the app's settings within the agent's reach.
-def unusable(folder):
+def find_workspace_problem(folder):
     folder = pathlib.Path(folder).resolve()
     if pathlib.Path.home().resolve().is_relative_to(folder):
         return f"{folder} holds your home folder, so it can't be worked in. Pick a folder inside it."
     return None
 
 
-def available():
+def find_sandbox_problem():
     if sys.platform == "win32":
         return "Commands can't be sandboxed on Windows yet."
-    return BACKEND.available()
+    return BACKEND.find_sandbox_problem()
 
 
 # Whether commands in workspace can write to a layer kept in folder.
-def layers(workspace, folder):
-    return BACKEND.layers(workspace, folder)
+def can_layer(workspace, folder):
+    return BACKEND.can_layer(workspace, folder)
 
 
 # The session bus and the keyring's socket, in the user's runtime folder.
-def runtime_secrets():
+def find_runtime_secrets():
     if sys.platform == "win32":
         return []
     runtime = pathlib.Path(os.environ.get("XDG_RUNTIME_DIR") or f"/run/user/{os.getuid()}")
@@ -378,23 +378,25 @@ def runtime_secrets():
 
 # The secret files in the workspace and the added folders, for a command's sandbox to hide. Skips links and the
 # SKIPPED folders.
-def secret_files(policy):
+def find_secret_files(policy):
     found = []
     for folder in [policy.workspace, *policy.added]:
         for top, folders, files in os.walk(folder):
             folders[:] = [name for name in folders if name not in SKIPPED]
             for name in files:
                 path = pathlib.Path(top, name)
-                if secret_file(path) and not path.is_symlink():
+                if is_secret_file(path) and not path.is_symlink():
                     found.append(path)
     return found
 
 
 # Sandboxed or not, a command never sees its policy's hidden paths or the secret files in its folders.
-def command(policy, program):
-    return BACKEND.command(dataclasses.replace(policy, hidden=[*policy.hidden, *secret_files(policy)]), program)
+def build_command(policy, program):
+    return BACKEND.build_command(
+        dataclasses.replace(policy, hidden=[*policy.hidden, *find_secret_files(policy)]), program
+    )
 
 
-# The arguments that confine zsh on another machine, for shell.ssh.Host.program.
-def remote_command(policy):
-    return BACKEND.remote(policy)
+# The arguments that confine zsh on another machine, for shell.ssh.SshHost.build_program.
+def build_remote_command(policy):
+    return BACKEND.build_remote(policy)

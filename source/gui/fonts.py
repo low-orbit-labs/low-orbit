@@ -12,14 +12,14 @@ CODE_SIZE = 0.9
 
 
 # The font as a rich text character format.
-def char_format(font):
+def make_char_format(font):
     form = PySide6.QtGui.QTextCharFormat()
     form.setFontFamilies([font.family()])
     form.setFontPointSize(font.pointSizeF())
     return form
 
 
-def load(family, size, kind=CODE):
+def load_font(family, size, kind=CODE):
     font = PySide6.QtGui.QGuiApplication.font()
     family = family or kind[0]
     if not PySide6.QtGui.QFontDatabase.hasFamily(family):
@@ -40,8 +40,8 @@ class Fonts(PySide6.QtCore.QObject):
         self._settings = settings
         for path in sorted((pathlib.Path(__file__).parent / "fonts").glob("*.ttf")):
             PySide6.QtGui.QFontDatabase.addApplicationFont(str(path))
-        self._font = load(settings.get("font"), settings.get("font_size"))
-        self._prose = load(settings.get("prose_font"), settings.get("font_size"), PROSE)
+        self._font = load_font(settings.get("font"), settings.get("font_size"))
+        self._prose = load_font(settings.get("prose_font"), settings.get("font_size"), PROSE)
 
     @PySide6.QtCore.Property(PySide6.QtGui.QFont, notify=changed)
     def font(self):
@@ -71,26 +71,26 @@ class Fonts(PySide6.QtCore.QObject):
     @PySide6.QtCore.Slot(str)
     def set_family(self, family):
         self._settings.set("font", family)
-        self._font = load(family, self._settings.get("font_size"))
+        self._font = load_font(family, self._settings.get("font_size"))
         self.changed.emit()
 
     @PySide6.QtCore.Slot(str)
     def set_prose_family(self, family):
         self._settings.set("prose_font", family)
-        self._prose = load(family, self._settings.get("font_size"), PROSE)
+        self._prose = load_font(family, self._settings.get("font_size"), PROSE)
         self.changed.emit()
 
     @PySide6.QtCore.Slot(int)
     def set_size(self, size):
         self._settings.set("font_size", size)
-        self._font = load(self._settings.get("font"), size)
-        self._prose = load(self._settings.get("prose_font"), size, PROSE)
+        self._font = load_font(self._settings.get("font"), size)
+        self._prose = load_font(self._settings.get("prose_font"), size, PROSE)
         self.changed.emit()
 
 
 class Glyphs(PySide6.QtCore.QObject):
     @PySide6.QtCore.Slot(str, PySide6.QtGui.QFont, result=PySide6.QtCore.QRectF)
-    def ink(self, text, font):
+    def measure_ink(self, text, font):
         path = PySide6.QtGui.QPainterPath()
         path.addText(0, 0, font, text)
         return path.boundingRect()

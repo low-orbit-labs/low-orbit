@@ -25,17 +25,17 @@ Item {
             if (!chatList.visible)
                 return [];
             // Read so this binding updates when the chats change, like when one is deleted.
-            Chats.rows;
-            return bar.status.find(chatList.query);
+            SavedChats.rows;
+            return bar.status.find_chats(chatList.query);
         }
         onPicked: row => {
             if (row.action) {
-                Chats.act(row.action, "");
+                SavedChats.act(row.action, "");
                 return;
             }
             chatList.close();
             bar.openTab(row.target);
         }
-        onActed: (row, name) => Chats.act(name, row.target)
+        onActed: (row, name) => SavedChats.act(name, row.target)
     }
 }

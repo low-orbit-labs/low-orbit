@@ -5,7 +5,7 @@ import pytest
 import ai.backends.local
 import ai.backends.wav
 import ai.llm
-import ai.outputspeech
+import ai.output_speech
 
 
 def test_wav_files_are_read_as_mono_samples():
@@ -23,7 +23,7 @@ def test_replies_are_read_without_code_math_or_addresses():
         "```python\nprint(1)\n```\n\n| a | b |\n|---|---|\n| 1 | 2 |\n\n$$\ny = x\n$$\nDone! Really? Yes.\n\n---\n"
         "> Quoted"
     )
-    assert ai.outputspeech.pieces(reply) == [
+    assert ai.output_speech.split_pieces(reply) == [
         "Title.",
         "See the docs and.",
         "Then:",
@@ -40,14 +40,14 @@ def test_replies_are_read_without_code_math_or_addresses():
 
 
 def test_code_still_coming_is_not_read():
-    assert ai.outputspeech.pieces("It goes:\n\n```python\nprint(") == ["It goes:"]
+    assert ai.output_speech.split_pieces("It goes:\n\n```python\nprint(") == ["It goes:"]
 
 
 def test_a_missing_model_says_how_to_get_it(tmp_path, monkeypatch):
     monkeypatch.setattr(ai.backends.local, "MODELS", tmp_path)
     with pytest.raises(ai.llm.AIError, match=r"Whisper's model is missing\. .*buildtools/fetch\.py"):
-        ai.backends.local.model_path("whisper", "ggml-small.bin", "Whisper's model")
+        ai.backends.local.find_model_path("whisper", "ggml-small.bin", "Whisper's model")
     model = tmp_path / "whisper" / "ggml-small.bin"
     model.parent.mkdir()
     model.write_bytes(b"model")
-    assert ai.backends.local.model_path("whisper", "ggml-small.bin", "Whisper's model") == model
+    assert ai.backends.local.find_model_path("whisper", "ggml-small.bin", "Whisper's model") == model

@@ -22,7 +22,7 @@ PopupBox {
     onAboutToShow: search.text = ""
     onOpened: if (searchable) search.forceActiveFocus()
 
-    function roomAbove(bar) {
+    function getRoomAbove(bar) {
         return bar.y - 6 - topPadding - bottomPadding - margins;
     }
 
@@ -54,7 +54,7 @@ PopupBox {
     RowList {
         id: list
         above: popup.searchable ? search : null
-        maximumHeight: popup.fillAbove ? popup.roomAbove(popup.fillAbove) - y : 12 * rowHeight
+        maximumHeight: popup.fillAbove ? popup.getRoomAbove(popup.fillAbove) - y : 12 * rowHeight
         onPicked: row => popup.picked(row)
         onToggled: row => popup.toggled(row)
         onActed: (row, name) => popup.acted(row, name)

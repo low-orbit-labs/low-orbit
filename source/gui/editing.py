@@ -9,7 +9,7 @@ KEEP = PySide6.QtGui.QTextCursor.MoveMode.KeepAnchor
 
 # The first and last lines a selection covers. A selection that ends at the very start of a line leaves that line out,
 # like when lines are selected by dragging down to the start of the next.
-def lines(document, anchor, position):
+def find_lines(document, anchor, position):
     start, end = sorted((anchor, position))
     first = document.findBlock(start)
     last = document.findBlock(end)
@@ -20,7 +20,7 @@ def lines(document, anchor, position):
 
 # A cursor with the lines from first to last selected, without the line break after them. Its selectedText() returns
 # line breaks as U+2029, which insertText() takes as line breaks too.
-def select(document, first, last):
+def select_lines(document, first, last):
     cursor = PySide6.QtGui.QTextCursor(document)
     cursor.setPosition(first.position())
     cursor.setPosition(last.position() + last.length() - 1, KEEP)
@@ -28,9 +28,9 @@ def select(document, first, last):
 
 
 def delete_line(document, anchor, position):
-    first, last = lines(document, anchor, position)
+    first, last = find_lines(document, anchor, position)
     column = position - document.findBlock(position).position()
-    cursor = select(document, first, last)
+    cursor = select_lines(document, first, last)
     # A line break is deleted with the lines: the one after them, or for the document's last line, the one before.
     if last.next().isValid():
         cursor.setPosition(last.next().position(), KEEP)
@@ -64,8 +64,8 @@ def delete_to_line_edge(document, anchor, position, end):
 
 # The copy goes below, and the selection moves onto it, so another press copies it again.
 def duplicate_line(document, anchor, position):
-    first, last = lines(document, anchor, position)
-    cursor = select(document, first, last)
+    first, last = find_lines(document, anchor, position)
+    cursor = select_lines(document, first, last)
     text = cursor.selectedText()
     shift = cursor.selectionEnd() - cursor.selectionStart() + 1
     cursor.clearSelection()
@@ -75,14 +75,14 @@ def duplicate_line(document, anchor, position):
 
 # Swaps the lines with the one above or below them.
 def move_lines(document, anchor, position, down):
-    first, last = lines(document, anchor, position)
+    first, last = find_lines(document, anchor, position)
     other = last.next() if down else first.previous()
     if not other.isValid():
         return anchor, position
-    moved = select(document, first, last).selectedText()
+    moved = select_lines(document, first, last).selectedText()
     shift = other.length() if down else -other.length()
     # Both are rewritten in one edit. Taking out the other line and putting it back would be two.
-    cursor = select(document, first, other) if down else select(document, other, last)
+    cursor = select_lines(document, first, other) if down else select_lines(document, other, last)
     cursor.insertText(other.text() + "\n" + moved if down else moved + "\n" + other.text())
     return anchor + shift, position + shift
 

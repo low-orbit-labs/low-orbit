@@ -4,7 +4,7 @@ import keyring
 import keyring.errors
 import PySide6.QtCore
 
-import ai.backendchoice
+import ai.backend_choice
 import ai.backends.router
 import ai.llm
 
@@ -13,7 +13,7 @@ SERVICE = "low-orbit"
 
 # The user's accounts with the providers: their keys, a custom server's address, and each provider's models. It also
 # holds what new tabs start with: the app's default models, and whether tabs search the web and compact automatically.
-class Accounts(PySide6.QtCore.QObject):
+class BackendAccounts(PySide6.QtCore.QObject):
     changed = PySide6.QtCore.Signal()
     _listed = PySide6.QtCore.Signal(str, object, object, str)
 
@@ -44,9 +44,9 @@ class Accounts(PySide6.QtCore.QObject):
                 settings.set(f"ai.{name}", value, own=True)
             settings.set(f"ai.{app}", None)
         main = ("claude-sonnet-5-5", "medium") if assistant else ("claude-haiku-5-5", "low")
-        self._main = ai.backendchoice.Choice(self, "ai", main, parent=self)
+        self._main = ai.backend_choice.BackendChoice(self, "ai", main, parent=self)
         self._assistant = (
-            ai.backendchoice.Choice(self, "ai.assistant", ("claude-haiku-5-5", "low"), parent=self)
+            ai.backend_choice.BackendChoice(self, "ai.assistant", ("claude-haiku-5-5", "low"), parent=self)
             if assistant
             else None
         )
@@ -77,7 +77,7 @@ class Accounts(PySide6.QtCore.QObject):
                 "models": [{"id": entry["id"], "name": entry["name"]} for entry in self.models.get(provider, [])],
             }
             for provider, name in ai.backends.router.PROVIDERS.items()
-            if self.configured(provider)
+            if self.is_configured(provider)
         ]
 
     @PySide6.QtCore.Property(str, notify=changed)
@@ -136,33 +136,33 @@ class Accounts(PySide6.QtCore.QObject):
                 self._listed.emit(provider, client, None, str(error))
 
         for provider in ai.backends.router.PROVIDERS:
-            if self.configured(provider) and provider not in self.models and provider not in self._listing:
+            if self.is_configured(provider) and provider not in self.models and provider not in self._listing:
                 self._listing.add(provider)
                 self._problems.pop(provider, None)
-                threading.Thread(target=work, args=(provider, self.client(provider)), daemon=True).start()
+                threading.Thread(target=work, args=(provider, self.get_client(provider)), daemon=True).start()
         self.changed.emit()
 
     # A tab's model, or its assistant's, which follows the app's default until one is picked in the tab. With settings,
     # like a workspace's own, the default is read from them instead.
-    def tab_choice(self, parent, assistant=False, settings=None):
-        return ai.backendchoice.Choice(
+    def make_tab_choice(self, parent, assistant=False, settings=None):
+        return ai.backend_choice.BackendChoice(
             self, base=self._assistant if assistant else self._main, settings=settings, parent=parent
         )
 
-    def configured(self, provider):
+    def is_configured(self, provider):
         return bool(self.url if provider == "custom" else self._keys[provider])
 
-    def client(self, provider):
+    def get_client(self, provider):
         if provider not in self._clients:
-            self._clients[provider] = ai.backends.router.client(provider, self._keys[provider], self.url)
+            self._clients[provider] = ai.backends.router.make_client(provider, self._keys[provider], self.url)
         return self._clients[provider]
 
     # A provider's client. Raises AIError if the provider isn't set up.
     def connect(self, provider):
-        if not self.configured(provider):
+        if not self.is_configured(provider):
             missing = "server address" if provider == "custom" else f"{ai.backends.router.PROVIDERS[provider]} API key"
             raise ai.llm.AIError(f"No {missing} was given. Add one under AI, in the gear menu.")
-        return self.client(provider)
+        return self.get_client(provider)
 
     def _store(self, provider, key):
         try:
@@ -187,7 +187,7 @@ class Accounts(PySide6.QtCore.QObject):
     # A default whose provider isn't set up switches to the provider that just was.
     def _adopt(self, provider):
         for choice in (self._main, self._assistant):
-            if choice is not None and self.configured(provider) and not self.configured(choice.provider):
+            if choice is not None and self.is_configured(provider) and not self.is_configured(choice.provider):
                 choice.write(provider=provider, model=None)
         self.refresh()
 

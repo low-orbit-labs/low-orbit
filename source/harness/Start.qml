@@ -39,8 +39,8 @@ Item {
             Layout.preferredHeight: savedColumn.implicitHeight + 8
             visible: {
                 // Read so this updates when the sessions change, like when the last is deleted.
-                Sessions.folders;
-                return start.first === newSession && Sessions.saved_in(start.workspace, "").some(row => row.target);
+                SavedSessions.folders;
+                return start.first === newSession && SavedSessions.find_saved_in(start.workspace, "").some(row => row.target);
             }
             color: Theme.surface
             radius: 12
@@ -69,11 +69,11 @@ Item {
                     above: sessionSearch
                     rows: {
                         // Read so the rows update when the sessions change, like when one is deleted.
-                        Sessions.folders;
-                        return start.first === newSession ? Sessions.saved_in(start.workspace, sessionSearch.text) : [];
+                        SavedSessions.folders;
+                        return start.first === newSession ? SavedSessions.find_saved_in(start.workspace, sessionSearch.text) : [];
                     }
-                    onPicked: row => row.action ? Sessions.act(row.action, row.workspace) : start.newTab(row.target)
-                    onActed: (row, name) => Sessions.act(name, row.target)
+                    onPicked: row => row.action ? SavedSessions.act(row.action, row.workspace) : start.newTab(row.target)
+                    onActed: (row, name) => SavedSessions.act(name, row.target)
                 }
             }
         }
@@ -123,7 +123,7 @@ Item {
         Rectangle {
             Layout.fillWidth: true
             Layout.preferredHeight: recentColumn.implicitHeight + 8
-            visible: Sessions.folders.length > 0
+            visible: SavedSessions.folders.length > 0
             color: Theme.surface
             radius: 12
 
@@ -137,13 +137,13 @@ Item {
                 RowList {
                     id: recent
                     above: openFolder
-                    rows: Sessions.folders
+                    rows: SavedSessions.folders
                     onPicked: row => {
                         if (!row.remote) {
                             start.newTab(row.target);
                             return;
                         }
-                        const given = Hosts.fields(row.target);
+                        const given = Hosts.get_fields(row.target);
                         hostForm.ask(given.user, given.server, given.folder, false);
                         Hosts.open(given.user, given.server, "", given.folder);
                     }
@@ -156,7 +156,7 @@ Item {
         id: folderDialog
         title: "Open Folder"
         onAccepted: {
-            problemLabel.text = Sessions.problem(selectedFolder);
+            problemLabel.text = SavedSessions.find_workspace_problem(selectedFolder);
             if (problemLabel.text === "")
                 start.newTab(selectedFolder);
         }
@@ -166,7 +166,7 @@ Item {
     // cancels the login.
     CenteredPopup {
         id: hostList
-        onAboutToShow: hostRows.rows = Hosts.connections()
+        onAboutToShow: hostRows.rows = Hosts.list_connections()
         onOpened: hostRows.forceActiveFocus()
 
         RowList {
@@ -196,7 +196,7 @@ Item {
             open();
         }
 
-        function go() {
+        function logIn() {
             Hosts.open(user.text, server.text, password.text, folder.text);
         }
 
@@ -217,7 +217,7 @@ Item {
                     Layout.preferredWidth: 2
                     placeholderText: "username"
                     readOnly: hostForm.known
-                    onAccepted: hostForm.go()
+                    onAccepted: hostForm.logIn()
                 }
 
                 Label {
@@ -231,7 +231,7 @@ Item {
                     Layout.preferredWidth: 3
                     placeholderText: "server"
                     readOnly: hostForm.known
-                    onAccepted: hostForm.go()
+                    onAccepted: hostForm.logIn()
                 }
             }
 
@@ -241,14 +241,14 @@ Item {
                 visible: !hostForm.known
                 placeholderText: "password"
                 echoMode: TextInput.Password
-                onAccepted: hostForm.go()
+                onAccepted: hostForm.logIn()
             }
 
             Field {
                 id: folder
                 Layout.fillWidth: true
                 placeholderText: "folder there, or home"
-                onAccepted: hostForm.go()
+                onAccepted: hostForm.logIn()
             }
 
             // How the login goes: muted while it's under way, and red with why it failed.

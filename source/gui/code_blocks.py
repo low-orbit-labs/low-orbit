@@ -33,12 +33,12 @@ TABLES = {"csv": ",", "tsv": "\t"}
 
 # Yields the colored runs of code as (start, end, theme color name), in UTF-16 units as Qt counts. A language that
 # Pygments doesn't know, or none, yields nothing.
-def colors(language, code):
+def find_colors(language, code):
     if language.lower() in TABLES:
-        runs = _table_runs(code, TABLES[language.lower()])
+        runs = _find_table_runs(code, TABLES[language.lower()])
     else:
         try:
-            runs = _lexer_runs(pygments.lexers.get_lexer_by_name(language), code)
+            runs = _find_lexer_runs(pygments.lexers.get_lexer_by_name(language), code)
         except pygments.util.ClassNotFound:
             return
     offsets = list(itertools.accumulate((2 if ord(c) > 0xFFFF else 1 for c in code), initial=0))
@@ -48,18 +48,18 @@ def colors(language, code):
 
 # The colored runs of a file's text as (start, end, theme color name), in characters. The file's name picks the
 # language.
-def file_colors(name, text):
+def find_file_colors(name, text):
     extension = pathlib.PurePath(name).suffix[1:].lower()
     if extension in TABLES:
-        return _table_runs(text, TABLES[extension])
+        return _find_table_runs(text, TABLES[extension])
     try:
-        return _lexer_runs(pygments.lexers.get_lexer_for_filename(name, text), text)
+        return _find_lexer_runs(pygments.lexers.get_lexer_for_filename(name, text), text)
     except pygments.util.ClassNotFound:
         return ()
 
 
-def _lexer_runs(lexer, code):
-    def color(kind):
+def _find_lexer_runs(lexer, code):
+    def find_color(kind):
         while kind is not None and kind not in COLORS:
             kind = kind.parent
         return COLORS.get(kind)
@@ -67,13 +67,13 @@ def _lexer_runs(lexer, code):
     position = 0
     # Lexers like diff's only match lines that end in a line break, so one is added, and left uncolored.
     for _, kind, value in lexer.get_tokens_unprocessed(code + "\n"):
-        if (name := color(kind)) and position < len(code):
+        if (name := find_color(kind)) and position < len(code):
             yield position, min(position + len(value), len(code)), name
         position += len(value)
 
 
 # A quoted field can hold the separator, a line break, or a quote as two quotes.
-def _table_runs(table, separator):
+def _find_table_runs(table, separator):
     column = start = 0
     quoted = False
     # Where the last quoted run ended. A quote right after it is a doubled quote, so the field goes on.
@@ -108,9 +108,9 @@ def highlight(document, theme):
         block = block.next()
     cursor = PySide6.QtGui.QTextCursor(document)
     for language, position, lines in runs:
-        for start, end, name in colors(language, "\n".join(lines)):
+        for start, end, name in find_colors(language, "\n".join(lines)):
             style = PySide6.QtGui.QTextCharFormat()
-            style.setForeground(theme.color(name))
+            style.setForeground(theme.get_color(name))
             cursor.setPosition(position + start)
             cursor.setPosition(position + end, PySide6.QtGui.QTextCursor.MoveMode.KeepAnchor)
             cursor.mergeCharFormat(style)
@@ -132,11 +132,11 @@ class CodeBlocks(PySide6.QtCore.QObject):
 
     def _set_text_document(self, document):
         if self._document is not None:
-            self._document.textDocument().contentsChanged.disconnect(self._find)
+            self._document.textDocument().contentsChanged.disconnect(self._find_blocks)
         self._document = document
         if document is not None:
-            document.textDocument().contentsChanged.connect(self._find)
-        self._find()
+            document.textDocument().contentsChanged.connect(self._find_blocks)
+        self._find_blocks()
 
     text_document = PySide6.QtCore.Property(PySide6.QtQuick.QQuickTextDocument, _get_text_document, _set_text_document)
 
@@ -150,14 +150,14 @@ class CodeBlocks(PySide6.QtCore.QObject):
         return self._spans
 
     @PySide6.QtCore.Slot(int, result=str)
-    def text(self, index):
+    def get_text(self, index):
         start, end = self._spans[index]
         cursor = PySide6.QtGui.QTextCursor(self._document.textDocument())
         cursor.setPosition(start)
         cursor.setPosition(end, PySide6.QtGui.QTextCursor.MoveMode.KeepAnchor)
         return cursor.selection().toPlainText()
 
-    def _find(self):
+    def _find_blocks(self):
         spans = []
         inside = False
         block = self._document.textDocument().begin() if self._document is not None else PySide6.QtGui.QTextBlock()

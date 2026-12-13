@@ -32,14 +32,14 @@ CHECKING = (
 
 # Whether a call is a command in the scratchpad. It can change nothing outside the scratchpad, so it's never asked
 # about or checked, and it runs in Chat mode too. Without a scratchpad, it's turned down.
-def in_scratch(step):
+def is_in_scratch(step):
     return step["name"] == "run" and (step["arguments"] or {}).get("scratch") is True
 
 
 # Runs the calls of the agent's answer one after another, as steps. Depending on the mode, a call runs at once, after
 # the user allows it, or after the checker does. run(step) runs a call, which ends with finish. describe(step) returns
 # what the checker is asked about a command, and working() says whether something runs in the background.
-class Calls(PySide6.QtCore.QObject):
+class ToolCalls(PySide6.QtCore.QObject):
     # A step's state changed.
     changed = PySide6.QtCore.Signal(object)
     waiting_changed = PySide6.QtCore.Signal()
@@ -71,17 +71,17 @@ class Calls(PySide6.QtCore.QObject):
     def take(self, steps):
         self.batch += steps
         self.changed.emit(self.batch[-1])
-        self._next()
+        self._run_next()
 
     # A call that was asking goes ahead if the new mode doesn't ask about it.
     def set_mode(self, mode):
         self.mode = mode
         for step in self.batch:
-            if step["state"] == "asking" and not self._asks(step):
+            if step["state"] == "asking" and not self._should_ask(step):
                 step["state"] = "waiting"
                 self.changed.emit(step)
                 self.waiting_changed.emit()
-        self._next()
+        self._run_next()
 
     # The user allowed or refused a call that's asking. A step that isn't in the batch, like one a saved session was
     # left asking about, is ignored.
@@ -103,7 +103,7 @@ class Calls(PySide6.QtCore.QObject):
         if failed:
             step["reason"] = (reason or content).strip().split("\n")[0][:200]
         self.changed.emit(step)
-        PySide6.QtCore.QTimer.singleShot(0, self._next)
+        PySide6.QtCore.QTimer.singleShot(0, self._run_next)
 
     # Ends the batch, as when the turn ends. Calls that haven't run fail, with why as their content. Returns the batch.
     def stop(self, why):
@@ -117,17 +117,17 @@ class Calls(PySide6.QtCore.QObject):
                 self.changed.emit(step)
         return batch
 
-    def _asks(self, step):
-        if step["name"] in harness.tools.UNASKED or in_scratch(step):
+    def _should_ask(self, step):
+        if step["name"] in harness.tools.UNASKED or is_in_scratch(step):
             return False
         if step["name"] in harness.tools.EDITING:
             return self.mode == "ask"
         return self.mode not in ("auto", "dangerous")
 
     # Runs the next call, or asks about it first. Once all have run, emits done with their results.
-    def _next(self):
+    def _run_next(self):
         # Whether a call is a sleep command while something runs in the background.
-        def sleeps(step):
+        def is_sleep_command(step):
             command = (step["arguments"] or {}).get("command") if step["name"] == "run" else None
             if not isinstance(command, str) or not re.match(r"\s*sleep\b", command):
                 return False
@@ -139,11 +139,11 @@ class Calls(PySide6.QtCore.QObject):
             if step["state"] == "waiting":
                 # Sleeping to wait for background work is turned down without asking, since the agent is told when
                 # the work ends.
-                if sleeps(step):
+                if is_sleep_command(step):
                     self.finish(step, WAITING, True, "Not waited: you're told when work in the background ends")
-                elif self.mode == "chat" and step["name"] not in harness.tools.UNASKED and not in_scratch(step):
+                elif self.mode == "chat" and step["name"] not in harness.tools.UNASKED and not is_in_scratch(step):
                     self.finish(step, CHATTING, True, "Not done in Chat mode")
-                elif self._asks(step):
+                elif self._should_ask(step):
                     step["state"] = "asking"
                     self.waiting_changed.emit()
                     self.asked.emit()
@@ -152,8 +152,8 @@ class Calls(PySide6.QtCore.QObject):
                 elif (
                     self.mode == "auto"
                     and step["name"] == "run"
-                    and not in_scratch(step)
-                    and not harness.reads.cleared((step["arguments"] or {}).get("command"))
+                    and not is_in_scratch(step)
+                    and not harness.reads.is_cleared((step["arguments"] or {}).get("command"))
                 ):
                     step["state"] = "checking"
                     self._checking = step
@@ -180,7 +180,7 @@ class Calls(PySide6.QtCore.QObject):
         answer = answer.strip()
         allowed = not failed and answer.lower().startswith("allow")
         why = answer.partition(":")[2].strip() or answer
-        if failed or self._asks(step):
+        if failed or self._should_ask(step):
             step["state"] = "asking"
             if not allowed:
                 step["doubt"] = why

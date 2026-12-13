@@ -8,9 +8,9 @@ import re
 # are each {name, description, parameters}. An assistant's message that calls them has calls, each {id, name,
 # arguments}, and is followed by {role: "tool", results}, each result {id, name, content, failed}. The answer ends
 # early once stopped() is true. A search calls searched(query, False) when it starts and searched(query, True) when it
-# ends. A Choice fills in who is asked, and the asker the rest.
+# ends. A BackendChoice fills in who is asked, and the asker the rest.
 @dataclasses.dataclass
-class Request:
+class ModelRequest:
     provider: str
     # Who answers, as error messages name it.
     source: str
@@ -32,7 +32,7 @@ class Request:
 # arguments}, with arguments None if they weren't valid JSON. native is the provider's own form of the answer,
 # {provider, model, items}, which is sent back to the same model so it keeps its thinking. truncated is whether it was
 # cut at its length limit.
-class Reply:
+class ModelReply:
     def __init__(self, show):
         self._show = show
         self.pieces = []
@@ -49,19 +49,20 @@ class Reply:
         self.pieces.append(text)
         self._show(text)
 
+    @property
     def text(self):
         return "".join(self.pieces)
 
     # The text with the cited pages listed at the end. sources is {address: title}.
-    def cited(self, sources):
+    def cite(self, sources):
         if not sources:
-            return self.text()
+            return self.text
         links = []
         for url, title in sources.items():
             # Escaped, so the brackets and asterisks in it show as they are.
             title = re.sub(r"([\\`*_\[\]<>])", r"\\\1", title)
             links.append(f"- [{title}](<{url}>)")
-        return self.text().rstrip() + "\n\n**Sources**\n\n" + "\n".join(links)
+        return self.text.rstrip() + "\n\n**Sources**\n\n" + "\n".join(links)
 
 
 # A message's text and its files. Text files go into the text, each in a tag with its name. Other files, like images
@@ -78,7 +79,7 @@ def split(message):
 
 
 # A call's arguments from the JSON they came as, or None if they aren't valid.
-def parsed(arguments):
+def parse_arguments(arguments):
     try:
         value = json.loads(arguments or "{}")
     except ValueError:

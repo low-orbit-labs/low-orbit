@@ -32,14 +32,14 @@ class Player(PySide6.QtCore.QObject):
     def play(self, pcm, rate):
         self._waiting.append((pcm, rate))
         if self._sink is None:
-            self._next()
+            self._play_next()
 
     def stop(self):
         self._waiting = []
-        self._release()
+        self._release_sink()
 
-    def _next(self):
-        self._release()
+    def _play_next(self):
+        self._release_sink()
         device = PySide6.QtMultimedia.QMediaDevices.defaultAudioOutput()
         if not self._waiting or device.isNull():
             self._waiting = []
@@ -55,17 +55,17 @@ class Player(PySide6.QtCore.QObject):
         self._buffer.open(PySide6.QtCore.QIODevice.OpenModeFlag.ReadOnly)
         self._sink = PySide6.QtMultimedia.QAudioSink(device, sound, self)
         self._sink.setVolume(self.volume)
-        # PySide can't pass the new state along, so _follow asks the sink for it.
-        self._sink.stateChanged.connect(lambda: self._follow())
+        # PySide can't pass the new state along, so _on_sink_state_changed asks the sink for it.
+        self._sink.stateChanged.connect(lambda: self._on_sink_state_changed())
         self._sink.start(self._buffer)
 
     # The sink is idle once it has played everything it was given, and stopped if it couldn't play it.
-    def _follow(self):
+    def _on_sink_state_changed(self):
         State = PySide6.QtMultimedia.QtAudio.State
         if self._sink is not None and self._sink.state() in (State.IdleState, State.StoppedState):
-            self._next()
+            self._play_next()
 
-    def _release(self):
+    def _release_sink(self):
         sink, buffer = self._sink, self._buffer
         self._sink = self._buffer = None
         if sink is not None:

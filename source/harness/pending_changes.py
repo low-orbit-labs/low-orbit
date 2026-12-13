@@ -8,8 +8,8 @@ import stat
 import subprocess
 import tempfile
 
-import harness.files
 import harness.sandbox
+import harness.workspace_files
 
 # Where the shell's state is saved inside the sandbox. The shell integration saves it to the path in LOW_ORBIT_STATE.
 STATE = pathlib.Path("/run/low-orbit")
@@ -43,8 +43,8 @@ GIT_CONFIGS = ("config", "config.worktree")
 
 # Whether a tab's commands in workspace can each write to a layer kept in root. They can't when root is inside the
 # workspace.
-def possible(workspace, root):
-    return not root.resolve().is_relative_to(workspace) and harness.sandbox.layers(workspace, root)
+def is_possible(workspace, root):
+    return not root.resolve().is_relative_to(workspace) and harness.sandbox.can_layer(workspace, root)
 
 
 # Deletes one of a tab's folders, including the unreadable folder that an overlay leaves in its work folder.
@@ -64,12 +64,12 @@ def remove(folder):
 # runs. Each command writes to a fresh layer over the workspace, applied once it ends, so what it changed is known
 # exactly. The tab's /tmp and its shell's state are kept too, so a reopened session carries on from them: a command
 # starts in the last one's folder, with its exports.
-class Pending:
+class PendingChanges:
     def __init__(self, root):
         self.root = root
 
     # The policy for a command, with a layer of its own. With saves, its shell's state is left for the next command.
-    def policy(self, policy, saves=True):
+    def make_policy(self, policy, saves=True):
         self.root.mkdir(parents=True, exist_ok=True)
         tmp, state = self.root / "tmp", self.root / "state"
         tmp.mkdir(exist_ok=True)
@@ -103,7 +103,7 @@ class Pending:
             unset = {
                 name
                 for name in os.environ
-                if name not in environment and name not in OWN and not harness.sandbox.secret(name)
+                if name not in environment and name not in OWN and not harness.sandbox.is_secret(name)
             }
             # The command starts in the last one's folder only if it still exists and, in the sandbox, only if it's in
             # the workspace, an added folder or /tmp.
@@ -128,28 +128,31 @@ class Pending:
     # Applies a command's layer under its policy. A workspace file changed since started, a time.time_ns(), keeps that
     # change, going by its status change time, which programs can't set. Returns the text files it changed, as
     # {path: (before, after)}, and the paths it left alone, as {path: why}.
-    def apply(self, policy, started):
+    def apply_layer(self, policy, started):
         changed = {}
         refused = {}
         upper = policy.layer[0]
         if not upper.is_dir():
             return changed, refused
 
-        def made(path):
+        def is_made(path):
             return any(part in harness.sandbox.SKIPPED for part in path.split("/"))
 
         def record(path, before, after):
-            if made(path) or any(data is not None and b"\0" in data[:8192] for data in (before, after)):
+            if is_made(path) or any(data is not None and b"\0" in data[:8192] for data in (before, after)):
                 return
             if before != after:
-                changed[path] = (harness.files.kept(before), harness.files.kept(after))
+                changed[path] = (
+                    harness.workspace_files.encode_for_changes(before),
+                    harness.workspace_files.encode_for_changes(after),
+                )
 
         # Whether path may be changed. A path in a repository the command made isn't protected like git's other files.
-        def allowed(path, found, made_repository=False):
+        def is_allowed(path, found, made_repository=False):
             real = policy.workspace / path
-            if harness.sandbox.hidden(policy, real):
+            if harness.sandbox.is_hidden(policy, real):
                 refused[path] = "it holds secrets"
-            elif harness.sandbox.protected(policy, real) and not made_repository:
+            elif harness.sandbox.is_protected(policy, real) and not made_repository:
                 refused[path] = "it's kept read-only"
             elif found is not None and not stat.S_ISDIR(found.st_mode) and found.st_ctime_ns > started:
                 refused[path] = "it changed while the command ran"
@@ -172,7 +175,7 @@ class Pending:
             found = look(folder, name)
             if found is None:
                 return True
-            if not allowed(path, found):
+            if not is_allowed(path, found):
                 return False
             if stat.S_ISDIR(found.st_mode):
                 inner = os.open(name, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW, dir_fd=folder)
@@ -185,7 +188,7 @@ class Pending:
                 if gone:
                     os.rmdir(name, dir_fd=folder)
                 return gone
-            before = read(folder, name) if stat.S_ISREG(found.st_mode) and not made(path) else None
+            before = read(folder, name) if stat.S_ISREG(found.st_mode) and not is_made(path) else None
             os.unlink(name, dir_fd=folder)
             if before is not None:
                 record(path, before, None)
@@ -193,7 +196,7 @@ class Pending:
 
         # A config for a repository the command made, holding only the GIT_SETTINGS from the config the command wrote.
         # Git reads that config without its includes or the user's settings.
-        def git_config(source):
+        def build_git_config(source):
             environment = {
                 "PATH": os.environ.get("PATH", ""),
                 "HOME": str(upper.parent),
@@ -226,7 +229,7 @@ class Pending:
 
         # Applies the layer's folder at path to the workspace's, folder, a descriptor. In a repository the command
         # made, a folder with a HEAD is a git folder, and is applied without what could run programs.
-        def merge(layer, folder, path, made_repository=False):
+        def merge_layer(layer, folder, path, made_repository=False):
             names = sorted(os.listdir(layer))
             git_folder = made_repository and "HEAD" in names
             with contextlib.suppress(OSError):
@@ -255,10 +258,10 @@ class Pending:
                             if not delete(folder, name, inner):
                                 continue
                             found = None
-                        if not allowed(inner, None, repository):
+                        if not is_allowed(inner, None, repository):
                             continue
                         # A new folder of generated files, like node_modules, is moved in whole, since it may be big.
-                        if made(inner) and found is None and not repository:
+                        if is_made(inner) and found is None and not repository:
                             with contextlib.suppress(OSError):
                                 os.removexattr(source, OPAQUE, follow_symlinks=False)
                             try:
@@ -270,13 +273,13 @@ class Pending:
                             os.mkdir(name, stat.S_IMODE(given.st_mode), dir_fd=folder)
                         descriptor = os.open(name, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW, dir_fd=folder)
                         try:
-                            merge(source, descriptor, f"{inner}/", repository)
+                            merge_layer(source, descriptor, f"{inner}/", repository)
                         finally:
                             os.close(descriptor)
                     elif stat.S_ISREG(given.st_mode) or config:
-                        if not allowed(inner, found, repository):
+                        if not is_allowed(inner, found, repository):
                             continue
-                        data = git_config(source) if config else source.read_bytes()
+                        data = build_git_config(source) if config else source.read_bytes()
                         mode = stat.S_IMODE(given.st_mode) if stat.S_ISREG(given.st_mode) else 0o644
                         before = None
                         if found is not None and stat.S_ISREG(found.st_mode):
@@ -291,7 +294,7 @@ class Pending:
                             os.fchmod(file.fileno(), mode)
                         record(inner, before, data)
                     elif stat.S_ISLNK(given.st_mode):
-                        if not allowed(inner, found, repository) or (
+                        if not is_allowed(inner, found, repository) or (
                             found is not None and not delete(folder, name, inner)
                         ):
                             continue
@@ -305,7 +308,7 @@ class Pending:
                 continue
             root = os.open(folder, os.O_RDONLY | os.O_DIRECTORY)
             try:
-                merge(top, root, "" if folder == policy.workspace else f"{folder}/")
+                merge_layer(top, root, "" if folder == policy.workspace else f"{folder}/")
             finally:
                 os.close(root)
         remove(upper.parent)

@@ -1,4 +1,4 @@
-import harness.files
+import harness.workspace_files
 
 # How many of a memory's first lines recall shows, and the most memories it lists, the latest changed first.
 HEAD_LINES = 3
@@ -55,7 +55,7 @@ NAMES = {tool["name"] for tool in TOOLS}
 
 
 # What recall returns: the memories in folder that hold query, case ignored, or all of them if query is empty.
-def search(folder, query=""):
+def search_memories(folder, query=""):
     found = []
     for path in folder.glob("*.md"):
         if path.name.startswith("."):
@@ -80,21 +80,21 @@ def search(folder, query=""):
     return content
 
 
-# Runs a memory tool on the memories in folder and returns a result like harness.tools.run's. Its changed is always
-# None, since memories aren't part of the work. Raises harness.files.ToolError.
-def run(folder, name, arguments):
+# Runs a memory tool on the memories in folder and returns a result like harness.tools.run_tool's. Its changed is always
+# None, since memories aren't part of the work. Raises harness.workspace_files.ToolError.
+def run_tool(folder, name, arguments):
     def get(key, default=None):
         value = arguments.get(key, default)
         if not isinstance(value, str):
-            raise harness.files.ToolError(f"It needs {key}, as text.")
+            raise harness.workspace_files.ToolError(f"It needs {key}, as text.")
         return value
 
     if name == "recall":
-        content = search(folder, get("query", ""))
+        content = search_memories(folder, get("query", ""))
         return {"content": content, "changed": None}
     given = get("name").strip().removesuffix(".md")
     if not given or given.startswith(".") or "/" in given or "\0" in given or len(given) > 100:
-        raise harness.files.ToolError(
+        raise harness.workspace_files.ToolError(
             f"{given!r} isn't a memory's name. Use a few words in lowercase, joined by dashes."
         )
     path = folder / f"{given}.md"
@@ -110,7 +110,7 @@ def run(folder, name, arguments):
             path.unlink()
             return {"content": f"Deleted {given}.", "changed": None}
     except FileNotFoundError:
-        raise harness.files.ToolError(f"There's no memory named {given}. Find them with recall.") from None
+        raise harness.workspace_files.ToolError(f"There's no memory named {given}. Find them with recall.") from None
     except OSError as error:
-        raise harness.files.ToolError(f"Couldn't do it: {error.strerror}.") from None
-    raise harness.files.ToolError(f"There's no tool named {name}.")
+        raise harness.workspace_files.ToolError(f"Couldn't do it: {error.strerror}.") from None
+    raise harness.workspace_files.ToolError(f"There's no tool named {name}.")

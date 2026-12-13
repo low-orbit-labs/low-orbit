@@ -42,7 +42,7 @@ FocusScope {
     }
 
     // Opens a status bar popup from its keybinding, or closes it if it's open.
-    function popup(action) {
+    function togglePopup(action) {
         statusBar.openAction(action, "");
     }
 
@@ -53,8 +53,8 @@ FocusScope {
     }
 
     // Runs a meta-command from its keybinding. One that needs more, like /rename's name, goes in the input box instead.
-    function command(name) {
-        const text = Commands.press(tab.session, name);
+    function runCommand(name) {
+        const text = MetaCommands.press(tab.session, name);
         if (text !== "") {
             inputBox.fill(text);
             inputBox.forceActiveFocus();
@@ -67,7 +67,7 @@ FocusScope {
         blockList.following = false;
         if (!blockList.itemAtIndex(search.row))
             blockList.positionViewAtIndex(search.row, ListView.Contain);
-        const match = blockList.itemAtIndex(search.row).rectAt(search.field, search.start);
+        const match = blockList.itemAtIndex(search.row).getRectAt(search.field, search.start);
         if (match.y < blockList.contentY || match.y + match.height > blockList.contentY + blockList.height) {
             const end = blockList.originY + blockList.contentHeight - blockList.height;
             blockList.contentY = Math.max(blockList.originY, Math.min(match.y + (match.height - blockList.height) / 2, end));
@@ -161,8 +161,8 @@ FocusScope {
                 spacing: 4
 
                 // The rectangle of the text at a position in one of its fields, in the list content's coordinates.
-                function rectAt(field, position) {
-                    return (field === "command" ? commandBlock : outputBlock).rectAt(position, blockList.contentItem);
+                function getRectAt(field, position) {
+                    return (field === "command" ? commandBlock : outputBlock).getRectAt(position, blockList.contentItem);
                 }
 
                 // A labeled line above a block. The chat puts one above its first message after it was compacted.
@@ -285,7 +285,7 @@ FocusScope {
             // Meta-commands, like /rename, are the same in every app. Anything else goes to the session. A failed
             // meta-command stays in the input to fix.
             onSubmitted: text => {
-                const result = Commands.run(tab.session, text);
+                const result = MetaCommands.run(tab.session, text);
                 if (result === "other")
                     tab.session.submit(text);
                 else if (result === "failed")
@@ -403,7 +403,7 @@ FocusScope {
             onRunCommand: command => tab.session.run(command)
             onInsertText: text => inputBox.insertText(text)
             onOpenTab: target => tab.openTab(target)
-            onPressCommand: name => tab.command(name)
+            onPressCommand: name => tab.runCommand(name)
             onPopupClosed: tab.focusInput()
         }
     }
@@ -500,7 +500,7 @@ FocusScope {
 
     // Meta-commands complete in every tab. A session that completes the rest of its input, like the terminal's, gives
     // its own completion.
-    CommandCompletion {
+    MetaCommandCompletion {
         id: completion
         session: tab.session.completion ?? null
     }
@@ -532,7 +532,7 @@ FocusScope {
     // A folder a session asks for, like the harness's for /add-dir.
     FolderDialog {
         id: folderDialog
-        onAccepted: tab.session.picked_folder(selectedFolder)
+        onAccepted: tab.session.on_folder_picked(selectedFolder)
     }
 
     // Files dropped on a tab whose session takes attachments, like the chat's, are attached to its next message.

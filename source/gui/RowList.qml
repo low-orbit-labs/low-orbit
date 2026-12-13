@@ -2,8 +2,9 @@ import QtQuick
 import QtQuick.Controls
 import QtQuick.Layouts
 
-// A list of rows, as status.py's row makes them, for a status bar popup or a page, like the start page's saved chats.
-// An item can have buttons, each {name, icon, tip}. An item or a button with confirm, {text, button}, asks first.
+// A list of rows, as status.py's make_row makes them, for a status bar popup or a page, like the start page's saved
+// chats. An item can have buttons, each {name, icon, tip}. An item or a button with confirm, {text, button}, asks
+// first.
 ListView {
     id: list
     property var rows: []

@@ -12,17 +12,17 @@ import PySide6.QtGui
 import PySide6.QtQuick
 
 import ai.llm
-import gui.code
+import gui.code_blocks
 import gui.history
 import gui.response_blocks
 import gui.status
 import shell.output
 import shell.shell
 import shell.ssh
-import terminal.completer
-import terminal.highlighter
+import terminal.command_completer
+import terminal.command_highlighter
 import terminal.keys
-import terminal.status
+import terminal.terminal_status
 
 # The terminal's own meta-commands, besides those every app has.
 COMMANDS = {
@@ -35,11 +35,11 @@ COMMANDS = {
 CAT_LIMIT = 250_000
 
 
-def block(command="", output="", status=0, duration=""):
+def make_block(command="", output="", status=0, duration=""):
     return {"command": command, "output": output, "status": status, "duration": duration}
 
 
-class Session(PySide6.QtCore.QObject):
+class TerminalTab(PySide6.QtCore.QObject):
     mode_changed = PySide6.QtCore.Signal()
     fill = PySide6.QtCore.Signal(str)
     ended = PySide6.QtCore.Signal()
@@ -86,19 +86,19 @@ class Session(PySide6.QtCore.QObject):
         self.mode_changed.connect(self._requests.reset)
         program = apps.shell
         instructions = (
-            f"You turn a request into one shell command for {shell.shell.kind(program)} on {platform.system()}. "
+            f"You turn a request into one shell command for {shell.shell.get_kind(program)} on {platform.system()}. "
             "Reply with only the command: no explanation, no comments and no code fences."
         )
         # The tab's own model, which the status bar's picker changes.
-        self._choice = accounts.tab_choice(self)
+        self._choice = accounts.make_tab_choice(self)
         self._llm = ai.llm.LLM(self._choice, instructions, self)
         self._llm.answered.connect(self._show_answer)
         self._llm.failed.connect(self._show_failure)
         # An answer that isn't a command isn't staged: the mode shows Failed for a moment, then goes back to AI.
         self._failed_timer = PySide6.QtCore.QTimer(self, singleShot=True, interval=1500)
         self._failed_timer.timeout.connect(self._end_failed)
-        self._status = terminal.status.Status(directory, self)
-        self._usage = ai.llm.Usage([self._llm], self)
+        self._status = terminal.terminal_status.TerminalStatus(directory, self)
+        self._usage = ai.llm.TokenUsage([self._llm], self)
         self._usage.changed.connect(self._show_usage)
         self._choice.changed.connect(self._show_usage)
         self._show_usage()
@@ -113,8 +113,8 @@ class Session(PySide6.QtCore.QObject):
         # When the running command started, by time.monotonic.
         self._started = 0.0
         self._theme = theme
-        self._colors = shell.output.palette(theme)
-        theme.changed.connect(self._follow_theme)
+        self._colors = shell.output.make_palette(theme)
+        theme.changed.connect(self._on_theme_changed)
         # The size in characters that the window last gave. Until it gives one, the pseudo-terminal's default.
         self._columns = 80
         self._rows = 24
@@ -130,9 +130,9 @@ class Session(PySide6.QtCore.QObject):
         # Updates the running command's duration. A command quicker than one tick shows its duration only once it ends.
         self._clock_timer = PySide6.QtCore.QTimer(self, interval=100)
         self._clock_timer.timeout.connect(self._show_duration)
-        self._highlighter = terminal.highlighter.Highlighter(directory, theme, program, self)
-        self._completer = terminal.completer.Completer(directory, program, self)
-        self.mode_changed.connect(self._follow_mode)
+        self._highlighter = terminal.command_highlighter.CommandHighlighter(directory, theme, program, self)
+        self._completer = terminal.command_completer.CommandCompleter(directory, program, self)
+        self.mode_changed.connect(self._on_mode_changed)
 
     @PySide6.QtCore.Property(str, notify=name_changed)
     def name(self):
@@ -177,7 +177,7 @@ class Session(PySide6.QtCore.QObject):
         attached.finished.connect(self._finish_block)
         attached.moved.connect(self._move)
         attached.remote_changed.connect(self._go_remote)
-        attached.exited.connect(self._shell_exited)
+        attached.exited.connect(self._on_shell_exited)
 
     def _go_remote(self, remote):
         self._remote = remote
@@ -186,7 +186,7 @@ class Session(PySide6.QtCore.QObject):
         if remote and self._ssh is not None:
             shell.ssh.remember(self._ssh)
         self._status.show_remote(remote)
-        self._follow_mode()
+        self._on_mode_changed()
         self.name_changed.emit()
 
     @PySide6.QtCore.Property(PySide6.QtCore.QObject, constant=True)
@@ -228,7 +228,7 @@ class Session(PySide6.QtCore.QObject):
     def completion(self):
         return self._completer
 
-    def _follow_mode(self):
+    def _on_mode_changed(self):
         # Only commands for this machine are colored and completed: AI requests are English, and another machine's
         # commands can't be checked from here.
         command = self._mode in ("", "Staged") and not self._remote
@@ -239,47 +239,47 @@ class Session(PySide6.QtCore.QObject):
     @PySide6.QtCore.Slot(str)
     def run(self, command):
         self._commands.add(command)
-        self._blocks.append(block(command, status=-2))
+        self._blocks.append(make_block(command, status=-2))
         self._queued.append(self._blocks.rowCount() - 1)
         self._shell.run(command)
 
     # Logs in with ssh's arguments and makes its shell the tab's once it's in. A tab goes only one machine away.
-    def ssh(self, arguments, password="", shown=False):
+    def start_login(self, arguments, password="", shown=False):
         if self._shell is not self._local or self._pending is not None or not arguments:
             return False
         try:
-            program, self._password = shell.ssh.login(arguments, password)
+            program, self._password = shell.ssh.build_login(arguments, password)
         except OSError:
             return False
         self._ssh = arguments
         pending = shell.shell.Shell(pathlib.Path.home(), self, wrap=lambda zsh: program)
         pending.resize(self._rows, self._columns)
-        pending.remote_changed.connect(self._logged_in)
-        pending.exited.connect(self._login_failed)
+        pending.remote_changed.connect(self._on_logged_in)
+        pending.exited.connect(self._on_login_failed)
         self._pending, self._pending_started, self._pending_shown = pending, time.monotonic(), shown
         self._show_login("")
         return True
 
     # The login's shell reached its prompt on the other machine, so it becomes the tab's shell, and a block says so.
-    def _logged_in(self, remote):
+    def _on_logged_in(self, remote):
         pending = self._pending
         if pending is None or not remote:
             return
-        pending.remote_changed.disconnect(self._logged_in)
-        pending.exited.disconnect(self._login_failed)
+        pending.remote_changed.disconnect(self._on_logged_in)
+        pending.exited.disconnect(self._on_login_failed)
         self._pending = None
         self._local_folder = self._folder
         self._attach(pending)
         self._shell = pending
-        took = gui.response_blocks.duration(time.monotonic() - self._pending_started)
-        self._blocks.append(block(f"/ssh {shell.ssh.shown(self._ssh)}", duration=took))
+        took = gui.response_blocks.format_duration(time.monotonic() - self._pending_started)
+        self._blocks.append(make_block(f"/ssh {shell.ssh.describe_host(self._ssh)}", duration=took))
         self._go_remote(remote)
         self.login_changed.emit()
         self.logged_in.emit()
 
     # The login ended before it got in. What ssh said shows in the popup that asked, or else in a block. A login the
     # user cancelled, as closing the popup does, says nothing.
-    def _login_failed(self, stopped=False):
+    def _on_login_failed(self, stopped=False):
         pending = self._pending
         if pending is None:
             return
@@ -287,16 +287,16 @@ class Session(PySide6.QtCore.QObject):
         self._forget_password()
         pending.deleteLater()
         said = os.fsdecode(pending.before).replace("\r", "").strip()
-        said = said or f"Couldn't log in to {shell.ssh.shown(self._ssh)}."
+        said = said or f"Couldn't log in to {shell.ssh.describe_host(self._ssh)}."
         self._show_login(said if self._pending_shown and not stopped else "")
         if not stopped and not self._pending_shown:
-            self._blocks.append(block(f"/ssh {shell.ssh.shown(self._ssh)}", html.escape(said), 255))
+            self._blocks.append(make_block(f"/ssh {shell.ssh.describe_host(self._ssh)}", html.escape(said), 255))
 
     @PySide6.QtCore.Slot()
     def cancel_login(self):
         if self._pending is not None:
             self._pending.close()
-            self._login_failed(stopped=True)
+            self._on_login_failed(stopped=True)
 
     @PySide6.QtCore.Property(bool, notify=login_changed)
     def connecting(self):
@@ -317,32 +317,32 @@ class Session(PySide6.QtCore.QObject):
     # The rows of /ssh's popup: the machines still logged in to, each with the arguments that reach it without a
     # password, then "New connection", which opens the login box.
     @PySide6.QtCore.Slot(result=list)
-    def connections(self):
+    def list_connections(self):
         # Font Awesome's globe, and Codicons' add.
         rows = [
-            gui.status.row("item", shell.ssh.shown(arguments), "\uf0ac", "yellow", arguments=arguments)
-            for arguments in shell.ssh.connections()
+            gui.status.make_row("item", shell.ssh.describe_host(arguments), "\uf0ac", "yellow", arguments=arguments)
+            for arguments in shell.ssh.list_connections()
         ]
-        return [*rows, gui.status.row("item", "New connection", "\uea60", "muted", new=True)]
+        return [*rows, gui.status.make_row("item", "New connection", "\uea60", "muted", new=True)]
 
     @PySide6.QtCore.Slot(list)
     def go_to(self, arguments):
-        self.ssh(arguments, shown=True)
+        self.start_login(arguments, shown=True)
 
     # Logs in from the login box. The server may end with :port, and the password is empty to log in with keys. A user
     # or server that can't be used, like an empty server, shows why instead.
     @PySide6.QtCore.Slot(str, str, str)
     def log_in(self, user, server, password):
         try:
-            arguments = shell.ssh.arguments(user, server)
+            arguments = shell.ssh.build_arguments(user, server)
         except ValueError as error:
             self._show_login(str(error))
             return
-        self.ssh(arguments, password, shown=True)
+        self.start_login(arguments, password, shown=True)
 
     # The tab's shell ended. If it was this machine's, the tab closes. If it was another machine's, after a logout or a
     # dropped connection, the tab goes back to this machine's shell, in the folder it was in.
-    def _shell_exited(self):
+    def _on_shell_exited(self):
         if self._shell is self._local:
             self.ended.emit()
             return
@@ -403,6 +403,7 @@ class Session(PySide6.QtCore.QObject):
         self._queued = collections.deque(range(len(rows) - len(self._queued), len(rows)))
 
     # The newest output as plain text, or "" if no block has any.
+    @property
     def last_output(self):
         for row in reversed(range(self._blocks.rowCount())):
             if output := self._blocks.get(row, "output"):
@@ -413,7 +414,7 @@ class Session(PySide6.QtCore.QObject):
 
     # /cat shows a file as output, colored by its language. /harness and /editor open the shell's folder, or a path.
     # On another machine only /harness works, and only with Low-Orbit's own harness.
-    def command(self, name, argument):
+    def run_command(self, name, argument):
         def cat(path):
             if not path.is_file() or path.stat().st_size > CAT_LIMIT:
                 return False
@@ -423,7 +424,7 @@ class Session(PySide6.QtCore.QObject):
 
             # Expands tabs as a terminal shows them. This comes after coloring, since some languages, like make's, are
             # recognized by their tabs.
-            def expand(part):
+            def expand_tabs(part):
                 nonlocal column
                 lines = part.split("\n")
                 for index, line in enumerate(lines):
@@ -435,20 +436,20 @@ class Session(PySide6.QtCore.QObject):
                     lines[index] = html.escape(line)
                 return "<br>".join(lines)
 
-            runs = gui.code.file_colors(path.name, text)
+            runs = gui.code_blocks.find_file_colors(path.name, text)
             # Blank lines at the end aren't shown, as a command's aren't.
             text = text.rstrip("\n")
             column = 0
             pieces = []
             position = 0
             for start, end, kind in runs:
-                color = self._theme.color(kind).name()
-                pieces.append(expand(text[position:start]))
-                pieces.append(f'<span style="color: {color}">{expand(text[start:end])}</span>')
+                color = self._theme.get_color(kind).name()
+                pieces.append(expand_tabs(text[position:start]))
+                pieces.append(f'<span style="color: {color}">{expand_tabs(text[start:end])}</span>')
                 position = end
-            pieces.append(expand(text[position:]))
+            pieces.append(expand_tabs(text[position:]))
             output = '<div style="white-space: pre-wrap">' + "".join(pieces) + "</div>" if text else ""
-            self._blocks.append(block(f"/cat {argument}", output))
+            self._blocks.append(make_block(f"/cat {argument}", output))
             return True
 
         try:
@@ -473,7 +474,7 @@ class Session(PySide6.QtCore.QObject):
                     return self._apps.open_remote_harness(self._ssh, folder)
                 if name == "harness":
                     message = html.escape(f"{self._apps.harness_name} can't open a folder on another machine.")
-                    self._blocks.append(block(f"/harness {argument}", message, 1))
+                    self._blocks.append(make_block(f"/harness {argument}", message, 1))
                     return True
                 return False
             path = self._folder / pathlib.Path(*words).expanduser()
@@ -484,11 +485,11 @@ class Session(PySide6.QtCore.QObject):
             return False
 
     def _show_usage(self):
-        self._status.right.show(gui.status.usage(self._choice, self._usage.total))
+        self._status.right.show(gui.status.build_usage(self._choice, self._usage.total))
 
     # The palette is updated in place, since the running command's output holds it too. Shown output keeps its colors.
-    def _follow_theme(self):
-        self._colors.update(shell.output.palette(self._theme))
+    def _on_theme_changed(self):
+        self._colors.update(shell.output.make_palette(self._theme))
 
     def _show_answer(self, suggestion):
         command = ai.llm.strip_fences(suggestion)
@@ -510,7 +511,7 @@ class Session(PySide6.QtCore.QObject):
         self.mode_changed.emit()
         self.fill.emit(self._original)
         # Shown as a failed command's output is.
-        self._blocks.append(block(output=html.escape(message), status=1))
+        self._blocks.append(make_block(output=html.escape(message), status=1))
 
     def close(self):
         self._llm.cancel()
@@ -547,7 +548,7 @@ class Session(PySide6.QtCore.QObject):
     @PySide6.QtCore.Slot(int, int, str)
     def press_key(self, key, modifiers, text):
         if self._output is not None:
-            self._shell.write(terminal.keys.encode(key, modifiers, text, self._output.application_keys))
+            self._shell.write(terminal.keys.encode_key(key, modifiers, text, self._output.application_keys))
 
     # Interrupts the running command, and returns whether one was running.
     @PySide6.QtCore.Slot(result=bool)
@@ -585,7 +586,7 @@ class Session(PySide6.QtCore.QObject):
             words = self._blocks.get(self._running, "command").split()
             programs = [(pathlib.PurePosixPath(words[0]).name, words)] if words else []
         else:
-            programs = self._shell.foreground()
+            programs = self._shell.list_foreground()
         self._set_interactive(
             self._output.alternate or any(is_session(name, arguments) for name, arguments in programs)
         )
@@ -604,7 +605,7 @@ class Session(PySide6.QtCore.QObject):
 
     def _show_duration(self):
         if self._running is not None:
-            took = gui.response_blocks.duration(time.monotonic() - self._started)
+            took = gui.response_blocks.format_duration(time.monotonic() - self._started)
             self._blocks.update(self._running, "duration", took)
 
     def _show_output(self, data):
@@ -626,7 +627,7 @@ class Session(PySide6.QtCore.QObject):
     def _show_screen(self, cursor=True):
         if self._running is not None:
             start = time.perf_counter()
-            self._blocks.update(self._running, "output", self._output.html(cursor))
+            self._blocks.update(self._running, "output", self._output.render_html(cursor))
             self._unshown = False
             # The next showing waits five times as long as this one took, which keeps up with the shell as output grows.
             self._show_timer.start(max(50, round((time.perf_counter() - start) * 5000)))

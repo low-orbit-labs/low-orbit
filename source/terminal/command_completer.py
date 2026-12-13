@@ -5,7 +5,7 @@ import sys
 import PySide6.QtCore
 import PySide6.QtNetwork
 
-import gui.commands
+import gui.meta_commands
 import shell.process
 import shell.shell
 import terminal.shells
@@ -14,7 +14,7 @@ import terminal.shells
 ARGUMENTS = {"cat": "cat", "editor": "cat", "harness": "cd"}
 
 
-class Completer(PySide6.QtCore.QObject):
+class CommandCompleter(PySide6.QtCore.QObject):
     ghost_changed = PySide6.QtCore.Signal()
     options_changed = PySide6.QtCore.Signal()
     # Asks the input box to show this text, with its cursor at this position.
@@ -25,7 +25,7 @@ class Completer(PySide6.QtCore.QObject):
         self._directory = str(directory)
         self._program = program
         # bash and fish read requests from a pipe; zsh takes them as pastes.
-        self._piped = terminal.shells.of(program).piped
+        self._piped = terminal.shells.get_kind(program).piped
         self._requests = None
         # On Windows bash can't be passed a pipe, so it connects to this server for requests. It answers there too,
         # because a console redraws what it prints. Only the bash that was started knows the token.
@@ -48,19 +48,19 @@ class Completer(PySide6.QtCore.QObject):
         self._number = 0
         self._next = None
         self._sent = None
-        self._start()
+        self._start_shell()
         self._pause = PySide6.QtCore.QTimer(self, singleShot=True, interval=50)
         self._pause.timeout.connect(lambda: self._ask("typing", self._text))
         self._timeout = PySide6.QtCore.QTimer(self, singleShot=True, interval=3000)
         self._timeout.timeout.connect(self._interrupt)
 
-    def _start(self):
+    def _start_shell(self):
         self._ready = False
         self._unread = b""
         # The integration sources the completion script after the user's startup files. Typed in, it would go into
         # their history.
-        command, environment = shell.shell.startup(self._program)
-        environment["LOW_ORBIT_COMPLETION"] = str(terminal.shells.completion(self._program))
+        command, environment = shell.shell.build_startup(self._program)
+        environment["LOW_ORBIT_COMPLETION"] = str(terminal.shells.get_completion(self._program))
         passed = ()
         if self._piped and sys.platform == "win32":
             self._server = PySide6.QtNetwork.QTcpServer(self)
@@ -84,7 +84,7 @@ class Completer(PySide6.QtCore.QObject):
         self._notifier = PySide6.QtCore.QSocketNotifier(
             self._process.fd, PySide6.QtCore.QSocketNotifier.Type.Read, self
         )
-        self._notifier.activated.connect(self._read)
+        self._notifier.activated.connect(self._read_output)
 
     @PySide6.QtCore.Property(str, notify=ghost_changed)
     def ghost(self):
@@ -107,7 +107,7 @@ class Completer(PySide6.QtCore.QObject):
         self._typed = None
 
     @PySide6.QtCore.Slot(str, int)
-    def changed(self, text, cursor):
+    def on_input_changed(self, text, cursor):
         if (text, cursor) == (self._text, self._cursor):
             return
         self._text, self._cursor = text, cursor
@@ -117,12 +117,12 @@ class Completer(PySide6.QtCore.QObject):
         if text != self._typed:
             self._typed = None
             self._show_ghost("", None)
-            if self._completes(text, cursor) and cursor == len(text) and text.strip():
+            if self._can_complete(text, cursor) and cursor == len(text) and text.strip():
                 self._pause.start()
 
     @PySide6.QtCore.Slot()
-    def tab(self):
-        if not self._completes(self._text, self._cursor):
+    def on_tab_pressed(self):
+        if not self._can_complete(self._text, self._cursor):
             return
         if self._taken is not None and self._typed == self._text and self._cursor == len(self._text):
             self.replace.emit(*self._taken)
@@ -153,8 +153,8 @@ class Completer(PySide6.QtCore.QObject):
 
     # Shell commands are completed while the completer is enabled. The arguments of the meta-commands in ARGUMENTS
     # always are, and other meta-commands never are.
-    def _completes(self, text, cursor):
-        span = gui.commands.name_span(text)
+    def _can_complete(self, text, cursor):
+        span = gui.meta_commands.find_name_span(text)
         if span is None:
             return self._enabled
         return text[span[0] + 1 : span[1]] in ARGUMENTS and cursor > span[1]
@@ -175,15 +175,15 @@ class Completer(PySide6.QtCore.QObject):
         # Only the newest request waits: what was typed since makes older ones moot.
         self._number += 1
         self._next = (self._number, kind, before, after, pick)
-        self._send()
+        self._send_request()
 
-    def _send(self):
+    def _send_request(self):
         if not self._ready or self._sent is not None or self._next is None:
             return
         self._sent, self._next = self._next, None
         number, _, before, after, pick = self._sent
         # The shell is asked about a meta-command's argument as its shell command's, like /cat's file as cat's.
-        if (span := gui.commands.name_span(before + after)) is not None:
+        if (span := gui.meta_commands.find_name_span(before + after)) is not None:
             before = before[: span[0]] + ARGUMENTS[before[span[0] + 1 : span[1]]] + before[span[1] :]
         request = f"{number}\n{self._directory}\n{pick}\n{before}"
         if self._connection is not None:
@@ -199,11 +199,11 @@ class Completer(PySide6.QtCore.QObject):
         if self._piped:
             self.close()
             self._notifier.deleteLater()
-            self._start()
+            self._start_shell()
         else:
             self._process.write(b"\x03")
         self._sent = None
-        self._send()
+        self._send_request()
 
     # Only the first to connect is heard, and only once it gives the token.
     def _connect(self):
@@ -212,7 +212,7 @@ class Completer(PySide6.QtCore.QObject):
         self._connection = connection
         connection.readyRead.connect(lambda: self._take(bytes(connection.readAll().data())))
 
-    def _read(self):
+    def _read_output(self):
         try:
             data = self._process.read(65536)
         except EOFError:
@@ -223,7 +223,7 @@ class Completer(PySide6.QtCore.QObject):
 
     def _take(self, data):
         def handle(answer):
-            def options_of(matches):
+            def parse_options(matches):
                 options = {}
                 for match in matches:
                     word, _, shown = match.partition("\x1f")
@@ -238,7 +238,7 @@ class Completer(PySide6.QtCore.QObject):
                     self.close()
                     return
                 self._ready = True
-                self._send()
+                self._send_request()
                 return
             head, *matches = answer.split("\x1e")
             number, left, right = (head.split("\x1f") + ["", ""])[:3]
@@ -248,11 +248,11 @@ class Completer(PySide6.QtCore.QObject):
             _, kind, before, after, _ = self._sent
             self._sent = None
             # The argument was completed as its shell command's, so the meta-command's name goes back in.
-            if (span := gui.commands.name_span(before + after)) is not None:
+            if (span := gui.meta_commands.find_name_span(before + after)) is not None:
                 name = before[span[0] : span[1]]
                 left = left[: span[0]] + name + left[span[0] + len(ARGUMENTS[name[1:]]) :]
             self._timeout.stop()
-            options = options_of(matches)
+            options = parse_options(matches)
             completed = left + right
             unchanged = self._text == before + after and self._cursor == len(before)
             if kind == "typing" and unchanged:
@@ -270,7 +270,7 @@ class Completer(PySide6.QtCore.QObject):
             elif kind == "pick" and self._text == self._listed_text:
                 self._list([], None)
                 self.replace.emit(completed + after, len(left))
-            self._send()
+            self._send_request()
 
         data = self._unread + data
         # Answers come between \x02 and \x03, maybe over several reads; anything else is zsh drawing its line.

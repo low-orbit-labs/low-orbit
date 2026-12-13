@@ -15,12 +15,12 @@ import ai.llm
 # Asks one of Google's models and returns the answer's text. Calls are sent back without ids, since Google doesn't
 # always give them.
 def ask(request, reply):
-    def content(message):
+    def build_content(message):
         text, files = ai.backends.exchange.split(message)
         parts = [{"inline_data": {"mime_type": file["type"], "data": file["data"]}} for file in files]
         return [*parts, {"text": text}] if text else parts
 
-    def conversation():
+    def build_conversation():
         sent = []
         for number, message in enumerate(request.messages):
             role = message["role"]
@@ -30,7 +30,7 @@ def ask(request, reply):
             # Tool results are sent as a user's turn, so a user's message right after them, like one sent while the
             # tools ran, joins that turn.
             if role == "user" and number and request.messages[number - 1]["role"] == "tool":
-                sent[-1]["parts"] += content(message)
+                sent[-1]["parts"] += build_content(message)
             elif role == "tool":
                 parts = [
                     {
@@ -55,7 +55,7 @@ def ask(request, reply):
                 parts += [{"function_call": {"name": call["name"], "args": call["arguments"] or {}}} for call in asked]
                 sent.append({"role": "model", "parts": parts})
             else:
-                sent.append({"role": "model" if role == "assistant" else "user", "parts": content(message)})
+                sent.append({"role": "model" if role == "assistant" else "user", "parts": build_content(message)})
         return sent
 
     config = {"system_instruction": request.instructions}
@@ -75,7 +75,9 @@ def ask(request, reply):
     sources = {}
     usage = None
     parts = []
-    stream = request.client.models.generate_content_stream(model=request.model, contents=conversation(), config=config)
+    stream = request.client.models.generate_content_stream(
+        model=request.model, contents=build_conversation(), config=config
+    )
     with contextlib.closing(stream):
         for chunk in stream:
             if request.stopped():
@@ -120,19 +122,19 @@ def ask(request, reply):
             for part in parts
             if part.function_call
         )
-    return reply.cited(sources)
+    return reply.cite(sources)
 
 
 # Google's API doesn't say which levels a model takes, so "default" sends none.
 EFFORTS = ["default", "minimal", "low", "medium", "high", "xhigh"]
 
 
-def client(key, url):
+def make_client(key, url):
     # Its timeout is in milliseconds.
     return google.genai.Client(api_key=key, vertexai=False, http_options={"timeout": 60_000})
 
 
-def models(client):
+def list_models(client):
     # Google also lists models for images, speech, music, video and embeddings, and pinned copies of others. Gemma
     # models take no instructions, which every question is sent with.
     unusable = re.compile(r"image|veo|lyria|tts|audio|live|embed|aqa|robotics|computer-use|gemma|-\d{3}$")

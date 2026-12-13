@@ -29,7 +29,7 @@ PageSection {
             onActivated: currentValue === null ? dialog.open() : DiffApps.set_diff_app(currentValue)
 
             // Picking Other… moved the box off the program that's set, so this binds it to that program again.
-            function follow() {
+            function followSetting() {
                 currentIndex = Qt.binding(() => options.findIndex(option => option.id === DiffApps.diff_app));
             }
         }
@@ -38,10 +38,10 @@ PageSection {
             id: dialog
             title: "Pick the diff app's program"
             onAccepted: {
-                DiffApps.set_diff_app(DiffApps.path(selectedFile));
-                box.follow();
+                DiffApps.set_diff_app(DiffApps.get_path(selectedFile));
+                box.followSetting();
             }
-            onRejected: box.follow()
+            onRejected: box.followSetting()
         }
     }
 }

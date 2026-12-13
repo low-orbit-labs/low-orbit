@@ -6,12 +6,12 @@ import fakes
 import PySide6.QtCore
 import pytest
 
-import harness.files
+import harness.harness_tab
 import harness.hosts
 import harness.prompts
 import harness.sandbox
-import harness.session
-import harness.sessions
+import harness.saved_sessions
+import harness.workspace_files
 import shell.ssh
 
 # Stands in for ssh. It runs the remote command with sh, in a home folder of its own and without this machine's zsh
@@ -46,14 +46,14 @@ def host(tmp_path, monkeypatch):
     monkeypatch.setenv("PATH", f"{folder}:{os.environ['PATH']}")
     monkeypatch.setenv("FAKE_HOME", str(home))
     monkeypatch.setattr(shell.ssh, "SOCKETS", tmp_path / "sockets")
-    return shell.ssh.Host(["-p", "2222", "me@box"])
+    return shell.ssh.SshHost(["-p", "2222", "me@box"])
 
 
 def test_targets_name_a_folder_and_how_to_reach_it():
-    target = shell.ssh.target(["-p", "2222", "me@box"], "/home/me/my project")
+    target = shell.ssh.make_target(["-p", "2222", "me@box"], "/home/me/my project")
     passed = PySide6.QtCore.QUrl(target).toString(PySide6.QtCore.QUrl.ComponentFormattingOption.FullyEncoded)
-    assert shell.ssh.parse(passed) == (["-p", "2222", "me@box"], pathlib.PurePosixPath("/home/me/my project"))
-    assert shell.ssh.parse("/home/me") is None
+    assert shell.ssh.parse_target(passed) == (["-p", "2222", "me@box"], pathlib.PurePosixPath("/home/me/my project"))
+    assert shell.ssh.parse_target("/home/me") is None
 
 
 def test_the_file_tools_work_on_the_host(tmp_path, host):
@@ -66,23 +66,23 @@ def test_the_file_tools_work_on_the_host(tmp_path, host):
     (workspace / "out").symlink_to(tmp_path)
     real = host.connect(workspace)
     assert real == pathlib.PurePosixPath(workspace.resolve())
-    files = harness.files.RemoteFiles(harness.sandbox.remote(real, host.home), host)
+    files = harness.workspace_files.RemoteFiles(harness.sandbox.make_remote_policy(real, host.home), host)
 
     files.write("a/b.txt", "hi")
     assert (workspace / "a" / "b.txt").read_text() == "hi"
-    assert files.text("a/b.txt") == "hi"
-    assert files.kind("a") == ("folder", 0) and files.kind("a/b.txt") == ("file", 2)
+    assert files.read_text("a/b.txt") == "hi"
+    assert files.get_kind("a") == ("folder", 0) and files.get_kind("a/b.txt") == ("file", 2)
     files.write("data.bin", b"\0\1\2")
-    assert files.data("data.bin") == b"\0\1\2"
-    assert files.data("missing.txt") is None
-    with pytest.raises(harness.files.Missing):
-        files.kind("missing.txt")
-    local = harness.files.Files(harness.sandbox.policy(workspace))
+    assert files.read_data("data.bin") == b"\0\1\2"
+    assert files.read_data("missing.txt") is None
+    with pytest.raises(harness.workspace_files.Missing):
+        files.get_kind("missing.txt")
+    local = harness.workspace_files.WorkspaceFiles(harness.sandbox.make_policy(workspace))
     assert list(files.walk()) == list(local.walk()) == ["data.bin", "a/b.txt"]
     for path, said in (("../outside.txt", "outside"), ("out/outside.txt", "outside"), (".env", "secrets")):
-        with pytest.raises(harness.files.ToolError, match=said):
-            files.text(path)
-    with pytest.raises(harness.files.ToolError, match="read-only"):
+        with pytest.raises(harness.workspace_files.ToolError, match=said):
+            files.read_text(path)
+    with pytest.raises(harness.workspace_files.ToolError, match="read-only"):
         files.write(".git/config", "changed")
     files.delete("a/b.txt")
     assert not (workspace / "a" / "b.txt").exists()
@@ -96,7 +96,7 @@ def test_instructions_come_from_the_host(tmp_path, host):
     (repository / "AGENTS.md").write_text("Use tabs.")
     (workspace / "CLAUDE.md").write_text("Be brief.")
     host.connect(workspace)
-    told = harness.prompts.instructions(pathlib.Path(workspace), host)
+    told = harness.prompts.build_instructions(pathlib.Path(workspace), host)
     assert told.index("Use tabs.") < told.index("Be brief.")
     assert f"Instructions from box:{repository}/AGENTS.md" in told
 
@@ -105,15 +105,15 @@ def test_instructions_come_from_the_host(tmp_path, host):
 # the scripted model, which holds what it was told.
 def work_on(qtbot, workspace, host, command, mode=None):
     answers = [
-        fakes.reply("", fakes.call(1, "run", command=command)),
-        fakes.reply("", fakes.call(2, "read_file", path="where.txt")),
-        fakes.reply("Done."),
+        fakes.make_reply("", fakes.make_call(1, "run", command=command)),
+        fakes.make_reply("", fakes.make_call(2, "read_file", path="where.txt")),
+        fakes.make_reply("Done."),
     ]
-    accounts = fakes.Accounts(answers)
+    accounts = fakes.BackendAccounts(answers)
     settings = fakes.Settings({"harness.permissions": "auto"})
     folder = host.connect(workspace)
-    session = harness.session.Session(
-        harness.sessions.Sessions(),
+    session = harness.harness_tab.HarnessTab(
+        harness.saved_sessions.SavedSessions(),
         folder,
         None,
         settings,
@@ -145,35 +145,35 @@ def test_the_harness_works_on_a_host_that_cant_sandbox(qtbot, places, host, tmp_
 
 
 def test_a_password_is_given_to_ssh_once(host):
-    program, secret = shell.ssh.login(["me@box"], "it's secret")
+    program, secret = shell.ssh.build_login(["me@box"], "it's secret")
     assert "SSH_ASKPASS_REQUIRE=force" in program and "-oNumberOfPasswordPrompts=1" in program
     assert "it's secret" not in " ".join(program) and pathlib.Path(secret).stat().st_mode & 0o777 == 0o600
     askpass = shell.ssh.SOCKETS / "askpass"
     given = subprocess.run([askpass, "Password:"], env={"LOW_ORBIT_PASSWORD": secret}, capture_output=True, check=False)
     assert given.stdout == b"it's secret" and not pathlib.Path(secret).exists()
     # Without a password, ssh never prompts: it logs in with keys or not at all.
-    program, secret = shell.ssh.login(["me@box"])
+    program, secret = shell.ssh.build_login(["me@box"])
     assert secret is None and "-oBatchMode=yes" in program
 
 
 def test_the_login_box_gives_ssh_its_arguments():
-    assert shell.ssh.arguments("me", "box") == ["me@box"]
-    assert shell.ssh.arguments(" ", "box:2222") == ["-p", "2222", "box"]
-    assert shell.ssh.arguments("me", "fe80::1") == ["me@fe80::1"]
+    assert shell.ssh.build_arguments("me", "box") == ["me@box"]
+    assert shell.ssh.build_arguments(" ", "box:2222") == ["-p", "2222", "box"]
+    assert shell.ssh.build_arguments("me", "fe80::1") == ["me@fe80::1"]
     for user, server in [("me", " "), ("me and you", "box")]:
         with pytest.raises(ValueError):
-            shell.ssh.arguments(user, server)
-    assert shell.ssh.shown(["-p", "2222", "box"]) == "box:2222"
+            shell.ssh.build_arguments(user, server)
+    assert shell.ssh.describe_host(["-p", "2222", "box"]) == "box:2222"
 
 
 def test_connections_last_as_long_as_their_logins(host, monkeypatch):
     shell.ssh.remember(["me@box"])
     shell.ssh.remember(["-p", "2222", "me@gone"])
     monkeypatch.setenv("FAKE_ENDED", "me@gone")
-    assert shell.ssh.connections() == [["me@box"]]
+    assert shell.ssh.list_connections() == [["me@box"]]
     # A forgotten connection isn't found again, even once its machine answers.
     monkeypatch.delenv("FAKE_ENDED")
-    assert shell.ssh.connections() == [["me@box"]]
+    assert shell.ssh.list_connections() == [["me@box"]]
 
 
 def test_the_start_page_opens_a_folder_on_a_host(qtbot, tmp_path, host):
@@ -182,6 +182,6 @@ def test_the_start_page_opens_a_folder_on_a_host(qtbot, tmp_path, host):
     with qtbot.waitSignal(hosts.opened, timeout=10000) as opened:
         assert hosts.open("me", "box:2222", "", "project")
     folder = pathlib.PurePosixPath((tmp_path / "home" / "project").resolve())
-    assert shell.ssh.parse(opened.args[0]) == (["-p", "2222", "me@box"], folder)
-    assert hosts.fields(opened.args[0]) == {"user": "me", "server": "box:2222", "folder": str(folder)}
+    assert shell.ssh.parse_target(opened.args[0]) == (["-p", "2222", "me@box"], folder)
+    assert hosts.get_fields(opened.args[0]) == {"user": "me", "server": "box:2222", "folder": str(folder)}
     assert not hosts.open("me", " ", "", "") and hosts.problem == "It needs a server."

@@ -23,7 +23,7 @@ Item {
         id: connections
         onAboutToShow: {
             popups.session.forget_problem();
-            connectionList.rows = popups.session.connections();
+            connectionList.rows = popups.session.list_connections();
         }
         onOpened: connectionList.forceActiveFocus()
         onClosed: if (popups.session.connecting) popups.session.cancel_login()

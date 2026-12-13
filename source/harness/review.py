@@ -8,7 +8,7 @@ import tempfile
 import PySide6.QtCore
 
 import harness.diffs
-import harness.files
+import harness.workspace_files
 
 # The labels on a review's conflict markers: the current file, the file before, and the session's.
 LABELS = ["Current", "Before", "Session"]
@@ -18,7 +18,7 @@ CONFLICT = re.compile(rb"^<<<<<<< ", re.MULTILINE)
 GIT = ["git", "--literal-pathspecs", "-c", "core.fsmonitor=false", "-c", "safe.bareRepository=explicit"]
 
 
-def git(folder, *arguments, given=None):
+def run_git(folder, *arguments, given=None):
     return subprocess.run(
         [*GIT, "-C", str(folder), *arguments],
         input=given,
@@ -29,19 +29,21 @@ def git(folder, *arguments, given=None):
     )
 
 
-# Stages each of paths in folder's index as entries has it, in the form staged returns, and unstages a path that
+# Stages each of paths in folder's index as entries has it, in the form list_staged returns, and unstages a path that
 # entries lacks. Returns whether it could, which it can't while the index is busy.
 def restage(folder, paths, entries):
     removed = b"".join(os.fsencode(path) + b"\0" for path in paths if path not in entries)
     given = b"".join(entries[path] for path in paths if path in entries)
-    done = not removed or git(folder, "update-index", "-z", "--force-remove", "--stdin", given=removed).returncode == 0
-    return done and (not given or git(folder, "update-index", "-z", "--index-info", given=given).returncode == 0)
+    done = (
+        not removed or run_git(folder, "update-index", "-z", "--force-remove", "--stdin", given=removed).returncode == 0
+    )
+    return done and (not given or run_git(folder, "update-index", "-z", "--index-info", given=given).returncode == 0)
 
 
 # What a worktree has staged for each of paths, as {path: git ls-files -s records}, one record ending in NUL per stage.
-def staged(folder, paths):
+def list_staged(folder, paths):
     entries = {}
-    for record in git(folder, "ls-files", "-s", "-z", "--", *paths).stdout.split(b"\0"):
+    for record in run_git(folder, "ls-files", "-s", "-z", "--", *paths).stdout.split(b"\0"):
         if b"\t" in record:
             path = os.fsdecode(record.split(b"\t", 1)[1])
             entries[path] = entries.get(path, b"") + record + b"\0"
@@ -50,7 +52,7 @@ def staged(folder, paths):
 
 # Deletes a review worktree and has its repository forget it.
 def drop(worktree):
-    common = git(worktree, "rev-parse", "--path-format=absolute", "--git-common-dir")
+    common = run_git(worktree, "rev-parse", "--path-format=absolute", "--git-common-dir")
     shutil.rmtree(worktree, ignore_errors=True)
     if common.returncode == 0:
         found = f"--git-dir={os.fsdecode(common.stdout).strip()}"
@@ -64,7 +66,7 @@ def drop(worktree):
 
 
 # Deletes the review worktrees in a session's folder, its subagents' too, when the session is deleted.
-def forget(folder):
+def forget_worktrees(folder):
     for worktree in [*folder.glob("review/*/"), *folder.glob("subagents/*/review/*/")]:
         drop(worktree)
 
@@ -72,7 +74,7 @@ def forget(folder):
 # Merges the change from base to theirs into current. Returns (the result, whether it's clean), with conflict markers
 # where both changed the same lines. A file that one side lacks is merged as an empty one. A file that isn't text can't
 # be merged, so the result is theirs, and not clean.
-def merged(current, base, theirs):
+def merge_contents(current, base, theirs):
     if current == theirs or base == theirs:
         return current, True
     if current == base:
@@ -85,14 +87,14 @@ def merged(current, base, theirs):
             (pathlib.Path(made) / name).write_bytes(side or b"")
             names.append(name)
         labels = [option for label in LABELS for option in ("-L", label)]
-        done = harness.diffs.alone(made, "merge-file", "-p", *labels, *names)
+        done = harness.diffs.run_alone(made, "merge-file", "-p", *labels, *names)
     if done.returncode < 0 or done.returncode > 127:
         return theirs, False
     return done.stdout, done.returncode == 0
 
 
-# Whether a file still has the conflict markers that merged put in.
-def marked(held):
+# Whether a file still has the conflict markers that merge put in.
+def is_marked(held):
     return held is not None and CONFLICT.search(held) is not None
 
 
@@ -134,47 +136,50 @@ class Review(PySide6.QtCore.QObject):
     # isn't staged. The session's changes, as its turns keep them, are then merged in, with conflict markers where both
     # changed the same lines. Returns the worktree's folder, or None if it can't be made. The workspace's files are
     # reached only through files.
-    def make(self, folder, changes, workspace, paths, name, files):
+    def make_worktree(self, folder, changes, workspace, paths, name, files):
         self.close()
-        found = git(workspace, "rev-parse", "--show-toplevel", "--show-prefix")
+        found = run_git(workspace, "rev-parse", "--show-toplevel", "--show-prefix")
         lines = os.fsdecode(found.stdout).split("\n")
         if found.returncode != 0 or len(lines) < 2:
             return None
         root, prefix = pathlib.Path(lines[0]), lines[1]
         given = [prefix + path for path in paths]
         before = {path: change["before"] for path, change in changes.items()}
-        after = {path: harness.diffs.data(change.get("after")) for path, change in changes.items()}
+        after = {path: harness.diffs.get_data(change.get("after")) for path, change in changes.items()}
         for old in folder.glob("*/"):
             drop(old)
-        git(root, "worktree", "prune")
+        run_git(root, "worktree", "prune")
         # The worktree starts from HEAD or, in a repository with no commit yet, from an empty commit on no branch.
-        base = os.fsdecode(git(root, "rev-parse", "--verify", "--quiet", "HEAD^{commit}").stdout).strip()
+        base = os.fsdecode(run_git(root, "rev-parse", "--verify", "--quiet", "HEAD^{commit}").stdout).strip()
         if not base:
-            empty = os.fsdecode(git(root, "hash-object", "-t", "tree", "-w", "--stdin", given=b"").stdout).strip()
+            empty = os.fsdecode(run_git(root, "hash-object", "-t", "tree", "-w", "--stdin", given=b"").stdout).strip()
             identity = ["-c", "user.name=Low-Orbit", "-c", "user.email=low-orbit@localhost"]
-            made = git(root, *identity, "commit-tree", empty, "-m", "Nothing committed yet")
+            made = run_git(root, *identity, "commit-tree", empty, "-m", "Nothing committed yet")
             base = os.fsdecode(made.stdout).strip() if made.returncode == 0 else ""
         worktree = folder / (re.sub(r"[^\w .-]+", "", name).strip() or "Session")
         folder.mkdir(parents=True, exist_ok=True)
-        if not base or git(root, "worktree", "add", "--no-checkout", "--detach", str(worktree), base).returncode != 0:
+        if (
+            not base
+            or run_git(root, "worktree", "add", "--no-checkout", "--detach", str(worktree), base).returncode != 0
+        ):
             return None
         # Its index holds everything in its commit, but only the session's files are in its working tree. The others
         # are marked skip-worktree, so git doesn't look for them.
-        git(worktree, "read-tree", base)
+        run_git(worktree, "read-tree", base)
         kept = {os.fsencode(path) for path in given}
-        listed = git(worktree, "ls-files", "-z").stdout.split(b"\0")
+        listed = run_git(worktree, "ls-files", "-z").stdout.split(b"\0")
         others = b"".join(path + b"\0" for path in listed if path and path not in kept)
-        git(worktree, "update-index", "-z", "--skip-worktree", "--stdin", given=others)
+        run_git(worktree, "update-index", "-z", "--skip-worktree", "--stdin", given=others)
         # The session's files are staged as the repository has them staged.
-        self._repository = staged(root, given)
+        self._repository = list_staged(root, given)
         restage(worktree, given, self._repository)
         self._tools = files
         self._held = {}
         for path, inner in zip(paths, given, strict=True):
-            there = self._theirs(path)
-            current = git(root, "cat-file", "blob", f":0:{inner}")
+            there = self._read_theirs(path)
+            current = run_git(root, "cat-file", "blob", f":0:{inner}")
             current = current.stdout if current.returncode == 0 else there
-            mine, clean = merged(current, harness.diffs.data(before.get(path)), after.get(path))
+            mine, clean = merge_contents(current, harness.diffs.get_data(before.get(path)), after.get(path))
             target = worktree / inner
             if mine is not None:
                 target.parent.mkdir(parents=True, exist_ok=True)
@@ -186,8 +191,8 @@ class Review(PySide6.QtCore.QObject):
             self._held[inner] = (mine, there, mine if clean else after.get(path))
         self._folder, self._root, self._workspace = worktree, root, workspace
         self._files, self._paths = list(paths), given
-        self._staged = staged(worktree, given)
-        self._watcher.addPath(os.fsdecode(git(worktree, "rev-parse", "--absolute-git-dir").stdout.strip()))
+        self._staged = list_staged(worktree, given)
+        self._watcher.addPath(os.fsdecode(run_git(worktree, "rev-parse", "--absolute-git-dir").stdout.strip()))
         self._follower.start()
         return worktree
 
@@ -197,8 +202,8 @@ class Review(PySide6.QtCore.QObject):
     def _stage(self):
         if self._folder is None:
             return
-        now = staged(self._folder, self._paths)
-        theirs = staged(self._root, self._paths)
+        now = list_staged(self._folder, self._paths)
+        theirs = list_staged(self._root, self._paths)
         changed = [
             path
             for path in self._paths
@@ -213,10 +218,10 @@ class Review(PySide6.QtCore.QObject):
             self._staged[path] = self._repository[path] = now.get(path)
 
     # What the workspace's file at path holds, as bytes, or None if it's not there, or can't be read.
-    def _theirs(self, path):
+    def _read_theirs(self, path):
         try:
-            return self._tools.data(path)
-        except harness.files.ToolError:
+            return self._tools.read_data(path)
+        except harness.workspace_files.ToolError:
             return None
 
     # Keeps the worktree's staging in step with the repository's, and its files in step with the workspace's. A change
@@ -228,18 +233,18 @@ class Review(PySide6.QtCore.QObject):
             return
         # A file staged in the repository from outside is staged the same way in the worktree, and recorded as already
         # staged there, so neither side undoes the other's staging.
-        theirs = staged(self._root, self._paths)
+        theirs = list_staged(self._root, self._paths)
         outside = [path for path in self._paths if theirs.get(path) != self._repository.get(path)]
         if outside and restage(self._folder, outside, theirs):
             for path in outside:
                 self._staged[path] = self._repository[path] = theirs.get(path)
         for path, inner in zip(self._files, self._paths, strict=True):
             mine = self._folder / inner
-            here, there = read(mine), self._theirs(path)
+            here, there = read(mine), self._read_theirs(path)
             held_here, held_there, carried = self._held[inner]
             try:
                 if there != held_there:
-                    result, clean = merged(here, held_there, there)
+                    result, clean = merge_contents(here, held_there, there)
                     if clean and result != here:
                         if result is None:
                             mine.unlink(missing_ok=True)
@@ -247,9 +252,9 @@ class Review(PySide6.QtCore.QObject):
                             mine.parent.mkdir(parents=True, exist_ok=True)
                             mine.write_bytes(result)
                         here = result
-                    carried = here if clean and not marked(here) else carried
-                elif here != held_here and not marked(here):
-                    result, clean = merged(there, carried, here)
+                    carried = here if clean and not is_marked(here) else carried
+                elif here != held_here and not is_marked(here):
+                    result, clean = merge_contents(there, carried, here)
                     if clean and result != there:
                         if result is None:
                             self._tools.delete(path)
@@ -257,7 +262,7 @@ class Review(PySide6.QtCore.QObject):
                             self._tools.write(path, result)
                         there = result
                     carried = here
-            except OSError, harness.files.ToolError:
+            except OSError, harness.workspace_files.ToolError:
                 continue
             self._held[inner] = (here, there, carried)
 

@@ -34,7 +34,7 @@ FIELDS = (
 )
 
 
-def block(command="", output="", status=0, **fields):
+def make_block(command="", output="", status=0, **fields):
     empty = {field: "" for field in FIELDS} | {"command_actions": [], "output_actions": [], "attachments": []}
     return empty | {"command": command, "output": output, "status": status} | fields
 
@@ -43,7 +43,7 @@ def block(command="", output="", status=0, **fields):
 # that came between two of the user's messages. start() returns the row of the first message waiting to be sent,
 # which every other block comes before. printed(step) returns what the step's command has printed so far, or None if
 # that isn't known.
-class View(PySide6.QtCore.QObject):
+class ConversationView(PySide6.QtCore.QObject):
     def __init__(self, conversation, files, theme, fonts, start, printed, parent=None):
         super().__init__(parent)
         self._conversation = conversation
@@ -81,8 +81,8 @@ class View(PySide6.QtCore.QObject):
         self.blocks.insert(row, entry)
         return row
 
-    def notice(self, text):
-        self.add(block(output=gui.response_blocks.notice(text), status=1))
+    def show_notice(self, text):
+        self.add(make_block(output=gui.response_blocks.format_notice(text), status=1))
 
     # Shows the conversation from its start, as when a session is opened. Covered is how many turns are compacted.
     def open(self, covered):
@@ -94,38 +94,38 @@ class View(PySide6.QtCore.QObject):
         for turn in self._conversation.turns:
             self.rows.append(self.blocks.rowCount())
             # A note's turn has no message block: its row is its reply.
-            if turn.get("note"):
-                self.blocks.append(block())
+            if turn.note:
+                self.blocks.append(make_block())
                 reply = self.rows[-1]
             else:
-                chips = ai.attachments.chips([*turn["attached"], *turn["included"]])
-                status = 1 if turn["error"] else 0
-                self.blocks.append(block(turn["message"], status=status, duration=turn["duration"], attachments=chips))
+                chips = ai.attachments.make_chips([*turn.attached, *turn.included])
+                status = 1 if turn.error else 0
+                self.blocks.append(make_block(turn.message, status=status, duration=turn.duration, attachments=chips))
                 self.blocks.update(self.rows[-1], "command_actions", MESSAGE_BUTTONS)
                 reply = None
-            for step in turn["steps"]:
+            for step in turn.steps:
                 row = reply
                 if step["kind"] == "message" and step.get("user"):
                     row = self.blocks.rowCount()
-                    chips = ai.attachments.chips([*step["attached"], *step["included"]])
-                    self.blocks.append(block(step["text"], attachments=chips))
+                    chips = ai.attachments.make_chips([*step["attached"], *step["included"]])
+                    self.blocks.append(make_block(step["text"], attachments=chips))
                     reply = None
                 elif step["kind"] == "message":
                     row = None
                 elif reply is None:
                     row = reply = self.blocks.rowCount()
-                    self.blocks.append(block())
+                    self.blocks.append(make_block())
                 self._places[id(step)] = {"step": step, "row": row, "expanded": False}
-            for row in {self._places[id(step)]["row"] for step in turn["steps"] if step["kind"] != "message"}:
+            for row in {self._places[id(step)]["row"] for step in turn.steps if step["kind"] != "message"}:
                 self._show_reply(row)
-            if turn["error"]:
-                self.blocks.append(block(output=html.escape(turn["error"]), status=1))
+            if turn.error:
+                self.blocks.append(make_block(output=html.escape(turn.error), status=1))
         if 0 < covered < len(self.rows):
             self.blocks.update(self.rows[covered], "divider", DIVIDER)
 
     # The agent started on the turn at index, asked at this time, by time.monotonic.
-    def start(self, index, asked):
-        self._forget()
+    def start_turn(self, index, asked):
+        self._forget_places()
         self._asked = asked
         row = self.rows[index]
         self.blocks.update(row, "status", -1)
@@ -139,19 +139,19 @@ class View(PySide6.QtCore.QObject):
         if id(step) in self._places:
             return
         turn = self._conversation.turn
-        before = turn["steps"][: next(index for index, other in enumerate(turn["steps"]) if other is step)]
+        before = turn.steps[: next(index for index, other in enumerate(turn.steps) if other is step)]
         # The user's messages break a reply. The harness's notes don't.
         steps = [other for other in before if other["kind"] != "message" or other.get("user")]
         if steps and steps[-1]["kind"] != "message":
             row = self._places[id(steps[-1])]["row"]
-        elif turn.get("note") and not steps:
+        elif turn.note and not steps:
             row = self.rows[self._conversation.replying]
         else:
-            row = self.add(block())
+            row = self.add(make_block())
         self._places[id(step)] = {"step": step, "row": row, "expanded": False}
 
     # A message given to the agent while it works shows in the block at row, or nowhere if row is None.
-    def sent(self, step, row):
+    def place_message(self, step, row):
         self._places[id(step)] = {"step": step, "row": row, "expanded": False}
 
     # Shows a step as it is now, if it still has a place.
@@ -168,23 +168,23 @@ class View(PySide6.QtCore.QObject):
             self._show_unshown()
 
     # The call with the id key that shows in the block at row, or None.
-    def call_at(self, row, key):
+    def find_call(self, row, key):
         steps = [place["step"] for place in self._places.values() if place["row"] == row]
         return next((step for step in steps if step["kind"] == "call" and step["id"] == key), None)
 
     # The call waiting to be allowed in the block at row, if one is.
-    def asking(self, row):
+    def find_asking(self, row):
         steps = [place["step"] for place in self._places.values() if place["row"] == row]
         return next((step for step in steps if step["kind"] == "call" and step["state"] == "asking"), None)
 
     # Shows a call's details, or hides them.
-    def toggle(self, step):
+    def toggle_details(self, step):
         place = self._places[id(step)]
         place["expanded"] = not place["expanded"]
         self._show_reply(place["row"])
 
     # The turn at index ended. Its block shows how, and the replies that hold the given steps are shown again.
-    def end(self, index, steps):
+    def end_turn(self, index, steps):
         self._clock_timer.stop()
         self._show_timer.stop()
         self._unshown = {}
@@ -193,17 +193,17 @@ class View(PySide6.QtCore.QObject):
         turn = self._conversation.turns[index]
         row = self.rows[index]
         # A note's turn row is its reply, which an error mustn't color red.
-        if turn.get("note"):
+        if turn.note:
             self.blocks.update(row, "status", 0)
         else:
-            self.blocks.update(row, "status", 1 if turn["error"] else 0)
-            self.blocks.update(row, "duration", turn["duration"])
+            self.blocks.update(row, "status", 1 if turn.error else 0)
+            self.blocks.update(row, "duration", turn.duration)
             self.blocks.update(row, "command_actions", MESSAGE_BUTTONS)
-        if turn["error"]:
-            self.add(block(output=html.escape(turn["error"]), status=1))
+        if turn.error:
+            self.add(make_block(output=html.escape(turn.error), status=1))
 
     # The turn at index is asked again, with this message and these chips. The blocks after its own are removed.
-    def retry(self, index, message, chips):
+    def retry_turn(self, index, message, chips):
         row = self.rows[index]
         self.blocks.keep(range(row + 1))
         self.blocks.update(row, "command", message)
@@ -211,18 +211,18 @@ class View(PySide6.QtCore.QObject):
 
     # Keeps only the first count turns, as the conversation now has, with the blocks that came before the next turn's,
     # like a notice.
-    def drop(self, count):
+    def drop_turns(self, count):
         if count < len(self.rows):
             if self._divider_row is not None and self._divider_row >= self.rows[count]:
                 self._divider_row = None
             self.blocks.keep(range(self.rows[count]))
             del self.rows[count:]
-        self._forget()
+        self._forget_places()
 
     # The turns up to count are being compacted. If a /compact asked for it, a block of its own says so. Otherwise the
     # message that waits for it does.
-    def compacting(self, count, asked):
-        self._compact_row = self.add(block(status=-1, divider=COMPACTING)) if asked else None
+    def show_compacting(self, count, asked):
+        self._compact_row = self.add(make_block(status=-1, divider=COMPACTING)) if asked else None
         if not asked and count < len(self.rows):
             self.blocks.update(self.rows[count], "divider", COMPACTING)
 
@@ -246,7 +246,7 @@ class View(PySide6.QtCore.QObject):
         elif status:
             if count < len(self.rows):
                 self.blocks.update(self.rows[count], "divider", "")
-            self.notice(text)
+            self.show_notice(text)
 
     # The summary that covered this many turns no longer stands, so nothing shows the divider.
     def forget_summary(self, covered):
@@ -257,8 +257,8 @@ class View(PySide6.QtCore.QObject):
         self._divider_row = None
 
     # Forgets the places of the steps the conversation no longer has.
-    def _forget(self):
-        kept = {id(step) for turn in self._conversation.turns for step in turn["steps"]}
+    def _forget_places(self):
+        kept = {id(step) for turn in self._conversation.turns for step in turn.steps}
         self._places = {key: place for key, place in self._places.items() if key in kept}
 
     # Shows the changed steps that are visible: a reply's text as it comes, and what a command prints while its details
@@ -277,7 +277,7 @@ class View(PySide6.QtCore.QObject):
 
     def _show_duration(self):
         if self._conversation.replying is not None:
-            took = gui.response_blocks.duration(time.monotonic() - self._asked)
+            took = gui.response_blocks.format_duration(time.monotonic() - self._asked)
             self.blocks.update(self.rows[self._conversation.replying], "duration", took)
 
     # Shows the reply block at row as it is now: the text of its steps, with its calls as lines among the text, and the
@@ -289,7 +289,7 @@ class View(PySide6.QtCore.QObject):
             (
                 turn
                 for turn in self._conversation.turns
-                if places and any(step is places[0]["step"] for step in turn["steps"])
+                if places and any(step is places[0]["step"] for step in turn.steps)
             ),
             None,
         )
@@ -321,11 +321,13 @@ class View(PySide6.QtCore.QObject):
                 place["preview"] = harness.tools.preview(self._files, step["name"], step["arguments"] or {})
             printed, preview = self._printed(step), place.get("preview")
             shown = place["expanded"] or step["state"] == "asking"
-            line, style, href = harness.transcript.line(step, harness.subagents.SUBAGENTS, printed, preview, shown)
+            line, style, href = harness.transcript.build_line(
+                step, harness.subagents.SUBAGENTS, printed, preview, shown
+            )
             lines.append({"line": line, "style": style, "href": href, "at": len(markdown)})
             if shown:
-                markdown += harness.transcript.details(step, printed, preview)
-        last = turn["truncated"] and self._conversation.replying is None and turn["steps"][-1] is places[-1]["step"]
+                markdown += harness.transcript.build_details(step, printed, preview)
+        last = turn.truncated and self._conversation.replying is None and turn.steps[-1] is places[-1]["step"]
         output = (
             gui.markdown.render(markdown, self._theme, self._fonts, lines, searching, last) if lines or markdown else ""
         )

@@ -54,7 +54,7 @@ PageView {
             Button {
                 id: speechPick
                 Layout.preferredWidth: 260
-                text: Speech.summary
+                text: InputSpeech.summary
                 onClicked: speechPicker.openAbove(speechPick)
             }
         }

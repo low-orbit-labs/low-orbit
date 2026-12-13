@@ -5,16 +5,16 @@ import PySide6.QtCore
 import PySide6.QtGui
 import PySide6.QtQml
 
-import ai.backendaccounts
-import ai.backendchoice
+import ai.backend_accounts
+import ai.backend_choice
 import ai.backends.router
-import ai.inputspeech
+import ai.input_speech
 import gui.clipboard
-import gui.code
-import gui.commands
+import gui.code_blocks
 import gui.editing
-import gui.font
+import gui.fonts
 import gui.keybindings
+import gui.meta_commands
 import gui.qml
 import gui.search
 import gui.settings
@@ -54,26 +54,30 @@ class App:
 
         self.theme = gui.theme.Theme(self.settings, app)
         PySide6.QtQml.qmlRegisterSingletonInstance(gui.theme.Theme, "gui", 1, 0, "Theme", self.theme)
-        self.fonts = gui.font.Fonts(self.settings, app)
-        PySide6.QtQml.qmlRegisterSingletonInstance(gui.font.Fonts, "gui", 1, 0, "Fonts", self.fonts)
+        self.fonts = gui.fonts.Fonts(self.settings, app)
+        PySide6.QtQml.qmlRegisterSingletonInstance(gui.fonts.Fonts, "gui", 1, 0, "Fonts", self.fonts)
         self._editing = gui.editing.Editing(app)
         PySide6.QtQml.qmlRegisterSingletonInstance(gui.editing.Editing, "gui", 1, 0, "Editing", self._editing)
-        self.accounts = ai.backendaccounts.Accounts(self.settings, app_id, assistant, app)
-        PySide6.QtQml.qmlRegisterSingletonInstance(ai.backendaccounts.Accounts, "gui", 1, 0, "AI", self.accounts)
+        self.accounts = ai.backend_accounts.BackendAccounts(self.settings, app_id, assistant, app)
+        PySide6.QtQml.qmlRegisterSingletonInstance(
+            ai.backend_accounts.BackendAccounts, "gui", 1, 0, "AI", self.accounts
+        )
         self._clipboard = gui.clipboard.Clipboard(app)
         PySide6.QtQml.qmlRegisterSingletonInstance(gui.clipboard.Clipboard, "gui", 1, 0, "Clipboard", self._clipboard)
-        self._glyphs = gui.font.Glyphs(app)
-        PySide6.QtQml.qmlRegisterSingletonInstance(gui.font.Glyphs, "gui", 1, 0, "Glyphs", self._glyphs)
+        self._glyphs = gui.fonts.Glyphs(app)
+        PySide6.QtQml.qmlRegisterSingletonInstance(gui.fonts.Glyphs, "gui", 1, 0, "Glyphs", self._glyphs)
         self._sounds = gui.sounds.Sounds(self.settings, app)
         PySide6.QtQml.qmlRegisterSingletonInstance(gui.sounds.Sounds, "gui", 1, 0, "Sounds", self._sounds)
-        self._speech = ai.inputspeech.Speech(self.settings, self.accounts, app)
-        PySide6.QtQml.qmlRegisterSingletonInstance(ai.inputspeech.Speech, "gui", 1, 0, "Speech", self._speech)
+        self._speech = ai.input_speech.InputSpeech(self.settings, self.accounts, app)
+        PySide6.QtQml.qmlRegisterSingletonInstance(
+            ai.input_speech.InputSpeech, "gui", 1, 0, "InputSpeech", self._speech
+        )
         self._voice = gui.voice.Voice(self._speech, app)
         PySide6.QtQml.qmlRegisterSingletonInstance(gui.voice.Voice, "gui", 1, 0, "Voice", self._voice)
         PySide6.QtQml.qmlRegisterType(gui.search.Search, "gui", 1, 0, "Search")
-        PySide6.QtQml.qmlRegisterType(gui.search.Highlighter, "gui", 1, 0, "SearchHighlighter")
-        PySide6.QtQml.qmlRegisterType(gui.code.CodeBlocks, "gui", 1, 0, "CodeBlocks")
-        PySide6.QtQml.qmlRegisterType(gui.commands.Completion, "gui", 1, 0, "CommandCompletion")
+        PySide6.QtQml.qmlRegisterType(gui.search.SearchHighlighter, "gui", 1, 0, "SearchHighlighter")
+        PySide6.QtQml.qmlRegisterType(gui.code_blocks.CodeBlocks, "gui", 1, 0, "CodeBlocks")
+        PySide6.QtQml.qmlRegisterType(gui.meta_commands.MetaCommandCompletion, "gui", 1, 0, "MetaCommandCompletion")
         # The tabs, once run has opened them. They outlast the window, so what was open as the app quit can still be
         # read after run returns.
         self.tabs = None
@@ -83,12 +87,12 @@ class App:
     # those that open or close a status bar popup, as {action: (label, default keys, popup)}. command_keys gives
     # meta-commands default keys, as {name: keys}.
     def run(self, new_session, commands=None, targets=(), tab_keys=None, popup_keys=None, command_keys=None):
-        gui.commands.COMMANDS.update(commands or {})
+        gui.meta_commands.COMMANDS.update(commands or {})
         # Every meta-command can be bound to keys except /close, which the Close tab keybinding covers.
         command_keys = command_keys or {}
         bound = {
             f"commands.{name}": (f"/{name}", command_keys.get(name, ""))
-            for name in gui.commands.COMMANDS
+            for name in gui.meta_commands.COMMANDS
             if name != "close"
         }
         tab_keys = tab_keys or {}
@@ -98,8 +102,10 @@ class App:
         PySide6.QtQml.qmlRegisterSingletonInstance(gui.keybindings.Keybindings, "gui", 1, 0, "Keybindings", keybindings)
 
         self.tabs = gui.tabs.Tabs(new_session, targets, self._sounds)
-        commands = gui.commands.Commands(self.tabs, self._sounds, self._app)
-        PySide6.QtQml.qmlRegisterSingletonInstance(gui.commands.Commands, "gui", 1, 0, "Commands", commands)
+        commands = gui.meta_commands.MetaCommands(self.tabs, self._sounds, self._app)
+        PySide6.QtQml.qmlRegisterSingletonInstance(
+            gui.meta_commands.MetaCommands, "gui", 1, 0, "MetaCommands", commands
+        )
 
         engine = PySide6.QtQml.QQmlApplicationEngine()
         engine.addImportPath(gui.qml.IMPORT_PATH)

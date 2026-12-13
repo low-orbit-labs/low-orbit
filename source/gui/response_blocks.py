@@ -3,7 +3,7 @@ import html
 import PySide6.QtCore
 
 
-def duration(seconds):
+def format_duration(seconds):
     if round(seconds, 1) < 10:
         return f"{seconds:.1f}".removesuffix(".0") + "s"
     if round(seconds) < 60:
@@ -16,7 +16,7 @@ def duration(seconds):
 
 
 # A notice as rich text that keeps its line breaks and spacing.
-def notice(text):
+def format_notice(text):
     lines = "<br>".join(html.escape(line) for line in text.split("\n"))
     return f'<div style="white-space: pre-wrap">{lines}</div>'
 

@@ -27,13 +27,13 @@ class AttachmentError(Exception):
 
 
 # Codicons' file-media, file-pdf and file.
-def icon(kind):
+def get_icon(kind):
     return "" if kind.startswith("image/") else "" if kind == "application/pdf" else ""
 
 
 # Returns the MIME type and data to send. An image may be scaled down or re-encoded. Raises AttachmentError for a file
 # that can't be attached.
-def prepare(name, data):
+def prepare_file(name, data):
     if data.startswith(b"%PDF-"):
         if len(data) > PDF_LIMIT:
             raise AttachmentError(f"{name} is too big to attach: PDFs can be up to 30 MB.")
@@ -79,14 +79,14 @@ def prepare(name, data):
     return "text/plain", text.encode()
 
 
-# Attachments as chips for a block or the input, each {name, icon}.
-def chips(items):
-    return [{"name": item["name"], "icon": icon(item["type"])} for item in items]
+# Attachments as chips for a block or the input, each {name, icon}. Each attachment has a name and a type.
+def make_chips(items):
+    return [{"name": item.name, "icon": get_icon(item.type)} for item in items]
 
 
 # The attachments for the next message, which a tab shows and changes. keep(name, type, data) returns each one as its
 # conversation stores it.
-class Pending(PySide6.QtCore.QObject):
+class PendingAttachments(PySide6.QtCore.QObject):
     changed = PySide6.QtCore.Signal()
     # Why something couldn't be attached.
     failed = PySide6.QtCore.Signal(str)
@@ -98,10 +98,10 @@ class Pending(PySide6.QtCore.QObject):
 
     @PySide6.QtCore.Property(list, notify=changed)
     def chips(self):
-        return chips(self.items)
+        return make_chips(self.items)
 
     def add(self, name, data):
-        kind, data = prepare(name, data)
+        kind, data = prepare_file(name, data)
         self.items.append(self._keep(name, kind, data))
         self.changed.emit()
 

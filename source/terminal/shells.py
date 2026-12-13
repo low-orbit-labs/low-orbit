@@ -5,7 +5,7 @@ import shell.shell
 
 # Each shell the terminal can run. listing is the command that lists its aliases, functions, builtins and commands, for
 # coloring. piped is whether its completion script reads requests from a pipe, not as pastes. fish is whether it has
-# fish's syntax. Its completion script is completions/completion.<name>, and shell.shell.startup starts the shell.
+# fish's syntax. Its completion script is completions/completion.<name>, and shell.shell.build_startup starts the shell.
 Kind = collections.namedtuple("Kind", ("listing", "piped", "fish"))
 KINDS = {
     "zsh": Kind("print -rl -- ${(k)aliases} ${(k)functions} ${(k)builtins} ${(k)commands}", False, False),
@@ -19,10 +19,10 @@ KINDS = {
 }
 
 
-def of(program):
-    return KINDS[shell.shell.kind(program)]
+def get_kind(program):
+    return KINDS[shell.shell.get_kind(program)]
 
 
-def completion(program):
-    name = shell.shell.kind(program)
+def get_completion(program):
+    name = shell.shell.get_kind(program)
     return pathlib.Path(__file__).parent / "completions" / f"completion.{name}"

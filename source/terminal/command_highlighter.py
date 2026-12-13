@@ -7,11 +7,11 @@ import sys
 import PySide6.QtCore
 import PySide6.QtGui
 
-import gui.commands
+import gui.meta_commands
 import terminal.shells
 
 
-def _style(color=None, bold=False, underline=False):
+def _make_style(color=None, bold=False, underline=False):
     style = PySide6.QtGui.QTextCharFormat()
     if color:
         style.setForeground(PySide6.QtGui.QColor(color))
@@ -33,27 +33,27 @@ CYAN = "#22d3ee"
 GREY = "#6b7280"
 
 STYLES = {
-    "unknown-token": _style(RED, bold=True),
-    "reserved-word": _style(YELLOW),
-    "precommand": _style(GREEN, underline=True),
-    "arg0": _style(GREEN),
-    "path": _style(underline=True),
-    "globbing": _style(BLUE),
-    "history-expansion": _style(BLUE),
-    "delimiter": _style(MAGENTA),  # Of `$(…)`, `<(…)`, `>(…)` and backticks.
-    "quoted": _style(YELLOW),  # '…', "…" and $'…'.
-    "dollar-double-quoted": _style(CYAN),  # `$name` and `${…}` inside "…".
-    "back-double-quoted": _style(CYAN),  # `\"` and the like inside "…".
-    "redirection": _style(YELLOW),
-    "comment": _style(GREY, bold=True),
+    "unknown-token": _make_style(RED, bold=True),
+    "reserved-word": _make_style(YELLOW),
+    "precommand": _make_style(GREEN, underline=True),
+    "arg0": _make_style(GREEN),
+    "path": _make_style(underline=True),
+    "globbing": _make_style(BLUE),
+    "history-expansion": _make_style(BLUE),
+    "delimiter": _make_style(MAGENTA),  # Of `$(…)`, `<(…)`, `>(…)` and backticks.
+    "quoted": _make_style(YELLOW),  # '…', "…" and $'…'.
+    "dollar-double-quoted": _make_style(CYAN),  # `$name` and `${…}` inside "…".
+    "back-double-quoted": _make_style(CYAN),  # `\"` and the like inside "…".
+    "redirection": _make_style(YELLOW),
+    "comment": _make_style(GREY, bold=True),
 }
 
 HISTORY = re.compile(r"!(?:[!$^*]|-?\d+)")
 
 
-def spans(text, command_style, is_path, fish):
+def find_spans(text, command_style, is_path, fish):
     scanner = _Scanner(text, command_style, is_path, fish)
-    scanner.commands(0, None)
+    scanner.scan_commands(0, None)
     return scanner.spans
 
 
@@ -70,8 +70,8 @@ class _Scanner:
         if start < end:
             self.spans.append((start, end, style))
 
-    def commands(self, i, closer):
-        def takes_argument(option, letters):
+    def scan_commands(self, i, closer):
+        def has_argument(option, letters):
             if option.startswith("--"):
                 return False
             for index, letter in enumerate(option[1:], 1):
@@ -114,7 +114,7 @@ class _Scanner:
                 self.add(i, end, "comment")
                 i = end
             elif c == "(" and command:
-                i = min(self.commands(i + 1, ")") + 1, len(text))
+                i = min(self.scan_commands(i + 1, ")") + 1, len(text))
                 command = False
             elif c == ")":
                 # An unmatched `)`, like the one after a pattern in `case`. A command follows.
@@ -129,7 +129,7 @@ class _Scanner:
                 command, first, options, skip = True, None, None, False
             else:
                 start = i
-                i, plain = self.word(i, closer)
+                i, plain = self.scan_word(i, closer)
                 i = max(i, start + 1)
                 word = text[start:i]
                 if skip or not command:
@@ -142,7 +142,7 @@ class _Scanner:
                         self.add(start, i, "path")
                     skip = False
                 elif options is not None and word.startswith("-"):
-                    skip = takes_argument(word, precommands[options])
+                    skip = has_argument(word, precommands[options])
                 elif assignment.match(word):
                     pass
                 elif word in reserved:
@@ -159,7 +159,7 @@ class _Scanner:
                     command, first, options = False, word, None
         return i
 
-    def word(self, i, closer):
+    def scan_word(self, i, closer):
         text = self.text
         start = i
         plain = True
@@ -167,11 +167,11 @@ class _Scanner:
         while i < len(text):
             c = text[i]
             if i == start and text.startswith(("<(", ">(", "=("), i):
-                i = self.nested(i, 2, ")")
+                i = self.scan_nested(i, 2, ")")
             elif c in " \t\n|&;<>" or (c == ")" and depth == 0) or (c == "`" and closer == "`"):
                 break
             elif c == "(" and self.fish:
-                i = self.nested(i, 1, ")")
+                i = self.scan_nested(i, 1, ")")
             elif c in "()":
                 depth += 1 if c == "(" else -1
                 i += 1
@@ -184,13 +184,13 @@ class _Scanner:
                 self.add(i, end, "quoted")
                 i = end
             elif text.startswith("$'", i) and not self.fish:
-                i = self.dollar_quoted(i)
+                i = self.scan_dollar_quoted(i)
             elif c == '"':
-                i = self.double_quoted(i)
+                i = self.scan_double_quoted(i)
             elif c == "$":
-                i = self.dollar(i, quoted=False)
+                i = self.scan_dollar(i, quoted=False)
             elif c == "`" and not self.fish:
-                i = self.nested(i, 1, "`")
+                i = self.scan_nested(i, 1, "`")
             elif c in "*?":
                 self.add(i, i + 1, "globbing")
                 i += 1
@@ -203,16 +203,16 @@ class _Scanner:
             plain = False
         return min(i, len(text)), plain
 
-    def nested(self, i, width, closer):
+    def scan_nested(self, i, width, closer):
         self.add(i, i + width, "delimiter")
-        i = self.commands(i + width, closer)
+        i = self.scan_commands(i + width, closer)
         if i < len(self.text):
             self.add(i, i + 1, "delimiter")
             i += 1
         return i
 
-    def dollar(self, i, quoted):
-        def matching(text, i, opening, closing):
+    def scan_dollar(self, i, quoted):
+        def find_matching(text, i, opening, closing):
             depth = 0
             for j in range(i, len(text)):
                 if text[j] == opening:
@@ -225,11 +225,11 @@ class _Scanner:
 
         text = self.text
         if text.startswith("$((", i):
-            end = matching(text, i + 1, "(", ")")
+            end = find_matching(text, i + 1, "(", ")")
         elif text.startswith("$(", i):
-            return self.nested(i, 2, ")")
+            return self.scan_nested(i, 2, ")")
         elif text.startswith("${", i):
-            end = matching(text, i + 1, "{", "}")
+            end = find_matching(text, i + 1, "{", "}")
         elif match := re.compile(r"\$(?:[A-Za-z_]\w*|[0-9@*#?$!_-])").match(text, i):
             end = match.end()
         else:
@@ -238,7 +238,7 @@ class _Scanner:
             self.add(i, end, "dollar-double-quoted")
         return end
 
-    def dollar_quoted(self, i):
+    def scan_dollar_quoted(self, i):
         text = self.text
         start = i
         i += 2
@@ -248,7 +248,7 @@ class _Scanner:
         self.add(start, i, "quoted")
         return i
 
-    def double_quoted(self, i):
+    def scan_double_quoted(self, i):
         text = self.text
         start = i
         index = len(self.spans)
@@ -260,9 +260,9 @@ class _Scanner:
                     self.add(i, i + 2, "back-double-quoted")
                 i += 2
             elif c == "$":
-                i = self.dollar(i, quoted=True)
+                i = self.scan_dollar(i, quoted=True)
             elif c == "`":
-                i = self.nested(i, 1, "`")
+                i = self.scan_nested(i, 1, "`")
             elif match := HISTORY.match(text, i):
                 self.add(i, match.end(), "history-expansion")
                 i = match.end()
@@ -274,20 +274,20 @@ class _Scanner:
         return i
 
 
-class Highlighter(gui.commands.Highlighter):
+class CommandHighlighter(gui.meta_commands.MetaCommandHighlighter):
     def __init__(self, directory, theme, program, parent):
         super().__init__(theme, parent)
         self._enabled = True
         # The shell's working directory, for telling which words are files.
         self.directory = pathlib.Path(directory)
         self._names = None  # Of the shell's aliases, functions, builtins and commands, once it has listed them.
-        self._fish = terminal.shells.of(program).fish
+        self._fish = terminal.shells.get_kind(program).fish
         self._text = None
         self._spans = []
         self._process = PySide6.QtCore.QProcess(self)
         self._process.setStandardInputFile(PySide6.QtCore.QProcess.nullDevice())
         self._process.finished.connect(self._load_names)
-        self._process.start(program, ["-i", "-c", terminal.shells.of(program).listing])
+        self._process.start(program, ["-i", "-c", terminal.shells.get_kind(program).listing])
 
     def set_enabled(self, enabled):
         if enabled != self._enabled:
@@ -299,7 +299,7 @@ class Highlighter(gui.commands.Highlighter):
         self._text = None
         self.rehighlight()
 
-    def _command_style(self, word):
+    def _get_command_style(self, word):
         if "/" in word:
             path = self.directory / os.path.expanduser(word)
             return "arg0" if path.is_file() and os.access(path, os.X_OK) else "unknown-token"
@@ -311,19 +311,19 @@ class Highlighter(gui.commands.Highlighter):
     # are stripped first, so the I'm of "I'm sorry" is checked too. A command that starts with an expansion, like
     # "$EDITOR", passes.
     def is_command(self, text):
-        def command_style(word, plain):
+        def get_command_style(word, plain):
             if not plain:
                 word = re.sub(r"\\(.)|['\"]", r"\1", word)
                 if word.startswith(("$", "`")):
                     return None
-            return self._command_style(word)
+            return self._get_command_style(word)
 
-        found = spans(text, command_style, lambda word: False, self._fish)
+        found = find_spans(text, get_command_style, lambda word: False, self._fish)
         return bool(text.strip()) and all(style != "unknown-token" for _, _, style in found)
 
     def highlight_input(self, text, document):
-        def command_style(word, plain):
-            return self._command_style(word) if plain else None
+        def get_command_style(word, plain):
+            return self._get_command_style(word) if plain else None
 
         def is_path(word):
             return (self.directory / os.path.expanduser(word)).exists()
@@ -334,7 +334,7 @@ class Highlighter(gui.commands.Highlighter):
             self._text = document
             # Qt counts positions in UTF-16 units, so a character outside the BMP, like an emoji, counts twice.
             offsets = list(itertools.accumulate((2 if ord(c) > 0xFFFF else 1 for c in document), initial=0))
-            found = spans(document, command_style, is_path, self._fish)
+            found = find_spans(document, get_command_style, is_path, self._fish)
             self._spans = [(offsets[start], offsets[end], style) for start, end, style in found]
         block = self.currentBlock()
         first, last = block.position(), block.position() + block.length()

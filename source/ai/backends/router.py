@@ -14,7 +14,7 @@ import ai.llm
 
 PROVIDERS = {"anthropic": "Anthropic", "openai": "OpenAI", "gemini": "Gemini", "grok": "Grok", "custom": "Custom"}
 # The backend that asks each provider's models. OpenAI and xAI use the Responses API, and a custom server uses Chat
-# Completions. Each backend has client, models and ask.
+# Completions. Each backend has make_client, list_models and ask.
 BACKENDS = {
     "anthropic": ai.backends.anthropic,
     "openai": ai.backends.responses,
@@ -65,13 +65,13 @@ def call(provider, function):
 
 
 # A provider's client, made with its key. url is a custom server's address.
-def client(provider, key, url):
-    return BACKENDS[provider].client(key, URLS.get(provider, url))
+def make_client(provider, key, url):
+    return BACKENDS[provider].make_client(key, URLS.get(provider, url))
 
 
 # A provider's models, each {id, name, efforts, adaptive, search}, with context where the provider gives it.
 def list_models(provider, client):
-    return call(provider, lambda: BACKENDS[provider].models(client))
+    return call(provider, lambda: BACKENDS[provider].list_models(client))
 
 
 # What was said in a WAV file, as a provider's model hears it. key is for a provider that's called without its client.
@@ -84,9 +84,9 @@ def say(provider, client, key, model, voice, text):
     return call(provider, lambda: SPEECH[provider].say(client, key, model, voice, text))
 
 
-# Sends request, an ai.backends.exchange.Request, to its provider's model, and returns the answer as {content, calls,
-# native, truncated}, as in ai.backends.exchange.Reply. The answer streams in, and each piece is passed to show as it
-# comes.
+# Sends request, an ai.backends.exchange.ModelRequest, to its provider's model, and returns the answer as {content,
+# calls, native, truncated}, as in ai.backends.exchange.ModelReply. The answer streams in, and each piece is passed to
+# show as it comes.
 def answer(request, show):
     info = request.info
     # Only Anthropic's models say whether they can read images and PDFs.
@@ -95,7 +95,7 @@ def answer(request, show):
         raise ai.llm.AIError("The model picked can't read images. Pick another from the model in the status bar.")
     if info and not info.get("pdfs", True) and "application/pdf" in kinds:
         raise ai.llm.AIError("The model picked can't read PDFs. Pick another from the model in the status bar.")
-    reply = ai.backends.exchange.Reply(show)
+    reply = ai.backends.exchange.ModelReply(show)
     text = call(request.provider, lambda: BACKENDS[request.provider].ask(request, reply)).strip()
     if not text and not reply.calls:
         raise ai.llm.AIError("The answer was empty.")

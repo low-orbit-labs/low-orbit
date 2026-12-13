@@ -18,12 +18,12 @@ def strip_fences(text):
 
 
 # A title as the assistant gave it, without the quotes or full stop it may come with.
-def title(answer):
+def clean_title(answer):
     return " ".join(answer.split()).strip("\"'.").strip()[:60]
 
 
 # All the tokens a conversation has used: those from before it was opened, and those its models have used since.
-class Usage(PySide6.QtCore.QObject):
+class TokenUsage(PySide6.QtCore.QObject):
     changed = PySide6.QtCore.Signal()
 
     def __init__(self, models, parent=None):
@@ -59,8 +59,8 @@ class LLM(PySide6.QtCore.QObject):
     _spent = PySide6.QtCore.Signal(int)
     _searched = PySide6.QtCore.Signal(int, str, bool)
 
-    # choice is an ai.backendchoice.Choice. With cache, Anthropic caches the conversation for the next question. Without
-    # thinking, the model thinks as little as it allows.
+    # choice is an ai.backend_choice.BackendChoice. With cache, Anthropic caches the conversation for the next question.
+    # Without thinking, the model thinks as little as it allows.
     def __init__(self, choice, instructions, parent=None, cache=False, thinking=True):
         super().__init__(parent)
         self.choice = choice
@@ -73,12 +73,13 @@ class LLM(PySide6.QtCore.QObject):
         self._spent.connect(self.spent)
         self._searched.connect(self._search)
 
-    # Messages and tools are as ai.backends.exchange.Request has them. Instructions, if given, replace the LLM's own.
+    # Messages and tools are as ai.backends.exchange.ModelRequest has them. Instructions, if given, replace the LLM's
+    # own.
     def ask(self, messages, instructions=None, search=False, tools=()):
         self._current += 1
         number = self._current
         try:
-            request = self.choice.prepare(thinking=self._thinking)
+            request = self.choice.prepare_request(thinking=self._thinking)
         except AIError as error:
             self._finished.emit(number, str(error), False)
             return
@@ -86,7 +87,7 @@ class LLM(PySide6.QtCore.QObject):
             request,
             instructions=instructions or self._instructions,
             messages=list(messages),
-            search=search and self.choice.can_search(),
+            search=search and self.choice.can_search,
             cache=self._cache,
             tools=list(tools),
             stopped=lambda: number != self._current,

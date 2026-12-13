@@ -11,7 +11,7 @@ import ai.llm
 # Asks one of OpenAI's or xAI's models through the Responses API, and returns the answer's text. These models link their
 # sources in the text itself.
 def ask(request, reply):
-    def content(message):
+    def build_content(message):
         text, files = ai.backends.exchange.split(message)
         parts = []
         for file in files:
@@ -24,7 +24,7 @@ def ask(request, reply):
             return text
         return [*parts, {"type": "input_text", "text": text}] if text else parts
 
-    def conversation():
+    def build_conversation():
         sent = []
         for message in request.messages:
             role = message["role"]
@@ -55,7 +55,7 @@ def ask(request, reply):
                     for call in asked
                 ]
             else:
-                sent.append({"role": role, "content": content(message)})
+                sent.append({"role": role, "content": build_content(message)})
         return sent
 
     arguments = {}
@@ -81,7 +81,7 @@ def ask(request, reply):
         arguments["include"] = ["reasoning.encrypted_content"]
     stream = request.client.responses.create(
         model=request.model,
-        input=[{"role": "system", "content": request.instructions}, *conversation()],
+        input=[{"role": "system", "content": request.instructions}, *build_conversation()],
         stream=True,
         # The whole chat is sent each time, so the provider needn't store the answer.
         store=False,
@@ -125,23 +125,23 @@ def ask(request, reply):
                         {
                             "id": item.call_id,
                             "name": item.name,
-                            "arguments": ai.backends.exchange.parsed(item.arguments),
+                            "arguments": ai.backends.exchange.parse_arguments(item.arguments),
                         }
                         for item in output
                         if item.type == "function_call"
                     )
-    return reply.text()
+    return reply.text
 
 
 # OpenAI's and xAI's APIs don't say which models take an effort, so "default" sends none.
 EFFORTS = ["default", "low", "medium", "high"]
 
 
-def client(key, url):
+def make_client(key, url):
     return openai.OpenAI(api_key=key, base_url=url, timeout=60.0)
 
 
-def models(client):
+def list_models(client):
     # OpenAI and xAI list every model, including those for images, speech and embeddings, and dated copies.
     unusable = re.compile(
         r"audio|realtime|tts|transcribe|whisper|image|dall-e|sora|embed|moderation|search|computer-use|"
