@@ -1,3 +1,5 @@
+from gui.markdown import WebSearch
+
 import json
 import pathlib
 
@@ -17,13 +19,14 @@ def test_chats_save_pin_find_and_delete(qtbot, tmp_path, monkeypatch):
     monkeypatch.setattr(chat.saved_chats, "FOLDER", tmp_path)
     chats = chat.saved_chats.SavedChats()
     data = b"hello"
-    key = chats.hold_attachment(data, "text/plain")
+    attachment = chat.saved_chats.make_attachment("a.txt", "text/plain", data)
+    key = attachment.id
     first = chats.make_path()
-    chats.save_chat(first, make_chat("First", chat.saved_chats.Attachment("a.txt", "text/plain", key)))
+    chats.save_chat(first, make_chat("First", attachment))
     second = tmp_path / "second.json"
     chats.save_chat(second, make_chat("Second"))
     assert (first.with_suffix("") / key).read_bytes() == data
-    assert chats.load_chat(first) == make_chat("First", chat.saved_chats.Attachment("a.txt", "text/plain", key))
+    assert chats.load_chat(first) == make_chat("First", attachment)
     target = PySide6.QtCore.QUrl.fromLocalFile(str(first)).toString()
     chats.act("pin", target)
     assert chats.is_pinned(first) and json.loads(first.read_text())["pinned"]
@@ -37,7 +40,8 @@ def test_chats_save_pin_find_and_delete(qtbot, tmp_path, monkeypatch):
     assert [row["text"] for row in chats.find_chats("A.TXT")] == ["First"]
     # A new SavedChats reads the pin and the attachment back from disk.
     again = chat.saved_chats.SavedChats()
-    assert again.is_pinned(first) and again.read_attachment(key) == data
+    saved = chat.saved_chats.Attachment("a.txt", "text/plain", key)
+    assert again.is_pinned(first) and again.read_attachment(first, saved) == data
     with qtbot.waitSignal(chats.deleted_by_user):
         chats.act("delete_all", "")
     assert not second.exists() and first.exists()
@@ -49,15 +53,20 @@ def test_chats_save_pin_find_and_delete(qtbot, tmp_path, monkeypatch):
 def test_a_chat_is_parsed_without_what_isnt_as_expected():
     attachment = {"name": "a.txt", "type": "text/plain", "id": "1.txt"}
     first = {"message": "Hi", "tokens": 3, "searches": 2, "attachments": [attachment, {"name": "b.txt"}, 7], "new": 1}
-    second = {"message": "Look", "searches": [{"query": "q", "at": 0}]}
-    parsed = chat.saved_chats.Chat.parse({"name": "Old", "search": "yes", "turns": [first, "junk", second]})
+    second = {"message": "Look", "searches": [{"query": "q", "at": 0}, {"query": "r"}, 7]}
+    summary = {"text": "So far", "turns": 1}
+    parsed = chat.saved_chats.Chat.parse(
+        {"name": "Old", "search": False, "summary": summary, "turns": [first, "junk", second]}
+    )
     kept = [
         chat.saved_chats.Turn(
             "Hi", tokens=3, attachments=[chat.saved_chats.Attachment("a.txt", "text/plain", "1.txt")]
         ),
-        chat.saved_chats.Turn("Look", web_searches=[{"query": "q", "at": 0}]),
+        chat.saved_chats.Turn("Look", web_searches=[WebSearch("q", 0)]),
     ]
-    assert parsed == chat.saved_chats.Chat("Old", tokens=3, turns=kept)
+    assert parsed == chat.saved_chats.Chat(
+        "Old", tokens=3, search_is_allowed=False, compaction_summary=summary, turns=kept
+    )
     assert chat.saved_chats.Chat.parse(parsed.dump()) == parsed
 
 
@@ -77,16 +86,14 @@ def test_a_session_is_parsed_without_what_isnt_as_expected():
     assert list(dumped) == [
         "workspace",
         "name",
-        "renamed",
-        "title",
         "choice",
         "assistant_choice",
         "tokens",
-        "search",
+        "search_is_allowed",
         "outside",
         "unsandboxed",
         "added",
-        "summary",
+        "compaction_summary",
         "turns",
     ]
     assert list(dumped["turns"][0]) == [

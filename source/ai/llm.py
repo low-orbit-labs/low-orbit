@@ -87,7 +87,7 @@ class LLM(PySide6.QtCore.QObject):
         self,
         messages: list[dict],
         instructions: str | None = None,
-        search: bool = False,
+        search_is_allowed: bool = False,
         tools: collections.abc.Sequence[dict] = (),
     ):
         self._current += 1
@@ -101,7 +101,7 @@ class LLM(PySide6.QtCore.QObject):
             request,
             instructions=instructions or self._instructions,
             messages=list(messages),
-            search=search and self.choice.can_search,
+            search_is_allowed=search_is_allowed and self.choice.can_search,
             cache=self._cache,
             tools=list(tools),
             stopped=lambda: number != self._current,

@@ -28,7 +28,7 @@ class Agent(PySide6.QtCore.QObject):
         self._tools = list(tools)
         self._messages = []
         self._instructions = ""
-        self._search = False
+        self._search_is_allowed = False
         self._llm.streamed.connect(self.streamed)
         self._llm.answered.connect(self.answered)
         self._llm.replied.connect(self._take)
@@ -42,11 +42,12 @@ class Agent(PySide6.QtCore.QObject):
     def messages(self) -> list[dict]:
         return list(self._messages)
 
-    # Starts on messages, which end with the user's, with these instructions. search is whether it may search the web.
-    def start(self, messages: list[dict], instructions: str, search: bool):
+    # Starts on messages, which end with the user's, with these instructions. search_is_allowed is whether it may
+    # search the web.
+    def start(self, messages: list[dict], instructions: str, search_is_allowed: bool):
         self._messages = list(messages)
         self._instructions = instructions
-        self._search = search
+        self._search_is_allowed = search_is_allowed
         self._ask()
 
     # Goes on with the results of the last answer's calls, each {id, name, content, failed}. said is messages to add
@@ -60,7 +61,7 @@ class Agent(PySide6.QtCore.QObject):
         self._llm.cancel()
 
     def _ask(self):
-        self._llm.ask(self._messages, self._instructions, self._search, self._tools)
+        self._llm.ask(self._messages, self._instructions, self._search_is_allowed, self._tools)
 
     def _take(self, reply: dict):
         message = {"role": "assistant", "content": reply["content"], "calls": reply["calls"], "native": reply["native"]}

@@ -64,7 +64,7 @@ def test_a_fork_is_saved_under_its_own_name(qtbot, chats):
     with qtbot.waitSignal(session.open) as opened:
         assert session.run_command("fork", "")
     fork = chats.load_chat(pathlib.Path(opened.args[0].toLocalFile()))
-    assert fork.name.endswith(" (Fork)") and fork.renamed
+    assert fork.name.endswith(" (Fork)")
     assert [(turn.message, turn.reply) for turn in fork.turns] == [("Hi", "Hello.")]
     assert len(list(chat.saved_chats.FOLDER.glob("*.json"))) == 1
 

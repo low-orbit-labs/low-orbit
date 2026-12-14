@@ -62,7 +62,7 @@ class HarnessStatus(PySide6.QtCore.QObject):
     def _show_left(self):
         segments = [gui.status.make_segment("", "Sessions", "muted", "sessions")]
         # Codicons' globe while the agent can search the web, muted while the model picked can't.
-        if self._session.search:
+        if self._session.search_is_allowed:
             style = "blue" if self._session.choice.can_search else "muted"
             segments.append(gui.status.make_segment("\ueb01", "", style))
         if self._session.outside:

@@ -279,7 +279,7 @@ class HarnessTab(PySide6.QtCore.QObject):
         sessions.deleted_by_user.connect(self._on_deleted_by_user)
         # Whether the agent can search the web, which /search turns on or off. It's saved with the session, and kept
         # when the tab starts a new one.
-        self._search = accounts.search
+        self._search_is_allowed = accounts.search_is_allowed
         # The worktree where /git shows the session's changes to stage, while it's open.
         self._review = harness.review.Review(self)
         # Whether to pin the session once it's saved, as when /pin comes before the first message.
@@ -359,16 +359,14 @@ class HarnessTab(PySide6.QtCore.QObject):
     def name(self) -> str:
         if self._name is not None:
             return self._name
-        if self._title:
-            return self._title
         if not self._conversation.turns:
             return self._workspace.name or str(self._workspace)
         first = " ".join(self._conversation.turns[0].message.split())
         return first if len(first) <= 30 else first[:29].rstrip() + "…"
 
     @property
-    def search(self) -> bool:
-        return self._search
+    def search_is_allowed(self) -> bool:
+        return self._search_is_allowed
 
     # Whether the file tools reach files outside the workspace too, which /confine turns on or off. It's saved with the
     # session; a new one starts without it.
@@ -650,7 +648,7 @@ class HarnessTab(PySide6.QtCore.QObject):
             messages.append({"role": "user", "content": f"{harness.prompts.BTW}\n\n{argument}"})
             self._btw = {"question": argument, "answer": "", "asking": True, "failed": False}
             self.btw_changed.emit()
-            self._btw_answerer.ask(messages, told, self._search, self._tools)
+            self._btw_answerer.ask(messages, told, self._search_is_allowed, self._tools)
             self.popup.emit("btw", "")
             return True
         # A remote workspace has no folders to add.
@@ -674,7 +672,7 @@ class HarnessTab(PySide6.QtCore.QObject):
             self._save()
             return True
         if name == "search":
-            self._search = not self._search
+            self._search_is_allowed = not self._search_is_allowed
             self.reach_changed.emit()
             self._save()
             return True
@@ -765,9 +763,10 @@ class HarnessTab(PySide6.QtCore.QObject):
         self._remembered = None
         if saved is None:
             saved = harness.saved_sessions.Session()
-        self._name = saved.name if saved.renamed else None
-        if saved.search is not None:
-            self._search = saved.search
+        # The name from /rename or from the assistant, or None while it has neither.
+        self._name = None
+        if saved.search_is_allowed is not None:
+            self._search_is_allowed = saved.search_is_allowed
         self._commands.unsandboxed = saved.unsandboxed
         # The folders it added, except those that are gone or can't be worked in anymore.
         if self._host is None:
@@ -776,12 +775,14 @@ class HarnessTab(PySide6.QtCore.QObject):
                 [folder for folder in folders if folder.is_dir() and not harness.sandbox.find_workspace_problem(folder)]
             )
         self._reach(saved.outside)
-        self._title = saved.title
         self._choice.restore(saved.choice)
         self._assistant_choice.restore(saved.assistant_choice)
         self._usage.restore(saved.tokens)
         self._conversation.load(saved.turns)
-        self._compactor.restore(saved.summary)
+        # The saved name is kept unless it's only the start of the first message, which the assistant can still name.
+        if saved.name != self.name:
+            self._name = saved.name
+        self._compactor.restore(saved.compaction_summary)
         # The agent must read files again before changing them, since not all it read before is in what it's sent now.
         # The same holds after going back or compacting.
         self._files.seen.clear()
@@ -822,7 +823,7 @@ class HarnessTab(PySide6.QtCore.QObject):
         self._save()
         told, messages = self._build_context(index)
         self._started_with = len(messages)
-        self._agent.start(messages, told, self._search)
+        self._agent.start(messages, told, self._search_is_allowed)
         # The user's messages still waiting can now be given to the agent.
         self._queue.offer()
 
@@ -1065,7 +1066,7 @@ class HarnessTab(PySide6.QtCore.QObject):
         self.busy_changed.emit()
         self._save()
         self.finished.emit(1 if error else 0)
-        if index == 0 and not error and self._name is None and not self._title:
+        if index == 0 and not error and self._name is None:
             text = self.last_output[:2000]
             self._namer.ask([{"role": "user", "content": f"The request:\n\n{turn.message}\n\nThe reply:\n\n{text}"}])
         # Messages still waiting are judged again in the next turn; the harness's notes go with the next results.
@@ -1211,16 +1212,17 @@ class HarnessTab(PySide6.QtCore.QObject):
             self._forget_summary()
         if self._waiting is not None and self._waiting >= count:
             self._waiting = None
-        if count == 0:
+        # The session's name no longer fits. A subagent keeps the one it was given.
+        if count == 0 and not self._subagent:
             self._namer.cancel()
-            self._title = None
+            self._name = None
         del self._conversation.turns[count:]
         self._view.drop_turns(count)
 
     def _take_title(self, title: str):
         title = ai.llm.clean_title(title)
-        if title and self._conversation.turns:
-            self._title = title
+        if title and self._conversation.turns and self._name is None:
+            self._name = title
             self._save()
 
     def _save(self):
@@ -1254,16 +1256,14 @@ class HarnessTab(PySide6.QtCore.QObject):
         session = harness.saved_sessions.Session(
             workspace=self.key,
             name=self.name,
-            renamed=self._name is not None,
-            title=self._title,
             choice=self._choice.picked,
             assistant_choice=self._assistant_choice.picked,
             tokens=self._usage.total,
-            search=self._search,
+            search_is_allowed=self._search_is_allowed,
             outside=self._files.outside,
             unsandboxed=self._commands.unsandboxed,
             added=[str(folder) for folder in self.added],
-            summary=self._compactor.get_saved_summary(len(turns)),
+            compaction_summary=self._compactor.get_saved_summary(len(turns)),
             turns=list(turns),
         )
         return session
@@ -1276,7 +1276,6 @@ class HarnessTab(PySide6.QtCore.QObject):
         turns = [copy.deepcopy(dataclasses.replace(turn, changes={})) for turn in self._conversation.turns[: index + 1]]
         fork = self._build_session(turns)
         fork.name = f"{self.name} (Fork)"
-        fork.renamed = True
         fork.tokens = sum(turn.tokens for turn in turns)
         path = self._sessions.make_path(self.key)
         artifacts = harness.saved_sessions.get_artifacts(path).resolve()

@@ -113,23 +113,21 @@ class Turn:
     context: int = 0
 
 
-# A session as it's saved. workspace is the key its workspace's sessions are saved under. renamed is whether its name
-# came from /rename. search is whether the agent can search the web, or None in a session that doesn't say. added is
-# the folders /add-dir added.
+# A session as it's saved. workspace is the key its workspace's sessions are saved under. Its name is None until then.
+# search_is_allowed is whether the agent can search the web, or None in a session that doesn't say. added is the
+# folders /add-dir added. compaction_summary is as ai.compactor.Compactor keeps it.
 @dataclasses.dataclass
 class Session:
     workspace: str = ""
-    name: str = ""
-    renamed: bool = False
-    title: str | None = None
+    name: str | None = None
     choice: dict = dataclasses.field(default_factory=dict)
     assistant_choice: dict = dataclasses.field(default_factory=dict)
     tokens: int = 0
-    search: bool | None = None
+    search_is_allowed: bool | None = None
     outside: bool = False
     unsandboxed: bool = False
     added: list[str] = dataclasses.field(default_factory=list)
-    summary: dict | None = None
+    compaction_summary: dict | None = None
     turns: list[Turn] = dataclasses.field(default_factory=list)
 
     # The session that a saved file's data holds. The file may come from an older version or have been changed by hand,
@@ -158,20 +156,19 @@ class Session:
                     step["included"] = parse_attachments(step.get("included"))
             turns.append(turn)
         tokens = data.get("tokens")
-        search = data.get("search")
+        # Older sessions called them search and summary.
+        search_is_allowed = data.get("search_is_allowed", data.get("search"))
         session = cls(
             workspace=data["workspace"],
             name=data["name"],
-            renamed=bool(data.get("renamed")),
-            title=data.get("title"),
             choice=data.get("choice") or {},
             assistant_choice=data.get("assistant_choice") or {},
             tokens=tokens if isinstance(tokens, int) else 0,
-            search=search if isinstance(search, bool) else None,
+            search_is_allowed=search_is_allowed if isinstance(search_is_allowed, bool) else None,
             outside=bool(data.get("outside", False)),
             unsandboxed=bool(data.get("unsandboxed", False)),
             added=[folder for folder in data.get("added", []) if isinstance(folder, str)],
-            summary=data.get("summary"),
+            compaction_summary=data.get("compaction_summary", data.get("summary")),
             turns=turns,
         )
         return session

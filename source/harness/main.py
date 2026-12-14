@@ -195,7 +195,7 @@ def main() -> int:
         starting.discard(target.toString())
         if given.mode is not None:
             session.set_permissions(given.mode)
-        if given.search and not session.search:
+        if given.search and not session.search_is_allowed:
             session.run_command("search", "")
         # Without bubblewrap, its commands run outside a sandbox already.
         if given.no_sandbox and not session.unsandboxed:
