@@ -822,9 +822,9 @@ def test_pin_and_search(qtbot, places):
     assert sessions.is_pinned(saved) and sessions.load(saved)["pinned"]
     assert sessions.find_sessions(places)[0]["icon_button"]["name"] == "unpin"
     assert session.run_command("pin", "") and not sessions.is_pinned(saved) and not session.badges
-    assert session.search
-    assert session.run_command("search", "") and not session.search
-    assert sessions.load_session(saved).search is False
+    assert session.search_is_allowed
+    assert session.run_command("search", "") and not session.search_is_allowed
+    assert sessions.load_session(saved).search_is_allowed is False
 
 
 @needs_bubblewrap

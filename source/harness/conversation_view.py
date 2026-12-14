@@ -1,3 +1,5 @@
+from gui.markdown import ToolCallLine, WebSearch
+
 import collections.abc
 import html
 import time
@@ -310,7 +312,7 @@ class ConversationView(PySide6.QtCore.QObject):
         if turn is None:
             return
         markdown = ""
-        lines = []
+        lines: list[WebSearch | ToolCallLine] = []
         searching = False
         for place in places:
             step = place["step"]
@@ -319,9 +321,7 @@ class ConversationView(PySide6.QtCore.QObject):
             if step["kind"] == "text":
                 start = len(markdown)
                 lines += [
-                    {"query": search["query"], "at": start + search["at"]}
-                    for search in step["searches"]
-                    if "query" in search
+                    WebSearch(search["query"], start + search["at"]) for search in step["searches"] if "query" in search
                 ]
                 searching = (
                     step is self._conversation.text
@@ -338,7 +338,7 @@ class ConversationView(PySide6.QtCore.QObject):
             line, style, href = harness.transcript.build_line(
                 step, harness.subagents.SUBAGENTS, printed, preview, shown
             )
-            lines.append({"line": line, "style": style, "href": href, "at": len(markdown)})
+            lines.append(ToolCallLine(line, len(markdown), style, href))
             if shown:
                 markdown += harness.transcript.build_details(step, printed, preview)
         last = turn.truncated and self._conversation.replying is None and turn.steps[-1] is places[-1]["step"]

@@ -21,7 +21,7 @@ class ModelRequest:
     info: dict | None
     instructions: str = ""
     messages: collections.abc.Sequence[dict] = ()
-    search: bool = False
+    search_is_allowed: bool = False
     cache: bool = False
     tools: collections.abc.Sequence[dict] = ()
     stopped: collections.abc.Callable[[], bool] | None = None

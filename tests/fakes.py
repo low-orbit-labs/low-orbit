@@ -103,7 +103,7 @@ class BackendAccounts(PySide6.QtCore.QObject):
         self.choice = None
         self.answers = answers
         self.auto_compact = True
-        self.search = True
+        self.search_is_allowed = True
 
     def make_tab_choice(self, parent, assistant=False, settings=None):
         if assistant:

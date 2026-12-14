@@ -1,5 +1,6 @@
 import bisect
 import collections.abc
+import dataclasses
 import itertools
 import re
 
@@ -197,14 +198,30 @@ class MarkdownHighlighter(gui.meta_commands.MetaCommandHighlighter):
             self.setFormat(start, length, form)
 
 
-# Markdown as rich text in the theme's colors. Each of searches adds a muted line at its position, at. A {query, at}
-# shows the search. A {line, at, style, href} shows line, a list of (text, kind) parts, in the theme color style and as
-# a link to href, where given. The kinds are prose, code, which stands out, and icon, which is muted like prose.
+# A web search made for a reply. at is how far into the reply's text it was made, which is where its line shows.
+@dataclasses.dataclass
+class WebSearch:
+    query: str
+    at: int
+
+
+# A line to show in a reply, at the place at in its text, like one of a harness's calls. Its parts are each (text,
+# kind), where the kinds are prose, code, which stands out, and icon, which is muted like prose. It shows in the theme
+# color style and as a link to href, where given.
+@dataclasses.dataclass
+class ToolCallLine:
+    parts: list[tuple[str, str]]
+    at: int
+    style: str = ""
+    href: str = ""
+
+
+# Markdown as rich text in the theme's colors. Each of searches adds a muted line at its place in the markdown.
 def render(
     markdown: str,
     theme: gui.theme.Theme,
     fonts: gui.fonts.Fonts,
-    searches: collections.abc.Sequence[dict] = (),
+    searches: collections.abc.Sequence[WebSearch | ToolCallLine] = (),
     searching: bool = False,
     truncated: bool = False,
 ) -> str:
@@ -213,17 +230,18 @@ def render(
     lines = {}
     length = len(markdown)
     for number in reversed(range(len(searches))):
-        query = searches[number].get("query", "")
-        if "line" in searches[number]:
-            text = searches[number]["line"]
-        elif searching and number == len(searches) - 1:
-            text = f"Searching “{query}”…" if query else "Searching the web…"
+        line = searches[number]
+        if isinstance(line, ToolCallLine):
+            parts, color, href = line.parts, line.style, line.href
         else:
-            text = f"Searched “{query}”" if query else "Searched the web"
+            if searching and number == len(searches) - 1:
+                text = f"Searching “{line.query}”…" if line.query else "Searching the web…"
+            else:
+                text = f"Searched “{line.query}”" if line.query else "Searched the web"
+            parts, color, href = [(f"{SEARCH_ICON} ", "icon"), (text, "prose")], "", ""
         mark = f"{number}"
-        parts = text if "line" in searches[number] else [(f"{SEARCH_ICON} ", "icon"), (text, "prose")]
-        lines[mark] = (parts, searches[number])
-        at = min(searches[number]["at"], length)
+        lines[mark] = (parts, color, href)
+        at = min(line.at, length)
         markdown = f"{markdown[:at]}\n\n{mark}\n\n{markdown[at:]}"
     markdown, maths = gui.latex.take_math(markdown)
     document = PySide6.QtGui.QTextDocument()
@@ -304,7 +322,7 @@ def render(
                         block = block.next()
     muted = PySide6.QtGui.QTextCharFormat()
     muted.setForeground(theme.get_color("muted"))
-    for position, size, (parts, given) in reversed(marked):
+    for position, size, (parts, color, href) in reversed(marked):
         cursor.setPosition(position)
         cursor.setPosition(position + size, PySide6.QtGui.QTextCursor.MoveMode.KeepAnchor)
         cursor.removeSelectedText()
@@ -316,11 +334,11 @@ def render(
                 style.merge(code)
             if kind == "code":
                 style.setForeground(theme.get_color("text"))
-            if given.get("style"):
-                style.setForeground(theme.get_color(given["style"]))
-            if given.get("href"):
+            if color:
+                style.setForeground(theme.get_color(color))
+            if href:
                 style.setAnchor(True)
-                style.setAnchorHref(given["href"])
+                style.setAnchorHref(href)
             cursor.insertText(part, style)
     # Each piece of code is boxed in a one-cell table, since only a table pads its background. Qt makes each line of
     # code a block with the background. They're boxed from the last, so the positions before them stay valid.
@@ -385,6 +403,6 @@ def render(
     text = re.sub(r'<body style="[^"]*">', "<body>", text, count=1)
     # A line that's a link isn't underlined, so it reads like the other lines. Qt doesn't write that in the HTML, so
     # it's added here.
-    for href in {line["href"] for line in searches if line.get("href")}:
+    for href in {line.href for line in searches if isinstance(line, ToolCallLine) and line.href}:
         text = text.replace(f'<a href="{href}"><span style="', f'<a href="{href}"><span style=" text-decoration: none;')
     return text

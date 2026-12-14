@@ -96,12 +96,12 @@ class BackendAccounts(PySide6.QtCore.QObject):
 
     # Whether new tabs search the web, on by default. /search turns it on or off in a tab.
     @PySide6.QtCore.Property(bool, notify=changed)
-    def search(self) -> bool:
+    def search_is_allowed(self) -> bool:
         return self.settings.get("ai.search", True) is True
 
     @PySide6.QtCore.Slot(bool)
-    def set_search(self, search: bool):
-        self.settings.set("ai.search", search, own=True)
+    def set_search_is_allowed(self, search_is_allowed: bool):
+        self.settings.set("ai.search", search_is_allowed, own=True)
         self.changed.emit()
 
     # Whether the assistant compacts a long chat automatically, on by default.

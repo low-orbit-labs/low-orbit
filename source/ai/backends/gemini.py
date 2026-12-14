@@ -68,7 +68,7 @@ def ask(request: ai.backends.exchange.ModelRequest, reply: ai.backends.exchange.
             for tool in request.tools
         ]
         config["tools"] = [{"function_declarations": declarations}]
-    elif request.search:
+    elif request.search_is_allowed:
         config["tools"] = [{"google_search": {}}]
     queries = []
     # The cited pages as {address: title}. The model gives them apart from its text.

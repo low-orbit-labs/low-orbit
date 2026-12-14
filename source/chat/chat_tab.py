@@ -1,3 +1,5 @@
+from gui.markdown import WebSearch
+
 import collections.abc
 import html
 import pathlib
@@ -83,7 +85,7 @@ class ChatTab(PySide6.QtCore.QObject):
     name_changed = PySide6.QtCore.Signal()
     target_changed = PySide6.QtCore.Signal()
     incognito_changed = PySide6.QtCore.Signal()
-    search_changed = PySide6.QtCore.Signal()
+    search_is_allowed_changed = PySide6.QtCore.Signal()
     voice_changed = PySide6.QtCore.Signal()
     badges_changed = PySide6.QtCore.Signal()
     # Asks the tab to let the user pick files to attach, as /attach with no file does.
@@ -136,7 +138,7 @@ class ChatTab(PySide6.QtCore.QObject):
         self._assistant_choice.changed.connect(self._on_choice_changed)
         # Whether replies can search the web. /search toggles it. It's saved with the chat, and kept when the tab starts
         # a new one.
-        self._search = accounts.search
+        self._search_is_allowed = accounts.search_is_allowed
         self._status = ChatStatus(self, chats, self)
         self._llm = ai.llm.LLM(self._choice, INSTRUCTIONS, self, cache=True)
         self._llm.streamed.connect(self._take_piece)
@@ -165,10 +167,8 @@ class ChatTab(PySide6.QtCore.QObject):
         self._asked = 0.0
         # Messages waiting to be sent, in order, each as (text, attachments, its block's row).
         self._queue = []
-        # The next message's attachments. SavedChats holds their data by their ids.
-        self._pending = ai.attachments.PendingAttachments(
-            lambda name, kind, data: chat.saved_chats.Attachment(name, kind, chats.hold_attachment(data, kind)), self
-        )
+        # The next message's attachments.
+        self._pending = ai.attachments.PendingAttachments(chat.saved_chats.make_attachment, self)
         self._pending.failed.connect(self.show_notice)
         # The coming reply isn't shown on every piece, because each showing converts the whole reply from Markdown.
         self._show_timer = PySide6.QtCore.QTimer(self, singleShot=True)
@@ -227,13 +227,11 @@ class ChatTab(PySide6.QtCore.QObject):
     def attachments(self) -> ai.attachments.PendingAttachments:
         return self._pending
 
-    # The name from /rename, or else the assistant's title, or else the start of the first message.
+    # The name from /rename or from the assistant, or else the start of the first message.
     @PySide6.QtCore.Property(str, notify=name_changed)
     def name(self) -> str:
         if self._name is not None:
             return self._name
-        if self._title:
-            return self._title
         if not self._turns:
             return "New chat"
         first = " ".join(self._turns[0].message.split())
@@ -251,9 +249,9 @@ class ChatTab(PySide6.QtCore.QObject):
         return self._incognito
 
     # Whether replies can search the web.
-    @PySide6.QtCore.Property(bool, notify=search_changed)
-    def search(self) -> bool:
-        return self._search
+    @PySide6.QtCore.Property(bool, notify=search_is_allowed_changed)
+    def search_is_allowed(self) -> bool:
+        return self._search_is_allowed
 
     # Whether replies are read aloud as they come.
     @PySide6.QtCore.Property(bool, notify=voice_changed)
@@ -365,8 +363,8 @@ class ChatTab(PySide6.QtCore.QObject):
             self._append_block("", "", -1)
             self._compact(row)
         elif name == "search":
-            self._search = not self._search
-            self.search_changed.emit()
+            self._search_is_allowed = not self._search_is_allowed
+            self.search_is_allowed_changed.emit()
             self._save()
         elif name == "incognito" and self._incognito:
             self.toggle_incognito()
@@ -445,14 +443,13 @@ class ChatTab(PySide6.QtCore.QObject):
             }
         )
 
-    # Puts attachments back for the next message. Their data is held, so they outlast their chat being deleted.
+    # Puts attachments back for the next message. They hold their data, so they outlast their files being deleted.
     def _take_back(self, attachments: list[chat.saved_chats.Attachment]):
         kept = []
         for attachment in attachments:
-            data = self._chats.read_attachment(attachment.id)
+            data = self._chats.read_attachment(self._path, attachment)
             if data is not None:
-                self._chats.hold_attachment(data, attachment.type)
-                kept.append(attachment)
+                kept.append(chat.saved_chats.make_attachment(attachment.name, attachment.type, data))
         self._pending.put_back(kept)
 
     # Starts a new chat in the tab. The old one stays saved, unless the tab is incognito.
@@ -481,19 +478,22 @@ class ChatTab(PySide6.QtCore.QObject):
         self._pin = False
         if opened is None:
             opened = chat.saved_chats.Chat()
-        self._name = opened.name if opened.renamed else None
-        self._title = opened.title
+        # The name from /rename or from the assistant, or None while it has neither.
+        self._name = None
         self._divider_row = None
         self._instructions = opened.instructions
-        self._compactor.restore(opened.summary)
+        self._compactor.restore(opened.compaction_summary)
         self._saved_choice = None
         self._choice.restore(opened.choice)
         self._assistant_choice.restore(opened.assistant_choice)
         self._saved_choice = (self._choice.picked, self._assistant_choice.picked)
-        if opened.search is not None:
-            self._search = opened.search
-        self.search_changed.emit()
+        if opened.search_is_allowed is not None:
+            self._search_is_allowed = opened.search_is_allowed
+        self.search_is_allowed_changed.emit()
         self._turns = opened.turns
+        # The saved name is kept unless it's only the start of the first message, which the assistant can still name.
+        if opened.name != self.name:
+            self._name = opened.name
         # The row of each turn's block, since notices come between them.
         self._rows = []
         self._blocks.keep([])
@@ -565,7 +565,7 @@ class ChatTab(PySide6.QtCore.QObject):
         def build_user_message(asked: chat.saved_chats.Turn) -> dict:
             files = []
             for attachment in asked.attachments:
-                if (data := self._chats.read_attachment(attachment.id)) is not None:
+                if (data := self._chats.read_attachment(self._path, attachment)) is not None:
                     files.append({"name": attachment.name, "type": attachment.type, "data": data})
             return {"role": "user", "content": asked.message, "attachments": files}
 
@@ -573,7 +573,7 @@ class ChatTab(PySide6.QtCore.QObject):
         for asked in self._turns[start:index]:
             if not asked.error and asked.reply:
                 messages += [build_user_message(asked), {"role": "assistant", "content": asked.reply}]
-        self._llm.ask([*messages, build_user_message(turn)], instructions, self._search)
+        self._llm.ask([*messages, build_user_message(turn)], instructions, self._search_is_allowed)
 
     def _take_piece(self, piece: str):
         self._reply += piece
@@ -612,9 +612,9 @@ class ChatTab(PySide6.QtCore.QObject):
             return
         web_searches = self._turns[self._replying].web_searches
         if not finished:
-            web_searches.append({"query": query, "at": len(self._reply)})
+            web_searches.append(WebSearch(query, len(self._reply)))
         elif web_searches and query:
-            web_searches[-1]["query"] = query
+            web_searches[-1].query = query
         self._searching = not finished
         self._show_soon()
 
@@ -650,7 +650,7 @@ class ChatTab(PySide6.QtCore.QObject):
         self._searching = False
         lead = len(self._reply) - len(self._reply.lstrip())
         for search in turn.web_searches:
-            search["at"] = max(0, min(len(reply), search["at"] - lead))
+            search.at = max(0, min(len(reply), search.at - lead))
         row = self._rows[index]
         self._blocks.update(row, "output", self._render_output(turn))
         self._blocks.update(row, "status", 1 if error else 0)
@@ -660,8 +660,8 @@ class ChatTab(PySide6.QtCore.QObject):
         self.busy_changed.emit()
         self._save()
         self.finished.emit(1 if error else 0)
-        # The assistant names the chat once its first reply has come, unless it was renamed.
-        if index == 0 and not error and self._name is None and not self._title:
+        # The assistant names the chat once its first reply has come, unless it has a name already.
+        if index == 0 and not error and self._name is None:
             first = f"The first message:\n\n{self._format_message(turn)}\n\nThe reply:\n\n{turn.reply[:2000]}"
             self._namer.ask([{"role": "user", "content": first}])
         if self._queue:
@@ -769,8 +769,8 @@ class ChatTab(PySide6.QtCore.QObject):
 
     def _take_title(self, title: str):
         title = ai.llm.clean_title(title)
-        if title and self._turns:
-            self._title = title
+        if title and self._turns and self._name is None:
+            self._name = title
             self._save()
 
     # A model picked in the tab, or an assistant's, is saved with the chat.
@@ -814,11 +814,12 @@ class ChatTab(PySide6.QtCore.QObject):
         turns = self._turns[: index + 1]
         fork = self._build_chat(turns)
         fork.name = f"{self.name} (Fork)"
-        fork.renamed = True
         # The fork counts only the tokens of the replies it has.
         fork.tokens = sum(turn.tokens for turn in turns)
         path = self._chats.make_path()
         try:
+            if self._path is not None:
+                self._chats.copy_attachments(self._path, path)
             self._chats.save_chat(path, fork)
         except OSError as error:
             return f"Couldn't save the fork: {error.strerror}"
@@ -832,9 +833,9 @@ class ChatTab(PySide6.QtCore.QObject):
         if count < len(self._turns) and self._divider_row is not None and self._divider_row >= self._rows[count]:
             self._divider_row = None
         if count == 0:
-            # A title on its way for the first message no longer fits.
+            # The chat's name, or one on its way from the assistant, no longer fits.
             self._namer.cancel()
-            self._title = None
+            self._name = None
         if count < len(self._turns):
             self._blocks.keep(range(self._rows[count]))
             del self._turns[count:]
@@ -844,14 +845,12 @@ class ChatTab(PySide6.QtCore.QObject):
     def _build_chat(self, turns: list[chat.saved_chats.Turn]) -> chat.saved_chats.Chat:
         built = chat.saved_chats.Chat(
             name=self.name,
-            renamed=self._name is not None,
-            title=self._title,
             instructions=self._instructions,
             choice=self._choice.picked,
             assistant_choice=self._assistant_choice.picked,
             tokens=self._usage.total,
-            search=self._search,
-            summary=self._compactor.get_saved_summary(len(turns)),
+            search_is_allowed=self._search_is_allowed,
+            compaction_summary=self._compactor.get_saved_summary(len(turns)),
             turns=list(turns),
         )
         return built
@@ -918,7 +917,7 @@ class ChatTab(PySide6.QtCore.QObject):
     def _render(
         self,
         markdown: str,
-        searches: collections.abc.Sequence[dict] = (),
+        searches: collections.abc.Sequence[WebSearch] = (),
         searching: bool = False,
         truncated: bool = False,
     ) -> str:
@@ -945,7 +944,9 @@ class ChatStatus(PySide6.QtCore.QObject):
         def show_left():
             can_search = session.choice.can_search
             search = (
-                [gui.status.make_segment("\ueb01", "", "blue" if can_search else "muted")] if session.search else []
+                [gui.status.make_segment("\ueb01", "", "blue" if can_search else "muted")]
+                if session.search_is_allowed
+                else []
             )
             incognito = [gui.status.make_segment(INCOGNITO_ICON, "", "purple")] if session.incognito else []
             voice = [gui.status.make_segment(VOICE_ICON, "", "green", "/voice")] if session.voice else []
@@ -953,7 +954,7 @@ class ChatStatus(PySide6.QtCore.QObject):
 
         show_left()
         session.incognito_changed.connect(show_left)
-        session.search_changed.connect(show_left)
+        session.search_is_allowed_changed.connect(show_left)
         session.voice_changed.connect(show_left)
         session.choice.changed.connect(show_left)
 

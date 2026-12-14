@@ -16,8 +16,8 @@ PageSection {
         }
 
         SettingsSwitch {
-            checked: AI.search
-            onToggled: AI.set_search(checked)
+            checked: AI.search_is_allowed
+            onToggled: AI.set_search_is_allowed(checked)
         }
     }
 

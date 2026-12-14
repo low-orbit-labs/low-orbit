@@ -71,7 +71,7 @@ def ask(request: ai.backends.exchange.ModelRequest, reply: ai.backends.exchange.
         }
         for tool in request.tools
     ]
-    if request.search:
+    if request.search_is_allowed:
         offered.append({"type": "web_search"})
     if offered:
         arguments["tools"] = offered
