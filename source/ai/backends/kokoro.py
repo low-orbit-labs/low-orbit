@@ -1,4 +1,4 @@
-import threading
+from threading import Lock
 
 import numpy
 
@@ -37,7 +37,7 @@ DEFAULT = "af_heart"
 # Kokoro, which speaks on this computer with the model bundled with the chat.
 class Kokoro:
     def __init__(self):
-        self._lock = threading.Lock()
+        self._lock = Lock()
         self._model = None
 
     # Says text in the voice, or in the default one if Kokoro doesn't have it, as mono 16-bit samples and their rate.

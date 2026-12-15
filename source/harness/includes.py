@@ -1,18 +1,20 @@
-import base64
+from collections.abc import Callable
+from pathlib import PurePath
+from PySide6.QtCore import QObject
+from ai.attachments import AttachmentError
+from gui.fonts import Fonts
+from gui.markdown import MarkdownHighlighter
+from gui.saved_dialogues import Attachment
+from gui.theme import Theme
+from harness.workspace_files import ToolError, WorkspaceFiles
+
 import itertools
 import os
-import pathlib
 import re
 
 import PySide6.QtCore
-import PySide6.QtGui
 
 import ai.attachments
-import gui.fonts
-import gui.markdown
-import gui.theme
-import harness.saved_sessions
-import harness.workspace_files
 
 # A file or folder included in a message, as @[its path in the workspace].
 INCLUDE = re.compile(r"@\[([^\]\n]*)\]")
@@ -25,11 +27,11 @@ FOLDER_FILES = 2_000
 SHOWN = 50
 
 
-# The files and folders a message includes, each a harness.saved_sessions.Attachment, as a turn keeps them. Also returns
-# why any couldn't be included.
+# The files and folders a message includes, as a turn keeps them. keep(name, mime_type, data) keeps each one's data and
+# returns its Attachment. Also returns why any couldn't be included.
 def collect_included(
-    files: harness.workspace_files.WorkspaceFiles, text: str
-) -> tuple[list[harness.saved_sessions.Attachment], list[str]]:
+    files: WorkspaceFiles, text: str, keep: Callable[[str, str, bytes], Attachment]
+) -> tuple[list[Attachment], list[str]]:
     included = []
     problems = []
     for path in dict.fromkeys(match.group(1).strip() for match in INCLUDE.finditer(text)):
@@ -39,43 +41,35 @@ def collect_included(
             found, size = files.get_kind(path)
             if found == "folder":
                 listed = list(itertools.islice(files.walk(path), FOLDER_FILES))
-                kind, data = "text/plain", ("\n".join(listed) or "(It has no files.)").encode()
+                mime_type, data = "text/plain", ("\n".join(listed) or "(It has no files.)").encode()
                 path = path.rstrip("/") + "/"
             elif size > ai.attachments.FILE_LIMIT:
-                raise ai.attachments.AttachmentError(f"{path} is too big to include.")
+                raise AttachmentError(f"{path} is too big to include.")
             else:
-                kind, data = ai.attachments.prepare_file(path, files.read_data(path))
-        except harness.workspace_files.ToolError as error:
+                mime_type, data = ai.attachments.prepare_file(path, files.read_data(path))
+        except (ToolError, AttachmentError) as error:
             problems.append(str(error))
             continue
-        except ai.attachments.AttachmentError as error:
-            problems.append(str(error).replace("attach", "include"))
-            continue
-        included.append(harness.saved_sessions.Attachment(path, kind, base64.b64encode(data).decode()))
+        included.append(keep(path, mime_type, data))
     return included, problems
 
 
-# A turn's included files as a message's attachments, in the form that answer in ai.backends.router takes.
-def make_attachments(included: list[harness.saved_sessions.Attachment]) -> list[dict]:
-    return [{"name": item.name, "type": item.type, "data": base64.b64decode(item.data)} for item in included]
-
-
-def has_path(files: harness.workspace_files.WorkspaceFiles, path: str) -> bool:
+def has_path(files: WorkspaceFiles, path: str) -> bool:
     try:
         files.get_kind(path.strip())
-    except harness.workspace_files.ToolError:
+    except ToolError:
         return False
     return True
 
 
 # Colors the input as Markdown, and each @[path] in it green if the workspace has it, or red if it doesn't.
-class IncludeHighlighter(gui.markdown.MarkdownHighlighter):
+class IncludeHighlighter(MarkdownHighlighter):
     def __init__(
         self,
-        theme: gui.theme.Theme,
-        files: harness.workspace_files.WorkspaceFiles,
-        parent: PySide6.QtCore.QObject | None = None,
-        fonts: gui.fonts.Fonts | None = None,
+        theme: Theme,
+        files: WorkspaceFiles,
+        parent: QObject | None = None,
+        fonts: Fonts | None = None,
     ):
         super().__init__(theme, parent, fonts)
         self._files = files
@@ -90,12 +84,12 @@ class IncludeHighlighter(gui.markdown.MarkdownHighlighter):
 
 # Completes an @ being typed with the workspace's files: first the paths that start with what's typed, then those
 # whose name does, then those that contain it. Picking a folder goes into it, and picking it again includes it.
-class IncludeCompleter(PySide6.QtCore.QObject):
+class IncludeCompleter(QObject):
     ghost_changed = PySide6.QtCore.Signal()
     options_changed = PySide6.QtCore.Signal()
     replace = PySide6.QtCore.Signal(str, int)
 
-    def __init__(self, files: harness.workspace_files.WorkspaceFiles, parent: PySide6.QtCore.QObject | None = None):
+    def __init__(self, files: WorkspaceFiles, parent: QObject | None = None):
         super().__init__(parent)
         self._files = files
         self._text = ""
@@ -163,9 +157,7 @@ class IncludeCompleter(PySide6.QtCore.QObject):
 
     def _list_paths(self) -> list[str]:
         files = list(itertools.islice(self._files.walk("."), LISTED))
-        folders = {
-            str(parent) + "/" for path in files for parent in pathlib.PurePath(path).parents if str(parent) != "."
-        }
+        folders = {str(parent) + "/" for path in files for parent in PurePath(path).parents if str(parent) != "."}
         return [*sorted(folders), *files]
 
     def _match_paths(self, typed: str) -> list[str]:
@@ -175,7 +167,7 @@ class IncludeCompleter(PySide6.QtCore.QObject):
 
         def rank(path: str) -> tuple[int, int, str]:
             lowered = path.casefold()
-            name = pathlib.PurePath(path).name.casefold()
+            name = PurePath(path).name.casefold()
             order = 0 if lowered.startswith(folded) else 1 if name.startswith(folded) else 2
             return order, path.rstrip("/").count("/"), lowered
 

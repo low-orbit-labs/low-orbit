@@ -2,11 +2,11 @@ import QtQuick
 import QtQuick.Controls
 import QtQuick.Layouts
 
-// Picks a choice's AI model, from every provider that's set up, and how much effort the model puts in. The choice is
-// a tab's own or an app's default.
+// Picks a backend's AI model, from every provider that's set up, and how much effort the model puts in. The picked
+// backend is a tab's own or an app's default.
 StatusPopup {
     id: picker
-    property var choice: AI.main
+    property var pickedBackend: AI.main
     readonly property color raisedColor: Qt.tint(Theme.surface, Qt.rgba(Theme.border.r, Theme.border.g, Theme.border.b, 0.5))
     signal openPage(string kind)
     onAboutToShow: AI.refresh()
@@ -14,7 +14,7 @@ StatusPopup {
     // A heading for each provider that's set up, then its models, or a note while it has none.
     rows: {
         const row = (kind, text, extra) => Object.assign(
-            { kind: kind, text: text, icon: "", style: "", chosen: false, current: false }, extra);
+            { kind: kind, text: text, icon: "", style: "", picked: false, current: false }, extra);
         const rows = [];
         for (const provider of AI.listing) {
             rows.push(row("heading", provider.name));
@@ -26,14 +26,15 @@ StatusPopup {
                 rows.push(row("note", "It has no models.", { style: "muted" }));
             } else {
                 for (const model of provider.models) {
-                    const chosen = provider.id === picker.choice.provider && model.id === picker.choice.model;
-                    rows.push(row("item", model.name, { chosen: chosen, provider: provider.id, model: model.id }));
+                    const picked = provider.id === picker.pickedBackend.provider
+                        && model.id === picker.pickedBackend.model;
+                    rows.push(row("item", model.name, { picked: picked, provider: provider.id, model: model.id }));
                 }
             }
         }
         return rows;
     }
-    onPicked: row => picker.choice.choose(row.provider, row.model)
+    onPicked: row => picker.pickedBackend.pick(row.provider, row.model)
 
     Label {
         Layout.fillWidth: true
@@ -59,13 +60,13 @@ StatusPopup {
         Layout.fillWidth: true
         Layout.topMargin: 4
         Layout.bottomMargin: 4
-        visible: picker.choice.efforts.length > 0
+        visible: picker.pickedBackend.efforts.length > 0
         implicitHeight: 1
         color: Theme.border
     }
 
     Label {
-        visible: picker.choice.efforts.length > 0
+        visible: picker.pickedBackend.efforts.length > 0
         padding: 4
         leftPadding: 8
         text: "Effort"
@@ -77,27 +78,27 @@ StatusPopup {
         Layout.fillWidth: true
         Layout.leftMargin: 4
         Layout.bottomMargin: 4
-        visible: picker.choice.efforts.length > 0
+        visible: picker.pickedBackend.efforts.length > 0
         spacing: 4
 
         Repeater {
-            model: picker.choice.efforts
+            model: picker.pickedBackend.efforts
 
             Label {
                 id: effort
                 required property string modelData
-                readonly property bool chosen: picker.choice.effort === modelData
+                readonly property bool picked: picker.pickedBackend.effort === modelData
                 leftPadding: 10
                 rightPadding: 10
                 topPadding: 4
                 bottomPadding: 4
                 text: modelData
-                color: chosen ? Theme.text : Theme.muted
+                color: effort.picked ? Theme.text : Theme.muted
 
                 background: Rectangle {
                     radius: 8
-                    color: effort.chosen || effortHover.hovered ? picker.raisedColor : "transparent"
-                    border.color: effort.chosen ? Theme.accent2 : "transparent"
+                    color: effort.picked || effortHover.hovered ? picker.raisedColor : "transparent"
+                    border.color: effort.picked ? Theme.accent2 : "transparent"
                 }
 
                 HoverHandler {
@@ -106,7 +107,7 @@ StatusPopup {
                 }
 
                 TapHandler {
-                    onTapped: picker.choice.set_effort(effort.modelData)
+                    onTapped: picker.pickedBackend.set_effort(effort.modelData)
                 }
             }
         }

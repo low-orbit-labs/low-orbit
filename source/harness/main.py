@@ -1,15 +1,22 @@
-import argparse
-import pathlib
+from argparse import ArgumentParser
+from pathlib import Path
+from PySide6.QtCore import QObject, QTimer, QUrl
+from gui.app import App
+from gui.meta_commands import MetaCommandError
+from harness.diffs import DiffApps
+from harness.harness_tab import HarnessDefaults, HarnessTab
+from harness.hosts import Hosts
+from harness.recent_workspaces import RecentWorkspaces
+from shell.ssh import SshHost
+
+import contextlib
 import shlex
 import sys
 
-import PySide6.QtCore
 import PySide6.QtQml
 
-import gui.app
-import harness.diffs
 import harness.harness_tab
-import harness.hosts
+import harness.recent_workspaces
 import harness.sandbox
 import harness.saved_sessions
 import harness.subagents
@@ -17,13 +24,11 @@ import shell.ssh
 
 
 def main() -> int:
-    parser = argparse.ArgumentParser(
-        prog="lo-harness", description="An AI agent that works in a folder of your choice."
-    )
+    parser = ArgumentParser(prog="lo-harness", description="An AI agent that works in a folder of your choice.")
     parser.add_argument(
         "directory",
         nargs="?",
-        type=pathlib.Path,
+        type=Path,
         help="the directory to work in (default: open the start screen, or with any option below but --ssh, the "
         "current directory)",
     )
@@ -57,7 +62,7 @@ def main() -> int:
         "--add-dir",
         action="append",
         default=[],
-        type=pathlib.Path,
+        type=Path,
         metavar="FOLDER",
         help="another folder for the agent to work in, as /add-dir adds; it can be given more than once",
     )
@@ -75,7 +80,7 @@ def main() -> int:
     directory = given.directory
     options = (given.last, given.resume, given.model, given.mode, given.add_dir, given.search, given.no_sandbox)
     if directory is None and given.ssh is None and any(option not in (None, False, []) for option in options):
-        directory = pathlib.Path.cwd()
+        directory = Path.cwd()
     if given.add_dir and given.ssh is not None:
         parser.error("--add-dir works only on this machine")
     for added in given.add_dir:
@@ -91,32 +96,31 @@ def main() -> int:
         if not arguments or directory is None or not directory.is_absolute():
             parser.error("--ssh needs ssh's arguments and the absolute path of a directory on the machine")
         workspace = shell.ssh.make_target(arguments, directory)
-        folder = PySide6.QtCore.QUrl(workspace)
+        folder = QUrl(workspace)
     else:
         if directory is not None and not directory.is_dir():
             parser.error(f"{directory} is not a directory")
         if directory is not None and (problem := harness.sandbox.find_workspace_problem(directory)):
             parser.error(problem)
         workspace = None if directory is None else str(directory.resolve())
-        folder = None if directory is None else PySide6.QtCore.QUrl.fromLocalFile(workspace)
-    sessions = harness.saved_sessions.SavedSessions()
+        folder = None if directory is None else QUrl.fromLocalFile(workspace)
+    app = App("Low-Orbit Harness", "harness", Path(__file__).parent, assistant=True)
+    recent_workspaces = RecentWorkspaces(app.settings)
     # A folder reopens the saved sessions its tabs had when the harness last quit, if they can still be read, or else
     # opens a new one.
     targets = []
     if workspace is not None:
-        kept = harness.saved_sessions.find_reopened(workspace)
-        targets = [target for target in kept if sessions.load(target.toLocalFile()) is not None] or [folder]
+        saved = recent_workspaces.get_sessions(workspace)
+        kept = harness.recent_workspaces.find_reopened(workspace)
+        targets = [target for target in kept if saved.load(target.toLocalFile()) is not None] or [folder]
     # A continued or resumed session opens alone, and so does a new one for a prompt. --resume with no words, or with
     # words that match several sessions, opens a new session and shows the list to pick from.
     resumed = None
     picking = None
     if given.last or given.resume:
         where = harness.saved_sessions.describe_folder(workspace)
-        found = [
-            PySide6.QtCore.QUrl(row["target"])
-            for row in sessions.find_sessions(workspace, given.resume or "")
-            if row.get("target")
-        ]
+        rows = recent_workspaces.get_sessions(workspace).find_sessions(given.resume or "")
+        found = [QUrl(row["target"]) for row in rows if row.get("target")]
         if not found:
             parser.error(
                 f"no session saved in {where} has {given.resume!r} in its name"
@@ -124,7 +128,7 @@ def main() -> int:
                 else f"no session is saved in {where} yet"
             )
         if given.last:
-            found = [max(found, key=lambda target: pathlib.Path(target.toLocalFile()).stat().st_mtime)]
+            found = [max(found, key=lambda target: Path(target.toLocalFile()).stat().st_mtime)]
         if len(found) == 1:
             resumed = found[0]
         else:
@@ -137,58 +141,51 @@ def main() -> int:
         targets = [resumed]
     elif picking is not None or given.prompt is not None:
         targets = [folder]
-    app = gui.app.App("Low-Orbit Harness", "harness", pathlib.Path(__file__).parent, assistant=True)
-    PySide6.QtQml.qmlRegisterSingletonInstance(
-        harness.saved_sessions.SavedSessions, "harness", 1, 0, "SavedSessions", sessions
-    )
-    defaults = harness.harness_tab.Defaults(app.settings)
-    PySide6.QtQml.qmlRegisterSingletonInstance(harness.harness_tab.Defaults, "harness", 1, 0, "Harness", defaults)
-    hosts = harness.hosts.Hosts()
-    PySide6.QtQml.qmlRegisterSingletonInstance(harness.hosts.Hosts, "harness", 1, 0, "Hosts", hosts)
-    diff_apps = harness.diffs.DiffApps(app.settings)
-    PySide6.QtQml.qmlRegisterSingletonInstance(harness.diffs.DiffApps, "harness", 1, 0, "DiffApps", diff_apps)
+    PySide6.QtQml.qmlRegisterSingletonInstance(RecentWorkspaces, "harness", 1, 0, "RecentWorkspaces", recent_workspaces)
+    defaults = HarnessDefaults(app.settings)
+    PySide6.QtQml.qmlRegisterSingletonInstance(HarnessDefaults, "harness", 1, 0, "Harness", defaults)
+    hosts = Hosts()
+    PySide6.QtQml.qmlRegisterSingletonInstance(Hosts, "harness", 1, 0, "Hosts", hosts)
+    diff_apps = DiffApps(app.settings)
+    PySide6.QtQml.qmlRegisterSingletonInstance(DiffApps, "harness", 1, 0, "DiffApps", diff_apps)
 
     # A tab's target is a folder or a saved session, either of which may be on another machine. Returns None for
     # anything else, or for a folder that can't be used.
-    def make_session(
-        target: PySide6.QtCore.QUrl, parent: PySide6.QtCore.QObject
-    ) -> harness.harness_tab.HarnessTab | None:
+    def make_session(target: QUrl, parent: QObject) -> HarnessTab | None:
         # A subagent's transcript, as long as its parent session still holds it.
         if target.scheme() == "subagent":
             return harness.subagents.SUBAGENTS.get(target.path())
         workspace = None
         path = None
         if target.scheme() == "ssh":
-            workspace = target.toString(PySide6.QtCore.QUrl.ComponentFormattingOption.FullyEncoded)
+            workspace = target.toString(QUrl.ComponentFormattingOption.FullyEncoded)
         elif target.isLocalFile():
-            local = pathlib.Path(target.toLocalFile())
+            local = Path(target.toLocalFile())
             if local.is_dir():
                 workspace = str(local)
-            elif (saved := sessions.load(local)) is not None:
+            else:
                 path = local
-                workspace = saved["workspace"]
+                workspace = harness.saved_sessions.read_workspace(local)
         if workspace is None:
             return None
         shared = (app.settings, app.theme, app.fonts, app.accounts, parent)
         if (remote := shell.ssh.parse_target(workspace)) is not None:
-            host = shell.ssh.SshHost(remote[0])
+            host = SshHost(remote[0])
             try:
                 folder = host.connect(remote[1])
             except OSError as error:
                 print(f"lo-harness: {error}", file=sys.stderr)
                 return None
-            return harness.harness_tab.HarnessTab(sessions, folder, path, *shared, host=host)
-        folder = pathlib.Path(workspace)
+            return HarnessTab(recent_workspaces, folder, path, *shared, host=host)
+        folder = Path(workspace)
         if not folder.is_dir() or harness.sandbox.find_workspace_problem(folder):
             return None
-        return harness.harness_tab.HarnessTab(sessions, folder, path, *shared)
+        return HarnessTab(recent_workspaces, folder, path, *shared)
 
     starting = {target.toString() for target in targets}
 
     # Only the tabs the harness starts with take the command line's options.
-    def open_session(
-        target: PySide6.QtCore.QUrl, parent: PySide6.QtCore.QObject
-    ) -> harness.harness_tab.HarnessTab | None:
+    def open_session(target: QUrl, parent: QObject) -> HarnessTab | None:
         session = make_session(target, parent)
         if session is None or target.toString() not in starting:
             return session
@@ -199,17 +196,20 @@ def main() -> int:
             session.run_command("search", "")
         # Without bubblewrap, its commands run outside a sandbox already.
         if given.no_sandbox and not session.unsandboxed:
-            session.run_command("sandbox", "")
+            with contextlib.suppress(MetaCommandError):
+                session.run_command("sandbox", "")
         for added in given.add_dir:
-            if not session.run_command("add-dir", str(added.resolve())):
-                print(f"lo-harness: {added} is the directory, in it or holds it, or added already", file=sys.stderr)
+            try:
+                session.run_command("add-dir", str(added.resolve()))
+            except MetaCommandError as error:
+                print(f"lo-harness: {error}", file=sys.stderr)
         waiting = False
 
         # Runs once the tab is up. The model given can be picked only after the providers have listed theirs, so this
         # waits for that before sending the prompt or showing the sessions to resume.
         def begin():
             nonlocal waiting
-            picked = given.model is None or session.choice.pick_model(given.model)
+            picked = given.model is None or session.picked_backend.pick_model(given.model)
             if not picked and any(provider["loading"] and not provider["problem"] for provider in app.accounts.listing):
                 if not waiting:
                     app.accounts.changed.connect(begin)
@@ -227,7 +227,7 @@ def main() -> int:
             if picking is not None:
                 session.popup.emit("sessions", picking)
 
-        PySide6.QtCore.QTimer.singleShot(0, begin)
+        QTimer.singleShot(0, begin)
         return session
 
     code = app.run(
@@ -240,9 +240,9 @@ def main() -> int:
     # Remembers the saved sessions open in tabs, by folder, to reopen next time. Subagents' transcripts aren't kept.
     tabs = {}
     for session in app.tabs.sessions:
-        if isinstance(session, harness.harness_tab.HarnessTab) and session.target.isLocalFile():
+        if isinstance(session, HarnessTab) and session.target.isLocalFile():
             tabs.setdefault(session.key, []).append(session.target.toLocalFile())
-    sessions.keep_tabs(tabs)
+    recent_workspaces.keep_tabs(tabs)
     return code
 
 

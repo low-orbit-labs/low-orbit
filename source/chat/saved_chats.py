@@ -1,37 +1,20 @@
-import contextlib
+from pathlib import Path
+from PySide6.QtCore import QObject, QUrl
+from ai.picked_backend import PickedModel
+from gui.markdown import WebSearch
+from gui.saved_dialogues import Attachment, SavedDialogues
+from gui.settings import Settings
+
 import dataclasses
-import hashlib
-import pathlib
-import re
 import shutil
 
 import PySide6.QtCore
 
-import ai.attachments
-import gui.saved_items
+import gui.saved_dialogues
 import gui.status
 import places
-from gui.markdown import WebSearch
 
 FOLDER = places.DATA / "chats"
-# An attachment's id, which is also its file's name in its chat's folder: the hash of its data and its kind's suffix.
-ATTACHMENT_ID = re.compile(r"[0-9a-f]{64}\.[a-z]+")
-
-
-# A file sent with a message. It holds its data in _data while that isn't in its chat's folder, like before the chat
-# is saved or in an incognito chat. _data isn't saved with the chat.
-@dataclasses.dataclass(frozen=True)
-class Attachment:
-    name: str
-    type: str
-    id: str
-    _data: bytes | None = dataclasses.field(default=None, compare=False, repr=False)
-
-
-# An attachment that holds its data.
-def make_attachment(name: str, kind: str, data: bytes) -> Attachment:
-    key = hashlib.sha256(data).hexdigest() + ai.attachments.SUFFIXES[kind]
-    return Attachment(name, kind, key, data)
 
 
 # A message and its reply. Its web_searches are those made for the reply.
@@ -42,7 +25,7 @@ class Turn:
     error: str | None = None
     duration: str = ""
     model: str = ""
-    tokens: int = 0
+    num_tokens: int = 0
     web_searches: list[WebSearch] = dataclasses.field(default_factory=list)
     attachments: list[Attachment] = dataclasses.field(default_factory=list)
     truncated: bool = False
@@ -52,24 +35,21 @@ class Turn:
 class Chat:
     name: str | None = None
     instructions: str | None = None
-    choice: dict = dataclasses.field(default_factory=dict)
-    assistant_choice: dict = dataclasses.field(default_factory=dict)
-    tokens: int = 0
+    picked_model: PickedModel = dataclasses.field(default_factory=PickedModel)
+    picked_assistant: PickedModel = dataclasses.field(default_factory=PickedModel)
+    num_tokens: int = 0
     search_is_allowed: bool | None = None
     compaction_summary: dict | None = None
     turns: list[Turn] = dataclasses.field(default_factory=list)
 
-    # The chat that a saved file's data holds. The file may come from an older version or have been changed by hand, so
-    # whatever in its turns isn't as expected is left out.
+    # The chat that a saved file's data holds. The file may have been changed by hand, so whatever in its turns isn't
+    # as expected is left out.
     @classmethod
     def parse(cls, data: dict) -> Chat:
         turns = []
         for saved in data["turns"]:
             if not isinstance(saved, dict):
                 continue
-            # Older chats called them searches, and the oldest saved only a count of them.
-            if "web_searches" not in saved and "searches" in saved:
-                saved = saved | {"web_searches": saved["searches"]}
             known = {field.name: saved[field.name] for field in dataclasses.fields(Turn) if field.name in saved}
             turn = Turn(**known)
             items = turn.web_searches if isinstance(turn.web_searches, list) else []
@@ -77,37 +57,25 @@ class Chat:
             for item in items:
                 if isinstance(item, dict) and isinstance(item.get("query"), str) and isinstance(item.get("at"), int):
                     turn.web_searches.append(WebSearch(item["query"], item["at"]))
-            items = turn.attachments if isinstance(turn.attachments, list) else []
-            turn.attachments = []
-            for item in items:
-                if isinstance(item, dict) and all(isinstance(item.get(key), str) for key in ("name", "type", "id")):
-                    turn.attachments.append(Attachment(item["name"], item["type"], item["id"]))
+            turn.attachments = gui.saved_dialogues.parse_attachments(turn.attachments)
             turns.append(turn)
-        # A chat saved before totals were kept gets the sum of its replies' tokens.
-        tokens = data.get("tokens")
-        if not isinstance(tokens, int):
-            tokens = sum(turn.tokens for turn in turns)
-        # Older chats called them search and summary.
-        search_is_allowed = data.get("search_is_allowed", data.get("search"))
+        num_tokens = data.get("num_tokens")
+        search_is_allowed = data.get("search_is_allowed")
         chat = cls(
             name=data["name"],
             instructions=data.get("instructions"),
-            choice=data.get("choice") or {},
-            assistant_choice=data.get("assistant_choice") or {},
-            tokens=tokens,
+            picked_model=PickedModel.parse(data.get("picked_model")),
+            picked_assistant=PickedModel.parse(data.get("picked_assistant")),
+            num_tokens=num_tokens if isinstance(num_tokens, int) else 0,
             search_is_allowed=search_is_allowed if isinstance(search_is_allowed, bool) else None,
-            compaction_summary=data.get("compaction_summary", data.get("summary")),
+            compaction_summary=data.get("compaction_summary"),
             turns=turns,
         )
         return chat
 
-    # The chat as the data its file holds, which leaves out its attachments' data.
+    # The chat as the data its file holds.
     def dump(self) -> dict:
-        data = dataclasses.asdict(self)
-        for turn in data["turns"]:
-            for attachment in turn["attachments"]:
-                del attachment["_data"]
-        return data
+        return dataclasses.asdict(self)
 
     @property
     def attachments(self) -> list[Attachment]:
@@ -125,21 +93,35 @@ class Chat:
         return text
 
 
-# The saved chats, kept as gui.saved_items keeps them. A chat's attachments are in a folder beside its file, with the
-# same name. An attachment in several chats is in each one's folder.
-class SavedChats(gui.saved_items.SavedItems):
+# The saved chats, kept as gui.saved_dialogues keeps them: each in a folder of its own, which also holds the files
+# attached to its messages. An attachment in several chats is in each one's folder.
+class SavedChats(SavedDialogues):
     # Repeats changed for rows, because a property can't be notified by a signal inherited from the base class.
     rows_changed = PySide6.QtCore.Signal()
+    deletes_old_changed = PySide6.QtCore.Signal()
 
-    def __init__(self, parent: PySide6.QtCore.QObject | None = None):
-        super().__init__(FOLDER, parent)
+    def __init__(self, settings: Settings, parent: QObject | None = None):
+        super().__init__(FOLDER, settings, parent)
+        self._settings = settings
         self.changed.connect(self.rows_changed)
 
     def _validate(self, data) -> bool:
         return super()._validate(data) and isinstance(data.get("turns"), list)
 
-    def _on_deleted(self, path: pathlib.Path):
-        shutil.rmtree(path.with_suffix(""), ignore_errors=True)
+    # A chat's folder goes with it. A file opened from elsewhere isn't in a chat's folder, so nothing more goes.
+    def _on_deleted(self, path: Path):
+        if path.parent.parent == self.folder:
+            shutil.rmtree(path.parent, ignore_errors=True)
+
+    # Whether chats left unchanged for 30 days are deleted as the chat starts, for the Settings page.
+    @PySide6.QtCore.Property(bool, notify=deletes_old_changed)
+    def deletes_old(self) -> bool:
+        return self._settings.get(gui.saved_dialogues.DELETE_OLD) is True
+
+    @PySide6.QtCore.Slot(bool)
+    def set_deletes_old(self, deletes_old: bool):
+        self._settings.set(gui.saved_dialogues.DELETE_OLD, deletes_old, own=True)
+        self.deletes_old_changed.emit()
 
     # The saved chats as rows for a list, like the start screen's: the pinned first, then the rest, both with the last
     # changed first. The last row deletes all but the pinned.
@@ -153,7 +135,7 @@ class SavedChats(gui.saved_items.SavedItems):
     def find_chats(self, query: str) -> list[dict]:
         words = query.casefold().split()
 
-        def has_words(path: pathlib.Path) -> bool:
+        def has_words(path: Path) -> bool:
             chat = self.load_chat(path)
             text = chat.searchable_text if chat is not None else ""
             return all(word in text for word in words)
@@ -163,61 +145,31 @@ class SavedChats(gui.saved_items.SavedItems):
         if words:
             return rows or [gui.status.make_row("note", "No chats match.", style="muted")]
         if len(self._pinned) < len(self._names):
-            text = "Delete all but the pinned" if self._pinned else "Delete all"
             question = "Delete every chat that isn't pinned?" if self._pinned else "Delete every chat?"
             confirm = {"text": question, "button": "Delete all"}
             # Codicons' trash.
-            rows.append(gui.status.make_row("item", text, "", "red", action="delete_all", confirm=confirm))
+            rows.append(gui.status.make_row("item", "Delete all", "", "red", action="delete_all", confirm=confirm))
         return rows
 
     # The chat saved at path, or None if it isn't there, can't be read or isn't valid.
-    def load_chat(self, path: pathlib.Path) -> Chat | None:
+    def load_chat(self, path: Path) -> Chat | None:
         data = self.load(path)
         return Chat.parse(data) if data is not None else None
 
-    # An attachment's data, or None if it's gone: what it holds, or else its file in the folder of the chat at path.
-    def read_attachment(self, path: pathlib.Path | None, attachment: Attachment) -> bytes | None:
-        if attachment._data is not None:
-            return attachment._data
-        if path is not None:
-            with contextlib.suppress(OSError):
-                return (path.with_suffix("") / attachment.id).read_bytes()
-        return None
-
-    # Gives the chat at path copies of the attachments of the chat at source, as a fork has.
-    def copy_attachments(self, source: pathlib.Path, path: pathlib.Path):
-        folder = source.with_suffix("")
-        if folder.is_dir():
-            shutil.copytree(folder, path.with_suffix(""))
-
-    # A chat's attachments are written to its folder first, and those it no longer has are deleted from it after.
-    def save_chat(self, path: pathlib.Path, chat: Chat, pin: bool = False):
-        folder = path.with_suffix("")
-        used = set()
-        for attachment in chat.attachments:
-            if not ATTACHMENT_ID.fullmatch(attachment.id):
-                continue
-            used.add(attachment.id)
-            file = folder / attachment.id
-            if not file.exists() and attachment._data is not None:
-                folder.mkdir(parents=True, exist_ok=True)
-                written = file.with_name(file.name + ".new")
-                written.write_bytes(attachment._data)
-                written.replace(file)
+    # The chat's attachments are to be in its folder already. Those there that it no longer has are deleted.
+    def save_chat(self, path: Path, chat: Chat, pin: bool = False):
         self.save(path, chat.dump(), pin)
+        used = {attachment.file_name for attachment in chat.attachments}
+        folder = path.parent / gui.saved_dialogues.ATTACHMENTS
         if folder.is_dir():
             for file in folder.iterdir():
                 if file.name not in used:
                     file.unlink()
-            if not used:
-                folder.rmdir()
 
-    # Handles a button in a list of the chats. delete_all takes no target, and deletes all but the pinned.
-    @PySide6.QtCore.Slot(str, str)
-    def act(self, name: str, target: str):
-        if name != "delete_all":
-            super().act(name, target)
-            return
-        for path in [path for path in self._names if path not in self._pinned]:
+    # Deletes every chat that isn't pinned, as the last row of a list does.
+    @PySide6.QtCore.Slot()
+    def delete_all(self):
+        unpinned = [path for path in self.paths if not self.is_pinned(path)]
+        for path in unpinned:
             self.delete(path)
-            self.deleted_by_user.emit(PySide6.QtCore.QUrl.fromLocalFile(str(path)).toString())
+            self.deleted_by_user.emit(QUrl.fromLocalFile(str(path)).toString())

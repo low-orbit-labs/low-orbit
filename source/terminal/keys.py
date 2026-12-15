@@ -1,11 +1,11 @@
-import PySide6.QtCore
+from PySide6.QtCore import Qt
 
 
 def encode_key(key: int, modifiers: int, text: str, application: bool = False) -> str:
-    Key = PySide6.QtCore.Qt.Key
-    shift = PySide6.QtCore.Qt.KeyboardModifier.ShiftModifier.value
-    alt = PySide6.QtCore.Qt.KeyboardModifier.AltModifier.value
-    control = PySide6.QtCore.Qt.KeyboardModifier.ControlModifier.value
+    Key = Qt.Key
+    shift = Qt.KeyboardModifier.ShiftModifier.value
+    alt = Qt.KeyboardModifier.AltModifier.value
+    control = Qt.KeyboardModifier.ControlModifier.value
     cursor_keys = {
         Key.Key_Up: "A",
         Key.Key_Down: "B",

@@ -1,27 +1,12 @@
-import base64
-import pathlib
+from collections.abc import Callable
+from pathlib import Path
+from gui.saved_dialogues import Attachment
+from harness.saved_sessions import MessageStep, TextStep, ToolCallStep, Turn
+
 import re
 
-import harness.memories
-import harness.saved_sessions
 import harness.tools
 
-# The icon on each kind of call's line in a reply: Codicons' file, folder, search and edit. Commands have
-# TERMINAL_ICON, and subagents SUBAGENT_ICON.
-CALL_ICONS = {
-    "read_file": "\uea7b",
-    "list_files": "\uea83",
-    "search_files": "\uea6d",
-    "write_file": "\uea73",
-    "edit_file": "\uea73",
-    # Codicons' lightbulb, for the agent's memories.
-    **dict.fromkeys(harness.memories.NAMES, "\uea61"),
-    # Codicons' globe, for a page opened in the browser.
-    "make_artifact": "\ueb01",
-}
-SUBAGENT_ICON = "\uea7e"
-# Codicons' terminal, for a command.
-TERMINAL_ICON = ""
 # Codicons' chevrons, after a line whose details can be shown, pointing down while they are.
 CHEVRON = "\ueab6"
 CHEVRON_OPEN = "\ueab4"
@@ -39,18 +24,14 @@ def fence_text(text: str, language: str = "") -> str:
     return f"{fence}{language}\n{text}\n{fence}"
 
 
-# The given files that are text, joined into one text with each under its name, for where files can't be attached.
-def read_attached_text(files: list[harness.saved_sessions.Attachment], most: int = 4000) -> str:
+# The given files that are text, each {name, mime_type, data}, joined into one text with each under its name, for where
+# files can't be attached.
+def read_attached_text(files: list[dict], most: int = 4000) -> str:
     texts = []
     for file in files:
-        if file.type == "text/plain":
-            texts.append(f"{file.name}:\n{base64.b64decode(file.data).decode(errors='replace')[:most]}")
+        if file["mime_type"] == "text/plain":
+            texts.append(f"{file['name']}:\n{file['data'].decode(errors='replace')[:most]}")
     return "\n\n".join(texts)
-
-
-# Text as a file given to the agent with a note.
-def make_text_file(name: str, text: str) -> harness.saved_sessions.Attachment:
-    return harness.saved_sessions.Attachment(name, "text/plain", base64.b64encode(text.encode()).decode())
 
 
 # A command's output as plain text: without escape sequences, with only what was last written over each line, and
@@ -65,12 +46,12 @@ def make_plain(data: bytes) -> str:
 
 
 # What the agent said last in a turn.
-def get_last_text(turn: harness.saved_sessions.Turn) -> str:
-    return next((step["text"] for step in reversed(turn.steps) if step["kind"] == "text" and step["text"]), "")
+def get_last_text(turn: Turn) -> str:
+    return next((step.text for step in reversed(turn.steps) if isinstance(step, TextStep) and step.text), "")
 
 
 # Counts a file as changed in the turn: what it held before its first change there, and what it holds now.
-def record_change(turn: harness.saved_sessions.Turn, path: str, before: str | dict | None, after: str | dict | None):
+def record_change(turn: Turn, path: str, before: str | dict | None, after: str | dict | None):
     turn.changes.setdefault(path, {"before": before})["after"] = after
 
 
@@ -78,84 +59,63 @@ def record_change(turn: harness.saved_sessions.Turn, path: str, before: str | di
 # is red if the call failed, and yellow while it waits to be allowed. printed and preview are as build_details takes
 # them. shown is whether the line's details show, which its chevron reflects.
 def build_line(
-    step: dict, subagents: dict, printed: bytes | None = None, preview: str | None = None, shown: bool = False
+    step: ToolCallStep, subagents: dict, printed: bytes | None = None, preview: str | None = None, shown: bool = False
 ) -> tuple[list[tuple[str, str]], str, str]:
-    arguments = step["arguments"] or {}
-    state = step["state"]
-    command = " ".join(str(arguments.get("command", "")).split())
-    command = command if len(command) <= 80 else command[:79] + "…"
-    path = arguments.get("path", "")
-    pattern = arguments.get("pattern", "")
-    background = bool(arguments.get("background"))
-    where = " in the scratchpad" if arguments.get("scratch") is True else ""
-    name = step["name"]
+    arguments = step.arguments or {}
+    state = step.state
+    name = step.name
+    tool = harness.tools.find_tool(name)
+    doing, done, subject = tool.doing, tool.done, arguments.get(tool.subject, "")
     # kind is how the subject is shown, as code unless set otherwise. after is the text that follows the subject, and
     # ended is the text that follows that once the call is done.
     kind, after, ended = "code", "", ""
-    if name in harness.tools.EDITING:
-        verbs = {
-            "edit_file": ("Editing", "Edited", "edit"),
-            "write_file": ("Writing", "Wrote", "write"),
-            "replace": ("Replacing", "Replaced", "replace"),
-        }[name]
-        doing, done, wants, subject = verbs[0], verbs[1], f"Wants to {verbs[2]}", path
-        if step.get("diff"):
-            lines = step["diff"].split("\n")
-            added = sum(line.startswith("+") for line in lines)
-            removed = sum(line.startswith("-") for line in lines)
-            ended = f"  +{added} −{removed}"
-    elif name == "run" and background:
-        doing = done = "Started"
-        wants, subject, after = "Wants to run", command, f"{where} in the background"
-        if step.get("code") is not None:
-            ended = " · it ended" + (f", exit {step['code']}" if step["code"] else "")
+    if tool.edits and step.diff:
+        lines = step.diff.split("\n")
+        added = sum(line.startswith("+") for line in lines)
+        removed = sum(line.startswith("-") for line in lines)
+        ended = f"  +{added} −{removed}"
     elif name == "run":
-        doing, done, wants, subject, after = "Running", "Ran", "Wants to run", command, where
-        ended += f" · {step['duration']}" if step.get("duration") else ""
-        ended += f" · exit {step['code']}" if step.get("code") else ""
+        subject = " ".join(str(subject).split())
+        subject = subject if len(subject) <= 80 else subject[:79] + "…"
+        after = " in the scratchpad" if arguments.get("scratch") is True else ""
+        if arguments.get("background"):
+            doing = done = "Started"
+            after += " in the background"
+            if step.code is not None:
+                ended = " · it ended" + (f", exit {step.code}" if step.code else "")
+        else:
+            ended += f" · {step.duration}" if step.duration else ""
+            ended += f" · exit {step.code}" if step.code else ""
     elif name == "task":
-        doing = done = wants = "Subagent:"
-        subject, kind = arguments.get("description", ""), "prose"
-        if step.get("reply") is not None:
+        kind = "prose"
+        if step.reply is not None:
             ended = " · done"
-    else:
-        words = {
-            "read_file": ("Reading", "Read", path),
-            "list_files": ("Listing", "Listed", pattern),
-            "search_files": ("Searching the files for", "Searched the files for", pattern),
-            "command_output": ("Checking", "Checked", arguments.get("id", "")),
-            "kill_command": ("Stopping", "Stopped", arguments.get("id", "")),
-            "make_artifact": ("Making artifact", "Made artifact", arguments.get("name", "")),
-            "recall": ("Recalling memories of", "Recalled memories of", arguments.get("query", "")),
-            "remember": ("Remembering", "Remembered", arguments.get("name", "")),
-            "memorize": ("Memorizing", "Memorized", arguments.get("name", "")),
-            "forget": ("Forgetting", "Forgot", arguments.get("name", "")),
-        }.get(name, (name, name, ""))
+    elif name == "recall":
+        kind = "prose"
         # recall without a query lists every memory.
-        if name == "recall" and not words[2]:
-            words = ("Recalling memories", "Recalled memories", "")
-        doing, done, subject = words
-        wants = f"Wants to {name}"
-        kind = "prose" if name == "recall" else kind
-    icon = SUBAGENT_ICON if name == "task" else CALL_ICONS.get(name, TERMINAL_ICON)
+        if not subject:
+            doing, done = "Recalling memories", "Recalled memories"
     # A call that the checker turned down or couldn't check says why.
     if state == "asking":
-        verb, note, style = wants, f" — {step['doubt']}" if step.get("doubt") else "", "yellow"
+        verb, note, style = tool.asks, f" — {step.doubt}" if step.doubt else "", "yellow"
     elif state in ("waiting", "checking", "running"):
         verb, note, style = doing, "…", ""
-    elif step["failed"]:
-        verb, note, style = done, f"{ended} — {step.get('reason', '')}".rstrip(" —"), "red"
+    elif step.failed:
+        verb, note, style = done, f"{ended} — {step.reason}".rstrip(" —"), "red"
     else:
         verb, note, style = done, ended, ""
     if name == "task":
-        href = (
-            f"action:transcript:{step['id']}" if step.get("subagent") in subagents else f"action:details:{step['id']}"
-        )
-    elif step.get("artifact"):
-        href = pathlib.Path(step["artifact"]).as_uri()
+        href = f"action:transcript:{step.id}" if step.subagent in subagents else f"action:details:{step.id}"
+    elif step.artifact:
+        href = Path(step.artifact).as_uri()
     else:
-        href = f"action:details:{step['id']}" if build_details(step, printed, preview) else ""
-    parts = [(f"{icon} ", "icon"), (f"{verb} " if subject else verb, "prose"), (subject, kind), (after + note, "prose")]
+        href = f"action:details:{step.id}" if build_details(step, printed, preview) else ""
+    parts = [
+        (f"{tool.icon} ", "icon"),
+        (f"{verb} " if subject else verb, "prose"),
+        (subject, kind),
+        (after + note, "prose"),
+    ]
     if href.startswith("action:details:"):
         parts += [(" ", "prose"), (CHEVRON_OPEN if shown else CHEVRON, "icon")]
     return parts, style, href
@@ -163,48 +123,48 @@ def build_line(
 
 # What a call's line shows when it's clicked, as Markdown, or "" for nothing. printed is what the call's command has
 # printed so far, if that's known. preview is the diff of what a call waiting to be allowed would change.
-def build_details(step: dict, printed: bytes | None = None, preview: str | None = None) -> str:
-    arguments = step["arguments"] or {}
-    name = step["name"]
-    if name in harness.tools.EDITING:
-        diff = step.get("diff")
-        if diff is None and step["state"] == "asking":
-            diff = preview
+def build_details(step: ToolCallStep, printed: bytes | None = None, preview: str | None = None) -> str:
+    arguments = step.arguments or {}
+    name = step.name
+    if harness.tools.find_tool(name).edits:
+        diff = step.diff or (preview if step.state == "asking" else "")
         if not diff:
             return ""
         lines = diff.split("\n")
         return fence_text("\n".join(lines[: DETAIL_LINES * 2]), "diff")
     if name == "run":
-        if step["state"] == "asking":
+        if step.state == "asking":
             return fence_text(str(arguments.get("command", "")), "sh")
-        text = step["content"] if printed is None else make_plain(printed)
+        text = step.content if printed is None else make_plain(printed)
         if not text.strip():
             return ""
         return fence_text("\n".join(text.split("\n")[-DETAIL_LINES:]))
     if name == "task":
-        return step.get("reply") or ""
+        return step.reply or ""
     # A memory saved shows what it holds now.
     if name == "memorize":
         return fence_text(str(arguments.get("content", "")), "markdown")
-    if name in ("list_files", "search_files", "command_output", "recall", "remember") and step["state"] == "done":
-        return fence_text("\n".join(step["content"].split("\n")[:DETAIL_LINES]))
+    if name in ("list_files", "search_files", "command_output", "recall", "remember") and step.state == "done":
+        return fence_text("\n".join(step.content.split("\n")[:DETAIL_LINES]))
     return ""
 
 
 # Turns as text for the assistant to summarize: for each turn, one part for what was asked and one for the agent's work.
-def summarize_turns(turns: list[harness.saved_sessions.Turn]) -> list[str]:
-    def summarize_work(turn: harness.saved_sessions.Turn) -> str:
+# read_files gives attachments as files with their data, each {name, mime_type, data}.
+def summarize_turns(turns: list[Turn], read_files: Callable[[list[Attachment]], list[dict]]) -> list[str]:
+    def summarize_work(turn: Turn) -> str:
         parts = []
         for step in turn.steps:
-            if step["kind"] == "text":
-                parts.append(step["text"])
+            if isinstance(step, TextStep):
+                parts.append(step.text)
                 continue
-            if step["kind"] == "message":
-                note = f"{step['text']}\n\n{read_attached_text(step['included'])}".strip()
-                parts.append(f"(The user, while it worked: {step['text']})" if step.get("user") else note)
+            if isinstance(step, MessageStep):
+                note = f"{step.text}\n\n{read_attached_text(read_files(step.included))}".strip()
+                parts.append(f"(The user, while it worked: {step.text})" if step.user else note)
                 continue
-            parts.append(harness.tools.summarize_call(step["name"], step["arguments"]))
-            result = step.get("diff") or (step["content"] if step["name"] == "run" else "")
+            tool = harness.tools.find_tool(step.name)
+            parts.append(f"{tool.done} {(step.arguments or {}).get(tool.subject, '')}".strip())
+            result = step.diff or (step.content if step.name == "run" else "")
             if result:
                 parts.append(result[:2000])
         return "\n\n".join(parts) or turn.error or "(Nothing.)"
@@ -212,7 +172,7 @@ def summarize_turns(turns: list[harness.saved_sessions.Turn]) -> list[str]:
     parts = []
     for turn in turns:
         if turn.note:
-            parts += [f"The harness:\n\n{turn.message}\n\n{read_attached_text(turn.included)}".strip()]
+            parts += [f"The harness:\n\n{turn.message}\n\n{read_attached_text(read_files(turn.included))}".strip()]
         else:
             names = ", ".join(item.name for item in [*turn.attached, *turn.included])
             said = f"{turn.message}\n\n(With {names})" if names else turn.message

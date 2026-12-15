@@ -1,9 +1,11 @@
-import collections.abc
+from collections.abc import Callable
+from PySide6.QtCore import QObject
+from harness.saved_sessions import ToolCallStep, Turn
+
 import secrets
 
 import PySide6.QtCore
 
-import harness.saved_sessions
 import harness.transcript
 
 # Every tab's subagents, as {key: subagent}, so a tab can open a subagent's transcript by the target subagent:key.
@@ -12,7 +14,7 @@ SUBAGENTS = {}
 
 # A tab's subagents. Each is a session of its own, started by a task call, that works in the background.
 # new(key, name, quick) makes one.
-class Subagents(PySide6.QtCore.QObject):
+class Subagents(QObject):
     # A subagent started, ended, or changed whether it's working or waiting for the user.
     changed = PySide6.QtCore.Signal()
     # A call is done: its step, what the agent is told, and whether it failed.
@@ -24,8 +26,8 @@ class Subagents(PySide6.QtCore.QObject):
 
     def __init__(
         self,
-        new: collections.abc.Callable,
-        parent: PySide6.QtCore.QObject | None = None,
+        new: Callable,
+        parent: QObject | None = None,
     ):
         super().__init__(parent)
         self._new = new
@@ -35,26 +37,22 @@ class Subagents(PySide6.QtCore.QObject):
         self._turns = {}
 
     @property
-    def all(self) -> list:
-        return list(self._subagents.values())
-
-    @property
     def working(self) -> list:
-        return [self._subagents[key] for key, step in self._tasks.items() if not step.get("ended")]
+        working = [self._subagents[key] for key, step in self._tasks.items() if not step.ended]
+        return working
 
     @property
     def busy(self) -> bool:
-        return any(not step.get("ended") for step in self._tasks.values())
+        return any(not step.ended for step in self._tasks.values())
 
     # The subagent that a step's call started, if it's still working, or None.
-    def find_working_on(self, step: dict):
-        key = step.get("subagent")
-        return self._subagents[key] if key in self._subagents and not step.get("ended") else None
+    def find_working_on(self, step: ToolCallStep):
+        return self._subagents[step.subagent] if step.subagent in self._subagents and not step.ended else None
 
     # Hands the step's work to a subagent, which starts at once. The call's line opens the subagent's transcript, and
     # the files the subagent changes count as the turn's changes.
-    def start(self, step: dict, turn: harness.saved_sessions.Turn):
-        arguments = step["arguments"]
+    def start(self, step: ToolCallStep, turn: Turn):
+        arguments = step.arguments
         name, prompt = arguments.get("description"), arguments.get("prompt")
         if not isinstance(name, str) or not isinstance(prompt, str) or not prompt.strip():
             self.finished.emit(step, "It needs a description and a prompt.", True)
@@ -64,10 +62,10 @@ class Subagents(PySide6.QtCore.QObject):
         subagent = self._new(key, name, arguments.get("quick") is True)
         self._subagents[key] = subagent
         self._tasks[key] = step
-        step["subagent"] = key
-        subagent.finished.connect(lambda code: self._end(step, subagent, code))
+        step.subagent = key
+        subagent.finished.connect(lambda code: self._end(step, subagent))
         subagent.busy_changed.connect(self.changed)
-        subagent.waiting_changed.connect(self.changed)
+        subagent.asking_changed.connect(self.changed)
         # The subagent works in the background: the call is done at once, and the agent is told its reply later.
         self._turns[key] = turn
         subagent.submit(prompt)
@@ -80,25 +78,22 @@ class Subagents(PySide6.QtCore.QObject):
 
     # A subagent isn't done just because its turn ended: work it left running in the background sets it going again
     # when it reports back. It's done once it has settled.
-    def _end(self, step: dict, subagent, code: int):
-        if step.get("ended") or not subagent.settled:
+    def _end(self, step: ToolCallStep, subagent):
+        if step.ended or not subagent.settled:
             return
-        step["ended"] = True
+        step.ended = True
         self._merge_changes(step, subagent)
-        reply = subagent.last_output
-        content = reply or subagent.last_error or "The subagent gave no reply."
-        step["reply"] = content
-        step["code"] = 1 if code and not reply else 0
+        step.reply = subagent.last_output or subagent.last_error or "The subagent gave no reply."
         self.ended.emit(step)
         self.changed.emit()
-        name = step["arguments"]["description"]
+        name = step.arguments["description"]
         self.told.emit(
             f"(Background) The subagent {name} is done; its reply is attached.",
-            [harness.transcript.make_text_file(f"{name} (reply)", content)],
+            [(f"{name} (reply)", step.reply)],
         )
 
-    def _merge_changes(self, step: dict, subagent):
-        turn = self._turns.pop(step["subagent"])
+    def _merge_changes(self, step: ToolCallStep, subagent):
+        turn = self._turns.pop(step.subagent)
         for path, change in subagent.collect_changes().items():
             harness.transcript.record_change(turn, path, change["before"], change.get("after"))
 
@@ -111,10 +106,10 @@ class Subagents(PySide6.QtCore.QObject):
 
     # Stops the subagent that a step's call started, if it's still working, without telling the agent, as when the
     # agent's turn is dropped. What the subagent changed so far counts as the turn's changes.
-    def drop(self, step: dict):
+    def drop(self, step: ToolCallStep):
         if self.find_working_on(step) is not None:
-            step["ended"] = True
-            key = step["subagent"]
+            step.ended = True
+            key = step.subagent
             del self._tasks[key]
             self._merge_changes(step, self._remove(key))
             self.changed.emit()
@@ -122,7 +117,7 @@ class Subagents(PySide6.QtCore.QObject):
     # Stops them all and closes their transcripts, as when the tab closes.
     def close(self):
         for step in self._tasks.values():
-            step["ended"] = True
+            step.ended = True
         self._tasks = {}
         self._turns = {}
         for key in list(self._subagents):

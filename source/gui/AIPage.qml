@@ -14,7 +14,7 @@ PageView {
         title: "Default models"
 
         Repeater {
-            model: [{ name: AI.assistant ? "Main" : "Model", choice: AI.main }].concat(AI.assistant ? [{ name: "Assistant", choice: AI.assistant }] : [])
+            model: [{ name: AI.assistant ? "Main" : "Model", pickedBackend: AI.main }].concat(AI.assistant ? [{ name: "Assistant", pickedBackend: AI.assistant }] : [])
 
             RowLayout {
                 id: defaultRow
@@ -29,9 +29,9 @@ PageView {
                 Button {
                     id: pick
                     Layout.preferredWidth: 260
-                    text: defaultRow.modelData.choice.summary || "None"
+                    text: defaultRow.modelData.pickedBackend.summary || "None"
                     onClicked: {
-                        picker.choice = defaultRow.modelData.choice;
+                        picker.pickedBackend = defaultRow.modelData.pickedBackend;
                         picker.openAbove(pick);
                     }
                 }

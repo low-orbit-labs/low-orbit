@@ -1,18 +1,19 @@
-import collections.abc
+from collections.abc import Callable, Iterable
+from typing import Final
+from PySide6.QtCore import QAbstractListModel, QModelIndex, QObject, QPersistentModelIndex, Qt, QUrl
+from PySide6.QtGui import QGuiApplication
+from gui.sounds import Sounds
 
 import PySide6.QtCore
-import PySide6.QtGui
-
-import gui.sounds
 
 # The start page is the app's start view in a tab, for an app whose tabs need a target, like the harness's folder.
 PAGES = {"settings": "Settings", "keybindings": "Keybindings", "ai": "AI", "start": "New tab"}
 
 
-class Page(PySide6.QtCore.QObject):
-    def __init__(self, kind: str, parent: PySide6.QtCore.QObject | None = None):
+class Page(QObject):
+    def __init__(self, kind: str, parent: QObject | None = None):
         super().__init__(parent)
-        self.kind = kind
+        self.kind: Final = kind
 
     @PySide6.QtCore.Property(str, constant=True)
     def name(self) -> str:
@@ -22,8 +23,8 @@ class Page(PySide6.QtCore.QObject):
         pass
 
 
-class Tabs(PySide6.QtCore.QAbstractListModel):
-    SESSION = int(PySide6.QtCore.Qt.ItemDataRole.UserRole)
+class Tabs(QAbstractListModel):
+    SESSION = int(Qt.ItemDataRole.UserRole)
     KIND = SESSION + 1
     UNSEEN = SESSION + 2
 
@@ -31,10 +32,10 @@ class Tabs(PySide6.QtCore.QAbstractListModel):
     # shows instead.
     def __init__(
         self,
-        new_session: collections.abc.Callable,
-        targets: collections.abc.Iterable[PySide6.QtCore.QUrl] = (),
-        sounds: gui.sounds.Sounds | None = None,
-        parent: PySide6.QtCore.QObject | None = None,
+        new_session: Callable,
+        targets: Iterable[QUrl] = (),
+        sounds: Sounds | None = None,
+        parent: QObject | None = None,
     ):
         super().__init__(parent)
         self._new_session = new_session
@@ -51,13 +52,13 @@ class Tabs(PySide6.QtCore.QAbstractListModel):
     def roleNames(self):
         return {self.SESSION: b"session", self.KIND: b"kind", self.UNSEEN: b"unseen"}
 
-    def rowCount(self, parent: PySide6.QtCore.QModelIndex | PySide6.QtCore.QPersistentModelIndex | None = None) -> int:
+    def rowCount(self, parent: QModelIndex | QPersistentModelIndex | None = None) -> int:
         return len(self.sessions)
 
     def data(
         self,
-        index: PySide6.QtCore.QModelIndex | PySide6.QtCore.QPersistentModelIndex,
-        role: int = PySide6.QtCore.Qt.ItemDataRole.DisplayRole,
+        index: QModelIndex | QPersistentModelIndex,
+        role: int = Qt.ItemDataRole.DisplayRole,
     ):
         session = self.sessions[index.row()]
         if role == self.SESSION:
@@ -76,8 +77,8 @@ class Tabs(PySide6.QtCore.QAbstractListModel):
         if self._unseen.pop(self._shown, -1) != -1:
             self.dataChanged.emit(self.index(row), self.index(row), [self.UNSEEN])
 
-    @PySide6.QtCore.Slot(int, PySide6.QtCore.QUrl, result=int)
-    def add(self, row: int, target: PySide6.QtCore.QUrl, start: bool = True) -> int:
+    @PySide6.QtCore.Slot(int, QUrl, result=int)
+    def add(self, row: int, target: QUrl, start: bool = True) -> int:
         # If a tab already shows what the target opens, like a saved chat, its row is returned and no second tab opens.
         for open_row, session in enumerate(self.sessions):
             if not target.isEmpty() and getattr(session, "target", None) == target:
@@ -85,7 +86,7 @@ class Tabs(PySide6.QtCore.QAbstractListModel):
         session = self._new_session(target, self)
         if session is None:
             return self.open_page("start", row) if start else -1
-        self.beginInsertRows(PySide6.QtCore.QModelIndex(), row, row)
+        self.beginInsertRows(QModelIndex(), row, row)
 
         # The tab may be closed already while its session lives on, if the session is kept, like a harness subagent's.
         def on_session_ended():
@@ -93,9 +94,9 @@ class Tabs(PySide6.QtCore.QAbstractListModel):
                 self.close(self.sessions.index(session))
 
         # Whether the user can't see a session: it's in another tab, or the app isn't the active one.
-        def is_away(other: PySide6.QtCore.QObject) -> bool:
-            active = PySide6.QtCore.Qt.ApplicationState.ApplicationActive
-            return self._shown is not other or PySide6.QtGui.QGuiApplication.applicationState() != active
+        def is_away(other: QObject) -> bool:
+            active = Qt.ApplicationState.ApplicationActive
+            return self._shown is not other or QGuiApplication.applicationState() != active
 
         def play(name: str):
             if self._sounds is not None and session in self.sessions:
@@ -113,7 +114,7 @@ class Tabs(PySide6.QtCore.QAbstractListModel):
 
         # Work that waits on the user, like a call to allow, sounds unless the user is looking at its tab. A subagent's
         # sounds even in its parent's tab, where only the status bar shows it.
-        def on_session_needs_you(asking: PySide6.QtCore.QObject):
+        def on_session_needs_you(asking: QObject):
             if is_away(asking):
                 play("asking")
 
@@ -131,7 +132,7 @@ class Tabs(PySide6.QtCore.QAbstractListModel):
         for open_row, session in enumerate(self.sessions):
             if isinstance(session, Page) and session.kind == kind:
                 return open_row
-        self.beginInsertRows(PySide6.QtCore.QModelIndex(), row, row)
+        self.beginInsertRows(QModelIndex(), row, row)
         self.sessions.insert(row, Page(kind, self))
         self.endInsertRows()
         return row
@@ -140,7 +141,7 @@ class Tabs(PySide6.QtCore.QAbstractListModel):
     def move(self, row: int, to: int):
         if to == row or not 0 <= to < len(self.sessions):
             return
-        root = PySide6.QtCore.QModelIndex()
+        root = QModelIndex()
         # Qt counts the destination as the row to land before, with the moved row still in place.
         self.beginMoveRows(root, row, row, root, to + 1 if to > row else to)
         self.sessions.insert(to, self.sessions.pop(row))
@@ -149,12 +150,12 @@ class Tabs(PySide6.QtCore.QAbstractListModel):
     @PySide6.QtCore.Slot(int)
     # A kept session, like a harness subagent's, belongs to another session, so it isn't closed with its tab.
     def close(self, row: int):
-        self.beginRemoveRows(PySide6.QtCore.QModelIndex(), row, row)
+        self.beginRemoveRows(QModelIndex(), row, row)
         session = self.sessions.pop(row)
         self.endRemoveRows()
         self._unseen.pop(session, None)
         for connection in self._connections.pop(session, []):
-            PySide6.QtCore.QObject.disconnect(connection)
+            QObject.disconnect(connection)
         if not getattr(session, "kept", False):
             session.close()
             session.deleteLater()

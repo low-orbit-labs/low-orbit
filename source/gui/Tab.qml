@@ -283,7 +283,7 @@ FocusScope {
             history: tab.session.history
             completion: completion
             // Meta-commands, like /rename, are the same in every app. Anything else goes to the session. A failed
-            // meta-command stays in the input to fix.
+            // meta-command stays in the input to fix, unless its session said why, which a popup shows.
             onSubmitted: text => {
                 const result = MetaCommands.run(tab.session, text);
                 if (result === "other")
@@ -396,8 +396,8 @@ FocusScope {
             id: statusBar
             Layout.fillWidth: true
             status: tab.session.status
-            choice: tab.session.choice
-            assistantChoice: tab.session.assistant_choice ?? null
+            pickedBackend: tab.session.picked_backend
+            pickedAssistantBackend: tab.session.picked_assistant_backend ?? null
             popups: tab.statusPopups
             onOpenPage: kind => tab.openPage(kind)
             onRunCommand: command => tab.session.run(command)
@@ -583,6 +583,21 @@ FocusScope {
     // A question a session asks, like the harness's about undoing the changes a rewind drops.
     ConfirmDialog {
         id: questionDialog
+    }
+
+    // Why the session couldn't do a meta-command, like the harness's /git with no changes.
+    ErrorReasonPopup {
+        id: errorReasonPopup
+        onClosed: tab.focusInput()
+    }
+
+    Connections {
+        target: MetaCommands
+
+        function onRefused(session, reason) {
+            if (session === tab.session)
+                errorReasonPopup.show(reason);
+        }
     }
 
     Connections {

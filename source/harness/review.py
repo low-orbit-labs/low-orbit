@@ -1,14 +1,16 @@
+from pathlib import Path
+from subprocess import CompletedProcess
+from tempfile import TemporaryDirectory
+from PySide6.QtCore import QCoreApplication, QFileSystemWatcher, QObject, QTimer
+from gui.meta_commands import MetaCommandError
+from harness.workspace_files import ToolError, WorkspaceFiles
+
 import os
-import pathlib
 import re
 import shutil
 import subprocess
-import tempfile
-
-import PySide6.QtCore
 
 import harness.diffs
-import harness.workspace_files
 
 # The labels on a review's conflict markers: the current file, the file before, and the session's.
 LABELS = ["Current", "Before", "Session"]
@@ -18,7 +20,7 @@ CONFLICT = re.compile(rb"^<<<<<<< ", re.MULTILINE)
 GIT = ["git", "--literal-pathspecs", "-c", "core.fsmonitor=false", "-c", "safe.bareRepository=explicit"]
 
 
-def run_git(folder: pathlib.Path, *arguments: str, given: bytes | None = None) -> subprocess.CompletedProcess[bytes]:
+def run_git(folder: Path, *arguments: str, given: bytes | None = None) -> CompletedProcess[bytes]:
     return subprocess.run(
         [*GIT, "-C", str(folder), *arguments],
         input=given,
@@ -31,7 +33,7 @@ def run_git(folder: pathlib.Path, *arguments: str, given: bytes | None = None) -
 
 # Stages each of paths in folder's index as entries has it, in the form list_staged returns, and unstages a path that
 # entries lacks. Returns whether it could, which it can't while the index is busy.
-def restage(folder: pathlib.Path, paths: list[str], entries: dict[str, bytes]) -> bool:
+def restage(folder: Path, paths: list[str], entries: dict[str, bytes]) -> bool:
     removed = b"".join(os.fsencode(path) + b"\0" for path in paths if path not in entries)
     given = b"".join(entries[path] for path in paths if path in entries)
     done = (
@@ -41,7 +43,7 @@ def restage(folder: pathlib.Path, paths: list[str], entries: dict[str, bytes]) -
 
 
 # What a worktree has staged for each of paths, as {path: git ls-files -s records}, one record ending in NUL per stage.
-def list_staged(folder: pathlib.Path, paths: list[str]) -> dict[str, bytes]:
+def list_staged(folder: Path, paths: list[str]) -> dict[str, bytes]:
     entries = {}
     for record in run_git(folder, "ls-files", "-s", "-z", "--", *paths).stdout.split(b"\0"):
         if b"\t" in record:
@@ -51,7 +53,7 @@ def list_staged(folder: pathlib.Path, paths: list[str]) -> dict[str, bytes]:
 
 
 # Deletes a review worktree and has its repository forget it.
-def drop(worktree: pathlib.Path):
+def drop(worktree: Path):
     common = run_git(worktree, "rev-parse", "--path-format=absolute", "--git-common-dir")
     shutil.rmtree(worktree, ignore_errors=True)
     if common.returncode == 0:
@@ -66,7 +68,7 @@ def drop(worktree: pathlib.Path):
 
 
 # Deletes the review worktrees in a session's folder, its subagents' too, when the session is deleted.
-def forget_worktrees(folder: pathlib.Path):
+def forget_worktrees(folder: Path):
     for worktree in [*folder.glob("review/*/"), *folder.glob("subagents/*/review/*/")]:
         drop(worktree)
 
@@ -81,10 +83,10 @@ def merge_contents(current: bytes | None, base: bytes | None, theirs: bytes | No
         return theirs, True
     if any(side is not None and b"\0" in side[:8192] for side in (current, base, theirs)):
         return theirs, False
-    with tempfile.TemporaryDirectory() as made:
+    with TemporaryDirectory() as made:
         names = []
         for name, side in zip(("current", "base", "theirs"), (current, base, theirs), strict=True):
-            (pathlib.Path(made) / name).write_bytes(side or b"")
+            (Path(made) / name).write_bytes(side or b"")
             names.append(name)
         labels = [option for label in LABELS for option in ("-L", label)]
         done = harness.diffs.run_alone(made, "merge-file", "-p", *labels, *names)
@@ -98,7 +100,7 @@ def is_marked(held: bytes | None) -> bool:
     return held is not None and CONFLICT.search(held) is not None
 
 
-def read(path: pathlib.Path) -> bytes | None:
+def read(path: Path) -> bytes | None:
     try:
         return path.read_bytes() if path.is_file() and not path.is_symlink() else None
     except OSError:
@@ -107,8 +109,8 @@ def read(path: pathlib.Path) -> bytes | None:
 
 # A worktree holding only the files a session changed, for the user to stage. Staging there stages in the repository,
 # and edits to its files and the workspace's follow each other. It's made again each time it's opened.
-class Review(PySide6.QtCore.QObject):
-    def __init__(self, parent: PySide6.QtCore.QObject | None = None):
+class Review(QObject):
+    def __init__(self, parent: QObject | None = None):
         super().__init__(parent)
         # _staged is what the worktree had staged when the repository last matched it; _held is what both copies of
         # each file last held.
@@ -122,35 +124,35 @@ class Review(PySide6.QtCore.QObject):
         # What the repository had staged of each of the paths when the worktree last matched it.
         self._repository = {}
         self._held = {}
-        self._watcher = PySide6.QtCore.QFileSystemWatcher(self)
-        self._timer = PySide6.QtCore.QTimer(self, singleShot=True, interval=300)
+        self._watcher = QFileSystemWatcher(self)
+        self._timer = QTimer(self, singleShot=True, interval=300)
         self._watcher.directoryChanged.connect(lambda _: self._timer.start())
         self._timer.timeout.connect(self._stage)
-        self._follower = PySide6.QtCore.QTimer(self, interval=1000)
+        self._follower = QTimer(self, interval=1000)
         self._follower.timeout.connect(self._follow)
-        if (app := PySide6.QtCore.QCoreApplication.instance()) is not None:
+        if (app := QCoreApplication.instance()) is not None:
             app.aboutToQuit.connect(self.close)
 
     # Makes the worktree in folder, the session's, replacing any made before, for the paths the session changed, which
     # are relative to the workspace. Each file starts as the repository has it staged, or as the workspace has it if it
     # isn't staged. The session's changes, as its turns keep them, are then merged in, with conflict markers where both
-    # changed the same lines. Returns the worktree's folder, or None if it can't be made. The workspace's files are
-    # reached only through files.
+    # changed the same lines. Returns the worktree's folder, or raises MetaCommandError with why it can't be made. The
+    # workspace's files are reached only through files.
     def make_worktree(
         self,
-        folder: pathlib.Path,
+        folder: Path,
         changes: dict[str, dict],
-        workspace: pathlib.Path,
+        workspace: Path,
         paths: list[str],
         name: str,
-        files: harness.workspace_files.WorkspaceFiles,
-    ) -> pathlib.Path | None:
+        files: WorkspaceFiles,
+    ) -> Path:
         self.close()
         found = run_git(workspace, "rev-parse", "--show-toplevel", "--show-prefix")
         lines = os.fsdecode(found.stdout).split("\n")
         if found.returncode != 0 or len(lines) < 2:
-            return None
-        root, prefix = pathlib.Path(lines[0]), lines[1]
+            raise MetaCommandError("The workspace isn't in a git repository.")
+        root, prefix = Path(lines[0]), lines[1]
         given = [prefix + path for path in paths]
         before = {path: change["before"] for path, change in changes.items()}
         after = {path: harness.diffs.get_data(change.get("after")) for path, change in changes.items()}
@@ -170,7 +172,7 @@ class Review(PySide6.QtCore.QObject):
             not base
             or run_git(root, "worktree", "add", "--no-checkout", "--detach", str(worktree), base).returncode != 0
         ):
-            return None
+            raise MetaCommandError("Couldn't make a worktree for the review.")
         # Its index holds everything in its commit, but only the session's files are in its working tree. The others
         # are marked skip-worktree, so git doesn't look for them.
         run_git(worktree, "read-tree", base)
@@ -229,7 +231,7 @@ class Review(PySide6.QtCore.QObject):
     def _read_theirs(self, path: str) -> bytes | None:
         try:
             return self._tools.read_data(path)
-        except harness.workspace_files.ToolError:
+        except ToolError:
             return None
 
     # Keeps the worktree's staging in step with the repository's, and its files in step with the workspace's. A change
@@ -270,7 +272,7 @@ class Review(PySide6.QtCore.QObject):
                             self._tools.write(path, result)
                         there = result
                     carried = here
-            except OSError, harness.workspace_files.ToolError:
+            except OSError, ToolError:
                 continue
             self._held[inner] = (here, there, carried)
 

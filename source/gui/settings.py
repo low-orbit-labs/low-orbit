@@ -1,4 +1,5 @@
-import pathlib
+from pathlib import Path
+from tomlkit import TOMLDocument
 
 import tomlkit
 
@@ -6,15 +7,15 @@ import tomlkit
 # The settings all the apps share, as one app reads them. A setting in the app's own table, like [terminal] or
 # [terminal.keys], overrides the shared one.
 class Settings:
-    def __init__(self, path: pathlib.Path, app: str, base: Settings | None = None):
-        self._path = pathlib.Path(path)
+    def __init__(self, path: Path, app: str, base: Settings | None = None):
+        self._path = Path(path)
         self._app = app
         # The settings these override, or None, like the shared settings under a workspace's own. A setting these don't
         # have is read from the base, and changed there.
         self._base = base
         self._document = self._read()
 
-    def _read(self) -> tomlkit.TOMLDocument:
+    def _read(self) -> TOMLDocument:
         try:
             return tomlkit.parse(self._path.read_text(encoding="utf-8"))
         except FileNotFoundError:
@@ -42,7 +43,7 @@ class Settings:
         return own or (self._base is not None and self._base.is_overridden(key))
 
     # These settings overridden by another file's, like a workspace's own.
-    def override_with(self, path: pathlib.Path) -> Settings:
+    def override_with(self, path: Path) -> Settings:
         return Settings(path, self._app, self)
 
     # Writes a setting where it's read from: the app's own table or the shared settings. With own, it goes in the app's

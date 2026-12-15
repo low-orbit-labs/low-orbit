@@ -1,26 +1,37 @@
-from gui.markdown import WebSearch
+from collections.abc import Sequence
+from pathlib import Path
+from tempfile import TemporaryDirectory
+from PySide6.QtCore import QObject, QTimer, QUrl
+from PySide6.QtQuick import QQuickTextDocument
+from ai.attachments import PendingAttachments
+from ai.backend_accounts import BackendAccounts
+from ai.compactor import Compactor
+from ai.llm import LLM, TokenUsage
+from ai.output_speech import OutputSpeech
+from ai.picked_backend import PickedBackend
+from chat.saved_chats import Chat, SavedChats, Turn
+from gui.fonts import Fonts
+from gui.history import History
+from gui.markdown import MarkdownHighlighter, WebSearch
+from gui.meta_commands import MetaCommandError
+from gui.response_blocks import ResponseBlocks
+from gui.saved_dialogues import Attachment
+from gui.status import Segments
+from gui.theme import Theme
 
-import collections.abc
 import html
-import pathlib
 import time
 
+import gui.saved_dialogues
+
 import PySide6.QtCore
-import PySide6.QtQuick
 
 import ai.attachments
-import ai.backend_accounts
-import ai.backend_choice
-import ai.compactor
 import ai.llm
 import ai.output_speech
-import chat.saved_chats
-import gui.fonts
-import gui.history
 import gui.markdown
 import gui.response_blocks
 import gui.status
-import gui.theme
 
 INSTRUCTIONS = (
     "You're the assistant in Low-Orbit Chat, a desktop chat app. Replies are shown as Markdown, and LaTeX between $ "
@@ -33,7 +44,7 @@ COMMANDS = {
     "fork": ("/fork", "Open a copy of the chat in a new tab"),
     "compact": ("/compact", "Summarize the chat so far, so less of it is sent"),
     "search": ("/search", "Turn web search on or off in the tab"),
-    "incognito": ("/incognito", "Start a chat in the tab that's never saved, or save the incognito one"),
+    "incognito": ("/incognito", "Start a chat that's never saved, or save the incognito one"),
     "pin": ("/pin", "Pin the chat, or unpin it"),
     "resume": ("/resume [words]", "Pick a saved chat to open, or open the one with these words"),
     "attach": ("/attach [file]", "Attach a file to your next message, or pick files to attach"),
@@ -72,12 +83,12 @@ CUT_OFF = "The reply was cut off."
 
 
 # A tab's chat, which is saved whenever it changes, unless the tab is incognito.
-class ChatTab(PySide6.QtCore.QObject):
+class ChatTab(QObject):
     # Every app's tabs close on this. A chat emits it only when its saved chat is deleted.
     ended = PySide6.QtCore.Signal()
     fill = PySide6.QtCore.Signal(str)
     # Asks for a new tab that opens the target, like a fork's file.
-    open = PySide6.QtCore.Signal(PySide6.QtCore.QUrl)
+    open = PySide6.QtCore.Signal(QUrl)
     # Asks the status bar to open the popup of the segment with this action, like "chats" for /resume, and to search it
     # for the query, if there is one.
     popup = PySide6.QtCore.Signal(str, str)
@@ -96,13 +107,13 @@ class ChatTab(PySide6.QtCore.QObject):
     # Every tab shares the speaker.
     def __init__(
         self,
-        chats: chat.saved_chats.SavedChats,
-        speaker: ai.output_speech.OutputSpeech,
-        path: pathlib.Path | None,
-        theme: gui.theme.Theme,
-        fonts: gui.fonts.Fonts,
-        accounts: ai.backend_accounts.BackendAccounts,
-        parent: PySide6.QtCore.QObject | None = None,
+        chats: SavedChats,
+        speaker: OutputSpeech,
+        path: Path | None,
+        theme: Theme,
+        fonts: Fonts,
+        accounts: BackendAccounts,
+        parent: QObject | None = None,
         incognito: bool = False,
     ):
         super().__init__(parent)
@@ -126,34 +137,34 @@ class ChatTab(PySide6.QtCore.QObject):
             "divider",
             "attachments",
         )
-        self._blocks = gui.response_blocks.ResponseBlocks(fields, self)
-        self._history = gui.history.History(self, take_back=lambda: "\n\n".join(filter(None, self._unqueue())))
-        self._highlighter = gui.markdown.MarkdownHighlighter(theme, self, fonts)
-        # The tab's own model, which the status bar's picker changes and the chat saves. _saved_choice is the choice
-        # last saved, or None while a chat is being opened, so restoring its choice doesn't save it again.
-        self._saved_choice = None
-        self._choice = accounts.make_tab_choice(self)
-        self._choice.changed.connect(self._on_choice_changed)
-        self._assistant_choice = accounts.make_tab_choice(self, assistant=True)
-        self._assistant_choice.changed.connect(self._on_choice_changed)
+        self._blocks = ResponseBlocks(fields, self)
+        self._history = History(self, take_back=lambda: "\n\n".join(filter(None, self._unqueue())))
+        self._highlighter = MarkdownHighlighter(theme, self, fonts)
+        # The tab's own model, which the status bar's picker changes and the chat saves. _saved_picked_models is what
+        # was last saved, or None while a chat is being opened, so restoring what it picked doesn't save it again.
+        self._saved_picked_models = None
+        self._picked_backend = accounts.make_tab_picked_backend(self)
+        self._picked_backend.changed.connect(self._on_picked_backend_changed)
+        self._picked_assistant_backend = accounts.make_tab_picked_backend(self, assistant=True)
+        self._picked_assistant_backend.changed.connect(self._on_picked_backend_changed)
         # Whether replies can search the web. /search toggles it. It's saved with the chat, and kept when the tab starts
         # a new one.
         self._search_is_allowed = accounts.search_is_allowed
         self._status = ChatStatus(self, chats, self)
-        self._llm = ai.llm.LLM(self._choice, INSTRUCTIONS, self, cache=True)
-        self._llm.streamed.connect(self._take_piece)
+        self._llm = LLM(self._picked_backend, INSTRUCTIONS, self, cache=True)
+        self._llm.streamed.connect(self._on_llm_streamed)
         self._llm.answered.connect(lambda reply: self._end_reply(reply, None))
         self._llm.failed.connect(lambda error: self._end_reply("", error))
-        self._llm.spent.connect(self._take_tokens)
-        self._llm.searched.connect(self._take_search)
-        self._llm.truncated.connect(self._take_truncation)
+        self._llm.spent.connect(self._on_llm_spent)
+        self._llm.searched.connect(self._on_llm_searched)
+        self._llm.truncated.connect(self._on_llm_truncated)
         # The assistant's work: naming the chat, and compacting it.
-        self._namer = ai.llm.LLM(self._assistant_choice, NAMING, self)
-        self._namer.answered.connect(self._take_title)
-        self._compactor = ai.compactor.Compactor(self._choice, self._assistant_choice, accounts, SUMMARIZING, self)
-        self._compactor.finished.connect(self._take_summary)
-        self._compactor.failed.connect(self._fail_compacting)
-        self._usage = ai.llm.TokenUsage([self._llm, self._namer, self._compactor.summarizer], self)
+        self._namer = LLM(self._picked_assistant_backend, NAMING, self)
+        self._namer.answered.connect(self._on_namer_answered)
+        self._compactor = Compactor(self._picked_backend, self._picked_assistant_backend, accounts, SUMMARIZING, self)
+        self._compactor.finished.connect(self._on_compactor_finished)
+        self._compactor.failed.connect(self._on_compactor_failed)
+        self._usage = TokenUsage([self._llm, self._namer, self._compactor.summarizer], self)
         self._usage.changed.connect(self._show_usage)
         # The row of the /compact that started the compacting, or None if it started by itself.
         self._compact_row = None
@@ -167,15 +178,18 @@ class ChatTab(PySide6.QtCore.QObject):
         self._asked = 0.0
         # Messages waiting to be sent, in order, each as (text, attachments, its block's row).
         self._queue = []
+        # The folder for the files of messages that aren't in a saved chat: those waiting to be sent, and all of an
+        # incognito chat's. It's made with the first of them, and deleted with the tab.
+        self._temporary = None
         # The next message's attachments.
-        self._pending = ai.attachments.PendingAttachments(chat.saved_chats.make_attachment, self)
+        self._pending = PendingAttachments(self._keep_attachment, self)
         self._pending.failed.connect(self.show_notice)
         # The coming reply isn't shown on every piece, because each showing converts the whole reply from Markdown.
-        self._show_timer = PySide6.QtCore.QTimer(self, singleShot=True)
+        self._show_timer = QTimer(self, singleShot=True)
         self._show_timer.timeout.connect(self._show_unshown)
         self._unshown = False
         # Ticks the duration while a reply comes.
-        self._clock_timer = PySide6.QtCore.QTimer(self, interval=100)
+        self._clock_timer = QTimer(self, interval=100)
         self._clock_timer.timeout.connect(self._show_duration)
         theme.changed.connect(self._show_replies)
         fonts.changed.connect(self._show_replies)
@@ -188,15 +202,15 @@ class ChatTab(PySide6.QtCore.QObject):
         self._open_chat(path)
         self._show_usage()
 
-    @PySide6.QtCore.Property(PySide6.QtCore.QObject, constant=True)
-    def blocks(self) -> gui.response_blocks.ResponseBlocks:
+    @PySide6.QtCore.Property(QObject, constant=True)
+    def blocks(self) -> ResponseBlocks:
         return self._blocks
 
-    @PySide6.QtCore.Property(PySide6.QtCore.QObject, constant=True)
-    def history(self) -> gui.history.History:
+    @PySide6.QtCore.Property(QObject, constant=True)
+    def history(self) -> History:
         return self._history
 
-    @PySide6.QtCore.Property(PySide6.QtCore.QObject, constant=True)
+    @PySide6.QtCore.Property(QObject, constant=True)
     def status(self) -> ChatStatus:
         return self._status
 
@@ -205,13 +219,13 @@ class ChatTab(PySide6.QtCore.QObject):
     def mode(self) -> str:
         return ""
 
-    @PySide6.QtCore.Property(PySide6.QtCore.QObject, constant=True)
-    def choice(self) -> ai.backend_choice.BackendChoice:
-        return self._choice
+    @PySide6.QtCore.Property(QObject, constant=True)
+    def picked_backend(self) -> PickedBackend:
+        return self._picked_backend
 
-    @PySide6.QtCore.Property(PySide6.QtCore.QObject, constant=True)
-    def assistant_choice(self) -> ai.backend_choice.BackendChoice:
-        return self._assistant_choice
+    @PySide6.QtCore.Property(QObject, constant=True)
+    def picked_assistant_backend(self) -> PickedBackend:
+        return self._picked_assistant_backend
 
     @PySide6.QtCore.Property(bool, notify=busy_changed)
     def busy(self) -> bool:
@@ -223,8 +237,8 @@ class ChatTab(PySide6.QtCore.QObject):
         return True
 
     # The attachments for the next message.
-    @PySide6.QtCore.Property(PySide6.QtCore.QObject, constant=True)
-    def attachments(self) -> ai.attachments.PendingAttachments:
+    @PySide6.QtCore.Property(QObject, constant=True)
+    def attachments(self) -> PendingAttachments:
         return self._pending
 
     # The name from /rename or from the assistant, or else the start of the first message.
@@ -240,9 +254,9 @@ class ChatTab(PySide6.QtCore.QObject):
         return first if len(first) <= 30 else first[:29].rstrip() + "…"
 
     # The file the chat is saved in, which opens it again. Empty until it's saved, so always empty while incognito.
-    @PySide6.QtCore.Property(PySide6.QtCore.QUrl, notify=target_changed)
-    def target(self) -> PySide6.QtCore.QUrl:
-        return PySide6.QtCore.QUrl.fromLocalFile(str(self._path)) if self._path else PySide6.QtCore.QUrl()
+    @PySide6.QtCore.Property(QUrl, notify=target_changed)
+    def target(self) -> QUrl:
+        return QUrl.fromLocalFile(str(self._path)) if self._path else QUrl()
 
     @PySide6.QtCore.Property(bool, notify=incognito_changed)
     def incognito(self) -> bool:
@@ -285,15 +299,15 @@ class ChatTab(PySide6.QtCore.QObject):
     def toggle_incognito(self):
         if self._turns and not self._incognito:
             return
-        # A chat rewound to nothing is saved again to the same file, so the tab starts a new one.
+        # A chat rewound to nothing would be saved again to the same file, so the tab starts a new one.
         if self._path is not None:
-            self.clear()
+            self._open_chat(None)
         self._incognito = not self._incognito
         self.incognito_changed.emit()
         self._save()
 
-    @PySide6.QtCore.Slot(PySide6.QtQuick.QQuickTextDocument)
-    def highlight(self, document: PySide6.QtQuick.QQuickTextDocument):
+    @PySide6.QtCore.Slot(QQuickTextDocument)
+    def highlight(self, document: QQuickTextDocument):
         self._highlighter.setDocument(document.textDocument())
 
     # Sends a message with the attachments waiting for it. With attachments, it needs no text.
@@ -344,20 +358,22 @@ class ChatTab(PySide6.QtCore.QObject):
     def run_command(self, name: str, argument: str) -> bool:
         last = len(self._turns) - 1
         if name in ("retry", "rewind", "fork") and not self._turns:
-            return False
+            raise MetaCommandError(f"There's nothing to {name} yet.")
         elif name == "retry":
             self._retry(last)
         elif name == "rewind":
             self._rewind(last - 1)
         # A fork holds only finished replies, so it stops before one that's still coming.
         elif name == "fork" and self._replying == 0:
-            return False
+            raise MetaCommandError("The first reply hasn't come yet.")
         elif name == "fork":
-            return self._fork(last if self._replying is None else self._replying - 1) is None
+            if (error := self._fork(last if self._replying is None else self._replying - 1)) is not None:
+                raise MetaCommandError(error)
         elif name == "compact":
-            # Not while busy, nor with no turns since the last summary.
-            if self.busy or len(self._turns) <= self._compactor.covered:
-                return False
+            if self.busy:
+                raise MetaCommandError("The chat is busy, so it can't be compacted now.")
+            if len(self._turns) <= self._compactor.covered:
+                raise MetaCommandError("There's nothing new to compact.")
             # The /compact's block shows as the divider while the chat is being compacted.
             row = self._blocks.rowCount()
             self._append_block("", "", -1)
@@ -368,13 +384,13 @@ class ChatTab(PySide6.QtCore.QObject):
             self._save()
         elif name == "incognito" and self._incognito:
             self.toggle_incognito()
+        # A tab with a chat keeps it, and the incognito chat opens in a new tab.
+        elif name == "incognito" and self._turns:
+            self.open.emit(QUrl("incognito:"))
         elif name == "incognito":
-            # The chat the tab has stays saved, as with /clear.
-            if self._turns:
-                self.clear()
             self.toggle_incognito()
         elif name == "pin" and self._incognito:
-            return False
+            raise MetaCommandError("An incognito chat isn't saved, so it can't be pinned.")
         # The tab's icon shows the pin, so /pin prints nothing. An empty chat isn't saved yet, so it's pinned later,
         # once it's saved.
         elif name == "pin" and self._turns:
@@ -388,7 +404,7 @@ class ChatTab(PySide6.QtCore.QObject):
             rows = [row for row in self._chats.find_chats(argument) if row.get("target")]
             named = [row for row in rows if row["text"].casefold() == argument.casefold()]
             if named or len(rows) == 1:
-                self.open.emit(PySide6.QtCore.QUrl((named or rows)[0]["target"]))
+                self.open.emit(QUrl((named or rows)[0]["target"]))
             elif rows:
                 self.popup.emit("chats", argument)
             else:
@@ -396,18 +412,22 @@ class ChatTab(PySide6.QtCore.QObject):
         elif name == "resume":
             self.popup.emit("chats", "")
         elif name == "attach" and argument:
-            return self._pending.add_file(pathlib.Path.home() / pathlib.Path(argument).expanduser()) is None
+            if (error := self._pending.add_file(Path.home() / Path(argument).expanduser())) is not None:
+                raise MetaCommandError(error)
         elif name == "attach":
             self.pick_files.emit()
         elif name == "read" and self._speaker.is_reading(self):
             self._speaker.stop()
         elif name == "read":
             replies = [index for index, turn in enumerate(self._turns) if turn.reply and not turn.error]
-            return bool(replies) and not self._read_aloud(replies[-1])
+            if not replies:
+                raise MetaCommandError("There's no reply to read yet.")
+            if error := self._read_aloud(replies[-1]):
+                raise MetaCommandError(error)
         # Turning voice on while a reply is coming reads that reply from its start. It can't be turned on while the
         # picked voice can't be used, like without its provider's key.
-        elif name == "voice" and not self._voice and self._speaker.find_voice_problem():
-            return False
+        elif name == "voice" and not self._voice and (problem := self._speaker.find_voice_problem()):
+            raise MetaCommandError(problem)
         elif name == "voice":
             self._voice = not self._voice
             self.voice_changed.emit()
@@ -427,7 +447,7 @@ class ChatTab(PySide6.QtCore.QObject):
         command: str,
         output: str,
         status: int,
-        attachments: collections.abc.Sequence[chat.saved_chats.Attachment] = (),
+        attachments: Sequence[Attachment] = (),
     ):
         self._blocks.append(
             {
@@ -443,20 +463,28 @@ class ChatTab(PySide6.QtCore.QObject):
             }
         )
 
-    # Puts attachments back for the next message. They hold their data, so they outlast their files being deleted.
-    def _take_back(self, attachments: list[chat.saved_chats.Attachment]):
-        kept = []
-        for attachment in attachments:
-            data = self._chats.read_attachment(self._path, attachment)
-            if data is not None:
-                kept.append(chat.saved_chats.make_attachment(attachment.name, attachment.type, data))
-        self._pending.put_back(kept)
+    # Keeps a file for the next message, in the temporary folder.
+    def _keep_attachment(self, name: str, mime_type: str, data: bytes) -> Attachment:
+        return gui.saved_dialogues.keep_attachment(self._get_temporary_folder(), name, mime_type, data)
 
-    # Starts a new chat in the tab. The old one stays saved, unless the tab is incognito.
-    def clear(self):
-        waiting = self._stop()
-        self._open_chat(None)
-        self._refill_input(waiting)
+    def _get_temporary_folder(self) -> Path:
+        if self._temporary is None:
+            self._temporary = TemporaryDirectory(prefix="low-orbit-")
+        return Path(self._temporary.name)
+
+    # Where the chat's attachments may be: its own folder if it's saved, then the temporary one.
+    @property
+    def _folders(self) -> list[Path]:
+        saved = [self._path.parent] if self._path is not None else []
+        temporary = [Path(self._temporary.name)] if self._temporary is not None else []
+        return [*saved, *temporary]
+
+    # Puts attachments back for the next message. Their files are copied to the temporary folder, so they outlast
+    # those in the chat's folder being deleted.
+    def _take_back(self, attachments: list[Attachment]):
+        if self._path is not None and attachments:
+            gui.saved_dialogues.copy_attachments(self._path.parent, self._get_temporary_folder(), attachments)
+        self._pending.put_back(attachments)
 
     # The last reply's Markdown, or "" if none has come.
     @property
@@ -469,24 +497,26 @@ class ChatTab(PySide6.QtCore.QObject):
 
     def close(self):
         self._stop()
+        if self._temporary is not None:
+            self._temporary.cleanup()
 
     # Shows the chat saved at path, or a new one if there's none or it can't be read.
-    def _open_chat(self, path: pathlib.Path | None):
+    def _open_chat(self, path: Path | None):
         opened = self._chats.load_chat(path) if path is not None else None
         self._path = path if opened is not None else None
         # Whether the chat is pinned before it's saved, like while it's empty. Once it's saved, SavedChats knows.
         self._pin = False
         if opened is None:
-            opened = chat.saved_chats.Chat()
+            opened = Chat()
         # The name from /rename or from the assistant, or None while it has neither.
         self._name = None
         self._divider_row = None
         self._instructions = opened.instructions
         self._compactor.restore(opened.compaction_summary)
-        self._saved_choice = None
-        self._choice.restore(opened.choice)
-        self._assistant_choice.restore(opened.assistant_choice)
-        self._saved_choice = (self._choice.picked, self._assistant_choice.picked)
+        self._saved_picked_models = None
+        self._picked_backend.restore(opened.picked_model)
+        self._picked_assistant_backend.restore(opened.picked_assistant)
+        self._saved_picked_models = (self._picked_backend.picked, self._picked_assistant_backend.picked)
         if opened.search_is_allowed is not None:
             self._search_is_allowed = opened.search_is_allowed
         self.search_is_allowed_changed.emit()
@@ -512,19 +542,19 @@ class ChatTab(PySide6.QtCore.QObject):
                     "attachments": ai.attachments.make_chips(turn.attachments),
                 }
             )
-        self._usage.restore(opened.tokens)
+        self._usage.restore(opened.num_tokens)
         self.name_changed.emit()
         self.target_changed.emit()
         self._show_usage()
 
     # Makes the first waiting message a turn and asks for its reply. If the chat has grown too long, compacts it first.
     def _ask_next(self):
-        tokens = next((turn.tokens for turn in reversed(self._turns) if turn.tokens), 0)
+        tokens = next((turn.num_tokens for turn in reversed(self._turns) if turn.num_tokens), 0)
         if self._compactor.is_due(len(self._turns), tokens):
             self._compact()
             return
         message, attachments, row = self._queue.pop(0)
-        self._turns.append(chat.saved_chats.Turn(message, attachments=attachments))
+        self._turns.append(Turn(message, attachments=attachments))
         self._rows.append(row)
         self._blocks.update(row, "command_actions", MESSAGE_BUTTONS)
         self._blocks.update(row, "divider", self._get_divider(len(self._turns) - 1))
@@ -533,7 +563,7 @@ class ChatTab(PySide6.QtCore.QObject):
     # Asks for the reply to the turn at index, replacing any reply it had.
     def _ask(self, index: int):
         previous = self._turns[index]
-        turn = chat.saved_chats.Turn(previous.message, error=CUT_OFF, attachments=previous.attachments)
+        turn = Turn(previous.message, error=CUT_OFF, attachments=previous.attachments)
         self._turns[index] = turn
         if index < self._compactor.covered:
             self._forget_summary()
@@ -562,11 +592,8 @@ class ChatTab(PySide6.QtCore.QObject):
         start = self._compactor.covered
 
         # A turn's message with its attachments' data, without any that are gone.
-        def build_user_message(asked: chat.saved_chats.Turn) -> dict:
-            files = []
-            for attachment in asked.attachments:
-                if (data := self._chats.read_attachment(self._path, attachment)) is not None:
-                    files.append({"name": attachment.name, "type": attachment.type, "data": data})
+        def build_user_message(asked: Turn) -> dict:
+            files = gui.saved_dialogues.read_files(self._folders, asked.attachments)
             return {"role": "user", "content": asked.message, "attachments": files}
 
         messages = []
@@ -575,7 +602,7 @@ class ChatTab(PySide6.QtCore.QObject):
                 messages += [build_user_message(asked), {"role": "assistant", "content": asked.reply}]
         self._llm.ask([*messages, build_user_message(turn)], instructions, self._search_is_allowed)
 
-    def _take_piece(self, piece: str):
+    def _on_llm_streamed(self, piece: str):
         self._reply += piece
         self._feed_speaker()
         self._show_soon()
@@ -602,12 +629,12 @@ class ChatTab(PySide6.QtCore.QObject):
             self._show_timer.start(max(50, round((time.perf_counter() - start) * 5000)))
 
     # An answer's tokens come just before it does.
-    def _take_tokens(self, count: int):
+    def _on_llm_spent(self, count: int):
         if self._replying is not None:
-            self._turns[self._replying].tokens += count
+            self._turns[self._replying].num_tokens += count
 
     # Records a search at the place in the reply where it was made, so it shows there during the search and after.
-    def _take_search(self, query: str, finished: bool):
+    def _on_llm_searched(self, query: str, finished: bool):
         if self._replying is None:
             return
         web_searches = self._turns[self._replying].web_searches
@@ -619,12 +646,12 @@ class ChatTab(PySide6.QtCore.QObject):
         self._show_soon()
 
     # Comes just before the end of a reply that stopped at its length limit, so the reply can show that.
-    def _take_truncation(self):
+    def _on_llm_truncated(self):
         if self._replying is not None:
             self._turns[self._replying].truncated = True
 
-    def _make_note(self, turn: chat.saved_chats.Turn) -> str:
-        return gui.status.format_count(turn.tokens) if turn.tokens else ""
+    def _make_note(self, turn: Turn) -> str:
+        return gui.status.format_count(turn.num_tokens) if turn.num_tokens else ""
 
     def _show_duration(self):
         took = gui.response_blocks.format_duration(time.monotonic() - self._asked)
@@ -645,7 +672,7 @@ class ChatTab(PySide6.QtCore.QObject):
         turn.reply = reply
         turn.error = error
         turn.duration = took
-        turn.model = "" if error else self._choice.model
+        turn.model = "" if error else self._picked_backend.model
         # The final reply lacks the leading whitespace the coming one had, so its searches' places move back by as much.
         self._searching = False
         lead = len(self._reply) - len(self._reply.lstrip())
@@ -725,14 +752,14 @@ class ChatTab(PySide6.QtCore.QObject):
         self._compactor.start(len(self._turns), parts)
         self.busy_changed.emit()
 
-    def _take_summary(self):
+    def _on_compactor_finished(self):
         self._divider_row = None
         self._end_compacting("", 0)
         self._save()
         if self._queue:
             self._ask_next()
 
-    def _fail_compacting(self, count: int, error: str):
+    def _on_compactor_failed(self, count: int, error: str):
         self._end_compacting(f"Couldn't compact the chat: {error}", 1)
         if self._queue:
             self._ask_next()
@@ -767,18 +794,18 @@ class ChatTab(PySide6.QtCore.QObject):
     def _get_divider(self, index: int) -> str:
         return DIVIDER if 0 < index == self._compactor.covered and self._divider_row is None else ""
 
-    def _take_title(self, title: str):
+    def _on_namer_answered(self, title: str):
         title = ai.llm.clean_title(title)
         if title and self._turns and self._name is None:
             self._name = title
             self._save()
 
     # A model picked in the tab, or an assistant's, is saved with the chat.
-    def _on_choice_changed(self):
+    def _on_picked_backend_changed(self):
         self._show_usage()
-        picked = (self._choice.picked, self._assistant_choice.picked)
-        if self._saved_choice is not None and picked != self._saved_choice:
-            self._saved_choice = picked
+        picked = (self._picked_backend.picked, self._picked_assistant_backend.picked)
+        if self._saved_picked_models is not None and picked != self._saved_picked_models:
+            self._saved_picked_models = picked
             self._save()
 
     # Puts messages back in the input, like those that were waiting, to send again or change.
@@ -787,7 +814,7 @@ class ChatTab(PySide6.QtCore.QObject):
             self.fill.emit("\n\n".join(messages))
 
     # A message as text, with the names of its attachments, for the assistant, which can't see them.
-    def _format_message(self, turn: chat.saved_chats.Turn) -> str:
+    def _format_message(self, turn: Turn) -> str:
         names = ", ".join(attachment.name for attachment in turn.attachments)
         return f"{turn.message}\n\n(Attached: {names})".strip() if names else turn.message
 
@@ -815,15 +842,15 @@ class ChatTab(PySide6.QtCore.QObject):
         fork = self._build_chat(turns)
         fork.name = f"{self.name} (Fork)"
         # The fork counts only the tokens of the replies it has.
-        fork.tokens = sum(turn.tokens for turn in turns)
+        fork.num_tokens = sum(turn.num_tokens for turn in turns)
         path = self._chats.make_path()
         try:
-            if self._path is not None:
-                self._chats.copy_attachments(self._path, path)
+            for folder in self._folders:
+                gui.saved_dialogues.copy_attachments(folder, path.parent, fork.attachments)
             self._chats.save_chat(path, fork)
         except OSError as error:
             return f"Couldn't save the fork: {error.strerror}"
-        self.open.emit(PySide6.QtCore.QUrl.fromLocalFile(str(path)))
+        self.open.emit(QUrl.fromLocalFile(str(path)))
         return None
 
     # Keeps only the first count turns, and only the blocks before the next turn's, like a notice.
@@ -842,13 +869,13 @@ class ChatTab(PySide6.QtCore.QObject):
             del self._rows[count:]
 
     # The chat as it's saved, with only the given turns.
-    def _build_chat(self, turns: list[chat.saved_chats.Turn]) -> chat.saved_chats.Chat:
-        built = chat.saved_chats.Chat(
+    def _build_chat(self, turns: list[Turn]) -> Chat:
+        built = Chat(
             name=self.name,
             instructions=self._instructions,
-            choice=self._choice.picked,
-            assistant_choice=self._assistant_choice.picked,
-            tokens=self._usage.total,
+            picked_model=self._picked_backend.picked,
+            picked_assistant=self._picked_assistant_backend.picked,
+            num_tokens=self._usage.total,
             search_is_allowed=self._search_is_allowed,
             compaction_summary=self._compactor.get_saved_summary(len(turns)),
             turns=list(turns),
@@ -869,8 +896,13 @@ class ChatTab(PySide6.QtCore.QObject):
             self._path = self._chats.make_path()
             self.target_changed.emit()
         pin, self._pin = self._pin, False
+        built = self._build_chat(self._turns)
         try:
-            self._chats.save_chat(self._path, self._build_chat(self._turns), pin)
+            # The files of the messages sent since the last save are still in the temporary folder.
+            if self._temporary is not None:
+                source = Path(self._temporary.name)
+                gui.saved_dialogues.copy_attachments(source, self._path.parent, built.attachments)
+            self._chats.save_chat(self._path, built, pin)
         except OSError as error:
             self.show_notice(f"Couldn't save the chat: {error.strerror}")
 
@@ -879,7 +911,7 @@ class ChatTab(PySide6.QtCore.QObject):
             self._deleted = True
             self._stop()
             # Later, so the tab isn't closed while the click that deleted its chat is still being handled.
-            PySide6.QtCore.QTimer.singleShot(0, self.ended.emit)
+            QTimer.singleShot(0, self.ended.emit)
 
     def _build_buttons(self, index: int) -> list[dict]:
         if index == self._replying:
@@ -903,7 +935,7 @@ class ChatTab(PySide6.QtCore.QObject):
             if self._blocks.get(row, "output_actions") != buttons:
                 self._blocks.update(row, "output_actions", buttons)
 
-    def _render_output(self, turn: chat.saved_chats.Turn) -> str:
+    def _render_output(self, turn: Turn) -> str:
         if turn.error:
             return html.escape(turn.error)
         return self._render(turn.reply, turn.web_searches, truncated=turn.truncated)
@@ -917,32 +949,32 @@ class ChatTab(PySide6.QtCore.QObject):
     def _render(
         self,
         markdown: str,
-        searches: collections.abc.Sequence[WebSearch] = (),
+        searches: Sequence[WebSearch] = (),
         searching: bool = False,
         truncated: bool = False,
     ) -> str:
         return gui.markdown.render(markdown, self._theme, self._fonts, searches, searching, truncated)
 
     def _show_usage(self):
-        self._status.right.show(gui.status.build_usage(self._choice, self._usage.total, self._assistant_choice))
+        self._status.right.show(
+            gui.status.build_usage(self._picked_backend, self._usage.total, self._picked_assistant_backend)
+        )
 
 
 # The chat's status bar: the saved chats on the left, to open one, and the model on the right.
-class ChatStatus(PySide6.QtCore.QObject):
-    def __init__(
-        self, session: ChatTab, chats: chat.saved_chats.SavedChats, parent: PySide6.QtCore.QObject | None = None
-    ):
+class ChatStatus(QObject):
+    def __init__(self, session: ChatTab, chats: SavedChats, parent: QObject | None = None):
         super().__init__(parent)
         self._session = session
         self._chats = chats
-        self._left = gui.status.Segments(self)
-        self._right = gui.status.Segments(self)
+        self._left = Segments(self)
+        self._right = Segments(self)
 
         # Codicons' comment-discussion for the saved chats. Then eye-closed while the tab is incognito, globe while
         # replies can search the web (muted if the picked model can't), and unmute while replies are read aloud, which
         # a click stops.
         def show_left():
-            can_search = session.choice.can_search
+            can_search = session.picked_backend.can_search
             search = (
                 [gui.status.make_segment("\ueb01", "", "blue" if can_search else "muted")]
                 if session.search_is_allowed
@@ -956,14 +988,14 @@ class ChatStatus(PySide6.QtCore.QObject):
         session.incognito_changed.connect(show_left)
         session.search_is_allowed_changed.connect(show_left)
         session.voice_changed.connect(show_left)
-        session.choice.changed.connect(show_left)
+        session.picked_backend.changed.connect(show_left)
 
-    @PySide6.QtCore.Property(PySide6.QtCore.QObject, constant=True)
-    def left(self) -> gui.status.Segments:
+    @PySide6.QtCore.Property(QObject, constant=True)
+    def left(self) -> Segments:
         return self._left
 
-    @PySide6.QtCore.Property(PySide6.QtCore.QObject, constant=True)
-    def right(self) -> gui.status.Segments:
+    @PySide6.QtCore.Property(QObject, constant=True)
+    def right(self) -> Segments:
         return self._right
 
     # The status bar asks every second, but nothing here changes by itself.

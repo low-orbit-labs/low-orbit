@@ -1,8 +1,9 @@
+from PySide6.QtCore import QBuffer, QByteArray, QIODevice, QObject
+from PySide6.QtMultimedia import QAudioFormat, QAudioSink, QMediaDevices, QtAudio
+from gui.settings import Settings
+
 import numpy
 import PySide6.QtCore
-import PySide6.QtMultimedia
-
-import gui.settings
 
 RATE = 44100
 # Each sound's notes as (frequency, start, length), with times in seconds: two rising for work done in another tab, two
@@ -16,11 +17,11 @@ SOUNDS = {
 
 
 # Plays mono 16-bit sound, each piece after the one before.
-class Player(PySide6.QtCore.QObject):
+class SoundPlayer(QObject):
     # Once the last piece has played.
     finished = PySide6.QtCore.Signal()
 
-    def __init__(self, parent: PySide6.QtCore.QObject | None = None):
+    def __init__(self, parent: QObject | None = None):
         super().__init__(parent)
         self.volume = 1.0
         self._waiting = []
@@ -42,20 +43,20 @@ class Player(PySide6.QtCore.QObject):
 
     def _play_next(self):
         self._release_sink()
-        device = PySide6.QtMultimedia.QMediaDevices.defaultAudioOutput()
+        device = QMediaDevices.defaultAudioOutput()
         if not self._waiting or device.isNull():
             self._waiting = []
             self.finished.emit()
             return
         pcm, rate = self._waiting.pop(0)
-        sound = PySide6.QtMultimedia.QAudioFormat()
+        sound = QAudioFormat()
         sound.setSampleRate(rate)
         sound.setChannelCount(1)
-        sound.setSampleFormat(PySide6.QtMultimedia.QAudioFormat.SampleFormat.Int16)
-        self._buffer = PySide6.QtCore.QBuffer(self)
-        self._buffer.setData(PySide6.QtCore.QByteArray(pcm))
-        self._buffer.open(PySide6.QtCore.QIODevice.OpenModeFlag.ReadOnly)
-        self._sink = PySide6.QtMultimedia.QAudioSink(device, sound, self)
+        sound.setSampleFormat(QAudioFormat.SampleFormat.Int16)
+        self._buffer = QBuffer(self)
+        self._buffer.setData(QByteArray(pcm))
+        self._buffer.open(QIODevice.OpenModeFlag.ReadOnly)
+        self._sink = QAudioSink(device, sound, self)
         self._sink.setVolume(self.volume)
         # PySide can't pass the new state along, so _on_sink_state_changed asks the sink for it.
         self._sink.stateChanged.connect(lambda: self._on_sink_state_changed())
@@ -63,7 +64,7 @@ class Player(PySide6.QtCore.QObject):
 
     # The sink is idle once it has played everything it was given, and stopped if it couldn't play it.
     def _on_sink_state_changed(self):
-        State = PySide6.QtMultimedia.QtAudio.State
+        State = QtAudio.State
         if self._sink is not None and self._sink.state() in (State.IdleState, State.StoppedState):
             self._play_next()
 
@@ -78,13 +79,13 @@ class Player(PySide6.QtCore.QObject):
 
 
 # The sound effects, like the one for a failed command, each made once, and their settings.
-class Sounds(PySide6.QtCore.QObject):
+class Sounds(QObject):
     changed = PySide6.QtCore.Signal()
 
-    def __init__(self, settings: gui.settings.Settings, parent: PySide6.QtCore.QObject | None = None):
+    def __init__(self, settings: Settings, parent: QObject | None = None):
         super().__init__(parent)
         self._settings = settings
-        self._player = Player(self)
+        self._player = SoundPlayer(self)
         self._made = {}
 
     @PySide6.QtCore.Property(bool, notify=changed)
@@ -125,9 +126,9 @@ class Sounds(PySide6.QtCore.QObject):
                 first = int(RATE * start)
                 sound[first : first + len(time)] += 0.22 * envelope * tone
             self._made[name] = (numpy.clip(sound, -1, 1) * 32767).astype("<i2").tobytes()
-        Scale = PySide6.QtMultimedia.QtAudio.VolumeScale
+        Scale = QtAudio.VolumeScale
         self._player.stop()
-        self._player.volume = PySide6.QtMultimedia.QtAudio.convertVolume(
+        self._player.volume = QtAudio.convertVolume(
             self.volume / 100, Scale.LogarithmicVolumeScale, Scale.LinearVolumeScale
         )
         self._player.play(self._made[name], RATE)

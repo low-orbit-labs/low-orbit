@@ -1,10 +1,11 @@
+from ai.backends.exchange import AIError
+
 import struct
 
 import pytest
 
 import ai.backends.local
 import ai.backends.wav
-import ai.llm
 import ai.output_speech
 
 
@@ -45,7 +46,7 @@ def test_code_still_coming_is_not_read():
 
 def test_a_missing_model_says_how_to_get_it(tmp_path, monkeypatch):
     monkeypatch.setattr(ai.backends.local, "MODELS", tmp_path)
-    with pytest.raises(ai.llm.AIError, match=r"Whisper's model is missing\. .*buildtools/fetch\.py"):
+    with pytest.raises(AIError, match=r"Whisper's model is missing\. .*buildtools/fetch\.py"):
         ai.backends.local.find_model_path("whisper", "ggml-small.bin", "Whisper's model")
     model = tmp_path / "whisper" / "ggml-small.bin"
     model.parent.mkdir()

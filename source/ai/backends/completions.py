@@ -1,22 +1,22 @@
+from openai import OpenAI
+from ai.backends.exchange import AIError, ModelReply, ModelRequest
+
 import base64
 import json
 import secrets
 
-import openai
-
 import ai.backends.exchange
-import ai.llm
 
 
-# Asks a custom server's model, like LM Studio's, and returns the answer's text. Such servers mostly have only Chat
+# Asks a custom server's model, like LM Studio's, and fills reply with the answer. Such servers mostly have only Chat
 # Completions, which can't search.
-def ask(request: ai.backends.exchange.ModelRequest, reply: ai.backends.exchange.ModelReply) -> str:
+def ask(request: ModelRequest, reply: ModelReply):
     def build_content(message: dict) -> str | list[dict]:
         text, files = ai.backends.exchange.split(message)
         parts = []
         for file in files:
-            url = f"data:{file['type']};base64,{base64.b64encode(file['data']).decode()}"
-            if file["type"].startswith("image/"):
+            url = f"data:{file['mime_type']};base64,{base64.b64encode(file['data']).decode()}"
+            if file["mime_type"].startswith("image/"):
                 parts.append({"type": "image_url", "image_url": {"url": url}})
             else:
                 parts.append({"type": "file", "file": {"filename": file["name"], "file_data": url}})
@@ -74,7 +74,7 @@ def ask(request: ai.backends.exchange.ModelRequest, reply: ai.backends.exchange.
                 request.spend(chunk.usage.total_tokens)
             delta = chunk.choices[0].delta if chunk.choices else None
             if delta and delta.refusal:
-                raise ai.llm.AIError("The request was declined.")
+                raise AIError("The request was declined.")
             if delta and delta.content:
                 reply.take(delta.content)
             for piece in (delta.tool_calls or []) if delta else []:
@@ -94,7 +94,6 @@ def ask(request: ai.backends.exchange.ModelRequest, reply: ai.backends.exchange.
             }
             for _, call in sorted(coming.items())
         )
-    return reply.text
 
 
 # Such servers don't say which models take an effort, so "default" sends none.
@@ -102,13 +101,13 @@ EFFORTS = ["default", "low", "medium", "high"]
 
 
 # A server that needs no key still has to be sent one.
-def make_client(key: str, url: str) -> openai.OpenAI:
-    return openai.OpenAI(api_key=key or "none", base_url=url, timeout=60.0)
+def make_client(key: str, url: str) -> OpenAI:
+    return OpenAI(api_key=key or "none", base_url=url, timeout=60.0)
 
 
 # Every model the server has, newest first. Some servers, like LM Studio, don't say when a model was made. No model is
 # assumed to search.
-def list_models(client: openai.OpenAI) -> list[dict]:
+def list_models(client: OpenAI) -> list[dict]:
     listed = sorted(client.models.list(), key=lambda model: getattr(model, "created", 0) or 0, reverse=True)
     return [
         {"id": model.id, "name": model.id, "efforts": EFFORTS, "adaptive": False, "search": False} for model in listed

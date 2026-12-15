@@ -1,11 +1,12 @@
+from pathlib import Path
+from shell.ssh import SshHost
+
 import os
-import pathlib
 import platform
 
 import harness.saved_sessions
 import places
 import shell.shell
-import shell.ssh
 
 INSTRUCTIONS = (
     "You're the agent in Low-Orbit Harness, a desktop app, working in the folder {workspace} on {system}. Do what "
@@ -96,7 +97,7 @@ MEMORIES = (
 SENT_WHILE_WORKING = "(The user sent this while you worked. Take it into account from here on.)"
 
 
-def build_instructions(workspace: pathlib.Path, host: shell.ssh.SshHost | None = None) -> str:
+def build_instructions(workspace: Path, host: SshHost | None = None) -> str:
     # Returns the system's name, and each folder's instructions, outermost first, as (where they're from, their text).
     def read_local() -> tuple[str, list[tuple[str, str]]]:
         folders = [workspace]

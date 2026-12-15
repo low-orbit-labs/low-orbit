@@ -1,16 +1,19 @@
-import collections.abc
+from collections.abc import Callable
+from threading import Thread
+from numpy import ndarray
+from PySide6.QtCore import QObject
+from ai.backend_accounts import BackendAccounts
+from ai.backends.exchange import AIError
+from ai.backends.whisper import Whisper
+
 import contextlib
 import functools
-import threading
 
 import numpy
 import PySide6.QtCore
 
-import ai.backend_accounts
 import ai.backends.router
 import ai.backends.wav
-import ai.backends.whisper
-import ai.llm
 
 # Anthropic has no speech, so it isn't listed.
 INPUTS = {
@@ -34,7 +37,7 @@ def get_input_provider(settings) -> str:
 
 # A provider's transcription model, unless speech.input_models names another. Google's models change names, so its
 # smallest and newest listed model is used.
-def get_input_model(settings, accounts: ai.backend_accounts.BackendAccounts, provider: str) -> str:
+def get_input_model(settings, accounts: BackendAccounts, provider: str) -> str:
     model = settings.get(f"speech.input_models.{provider}", "")
     if not model and provider == "gemini":
         listed = [entry["id"] for entry in accounts.models.get("gemini", [])]
@@ -45,9 +48,7 @@ def get_input_model(settings, accounts: ai.backend_accounts.BackendAccounts, pro
 
 # A function that transcribes speech with the provider the settings pick. It takes mono samples at RATE, as floats from
 # -1 to 1, and returns what was said. It's made on the thread that has the providers' clients, and called on another.
-def make_transcriber(
-    settings, accounts: ai.backend_accounts.BackendAccounts, whisper: ai.backends.whisper.Whisper
-) -> collections.abc.Callable[[numpy.ndarray], str]:
+def make_transcriber(settings, accounts: BackendAccounts, whisper: Whisper) -> Callable[[ndarray], str]:
     provider = get_input_provider(settings)
     # Unless speech.language names one, the language is detected from the speech.
     language = settings.get("speech.language", "")
@@ -57,7 +58,7 @@ def make_transcriber(
     model = get_input_model(settings, accounts, provider)
     key = accounts.keys.get(provider, "")
 
-    def transcribe(samples: numpy.ndarray) -> str:
+    def transcribe(samples: ndarray) -> str:
         data = ai.backends.wav.pack((numpy.clip(samples, -1, 1) * 32767).astype("<i2").tobytes(), RATE)
         return ai.backends.router.hear(provider, client, key, model, language, data)
 
@@ -65,20 +66,20 @@ def make_transcriber(
 
 
 # Voice input's settings, as the AI page shows them, and the transcription itself, which runs on another thread.
-class InputSpeech(PySide6.QtCore.QObject):
+class InputSpeech(QObject):
     changed = PySide6.QtCore.Signal()
     _heard = PySide6.QtCore.Signal(object, str, str)
 
     def __init__(
         self,
         settings,
-        accounts: ai.backend_accounts.BackendAccounts,
-        parent: PySide6.QtCore.QObject | None = None,
+        accounts: BackendAccounts,
+        parent: QObject | None = None,
     ):
         super().__init__(parent)
         self._settings = settings
         self._accounts = accounts
-        self._whisper = ai.backends.whisper.Whisper()
+        self._whisper = Whisper()
         # The listing depends on which providers are set up, and on Gemini's models.
         accounts.changed.connect(self.changed)
         self._heard.connect(lambda done, text, error: done(text, error))
@@ -91,7 +92,7 @@ class InputSpeech(PySide6.QtCore.QObject):
             return "Whisper · small"
         return f"{INPUTS[provider]} · {get_input_model(self._settings, self._accounts, provider)}"
 
-    # The choices in the AI page's voice input picker: Whisper, then each provider that's set up and has speech. Each
+    # The options in the AI page's voice input picker: Whisper, then each provider that's set up and has speech. Each
     # is {id, name, model}.
     @PySide6.QtCore.Property(list, notify=changed)
     def listing(self) -> list[dict]:
@@ -104,11 +105,11 @@ class InputSpeech(PySide6.QtCore.QObject):
         return listed
 
     @PySide6.QtCore.Property(str, notify=changed)
-    def chosen(self) -> str:
+    def picked(self) -> str:
         return get_input_provider(self._settings)
 
     @PySide6.QtCore.Slot(str)
-    def choose(self, provider: str):
+    def pick(self, provider: str):
         self._settings.set("speech.input", provider)
         self.changed.emit()
 
@@ -122,13 +123,13 @@ class InputSpeech(PySide6.QtCore.QObject):
             with contextlib.suppress(Exception):
                 self._whisper.prepare()
 
-        threading.Thread(target=work, daemon=True).start()
+        Thread(target=work, daemon=True).start()
 
     # Transcribes mono samples at RATE, as floats from -1 to 1, then calls done(text, error), with error "" for none.
-    def transcribe(self, samples: numpy.ndarray, done: collections.abc.Callable[[str, str], None]):
+    def transcribe(self, samples: ndarray, done: Callable[[str, str], None]):
         try:
             transcriber = make_transcriber(self._settings, self._accounts, self._whisper)
-        except ai.llm.AIError as error:
+        except AIError as error:
             done("", str(error))
             return
 
@@ -136,9 +137,9 @@ class InputSpeech(PySide6.QtCore.QObject):
         def work():
             try:
                 self._heard.emit(done, transcriber(samples), "")
-            except ai.llm.AIError as error:
+            except AIError as error:
                 self._heard.emit(done, "", str(error))
             except Exception as error:  # noqa: BLE001
                 self._heard.emit(done, "", f"Couldn't hear it: {error}")
 
-        threading.Thread(target=work, daemon=True).start()
+        Thread(target=work, daemon=True).start()

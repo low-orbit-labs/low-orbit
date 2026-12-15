@@ -1,12 +1,14 @@
+from pathlib import Path
+from harness.sandbox import SandboxPolicy
+from harness.workspace_files import ToolError, WorkspaceFiles
+
 import dataclasses
 import os
-import pathlib
 import subprocess
 
 import pytest
 
 import harness.bubblewrap
-import harness.command_runner
 import harness.sandbox
 import harness.tools
 import harness.workspace_files
@@ -24,7 +26,7 @@ def places(tmp_path):
     (home / "notes.txt").write_text("private\n")
     (home / ".cargo" / "bin").mkdir(parents=True)
     (home / ".cargo" / "bin" / "tool").write_text("tool")
-    policy = harness.sandbox.SandboxPolicy(
+    policy = SandboxPolicy(
         workspace=workspace,
         home=home,
         system=harness.sandbox.SYSTEM + harness.sandbox.find_resolver(),
@@ -39,7 +41,7 @@ def places(tmp_path):
 
 
 def make_files(policy):
-    return harness.workspace_files.WorkspaceFiles(policy)
+    return WorkspaceFiles(policy)
 
 
 def test_files_read_write_and_edit(places):
@@ -51,21 +53,21 @@ def test_files_read_write_and_edit(places):
     result = harness.tools.run_tool(tools, "edit_file", {"path": "a.txt", "old_text": "two", "new_text": "2"})
     assert result["changed"] == ("a.txt", "one\ntwo\nthree\n")
     assert (places.workspace / "a.txt").read_text() == "one\n2\nthree\n"
-    with pytest.raises(harness.workspace_files.ToolError, match="isn't in"):
+    with pytest.raises(ToolError, match="isn't in"):
         harness.tools.run_tool(tools, "edit_file", {"path": "a.txt", "old_text": "two", "new_text": "2"})
 
 
 def test_files_are_changed_only_as_they_were_read(places):
     tools = make_files(places)
     edit = {"path": "a.txt", "old_text": "two", "new_text": "2"}
-    with pytest.raises(harness.workspace_files.ToolError, match="Read a.txt before"):
+    with pytest.raises(ToolError, match="Read a.txt before"):
         harness.tools.run_tool(tools, "edit_file", edit)
-    with pytest.raises(harness.workspace_files.ToolError, match="Read a.txt before"):
+    with pytest.raises(ToolError, match="Read a.txt before"):
         harness.tools.run_tool(tools, "write_file", {"path": "a.txt", "content": "new"})
     assert (places.workspace / "a.txt").read_text() == "one\ntwo\nthree\n"
     harness.tools.run_tool(tools, "read_file", {"path": "./a.txt"})
     (places.workspace / "a.txt").write_text("one\ntwo\nthree\nfour\n")
-    with pytest.raises(harness.workspace_files.ToolError, match="changed since you read it"):
+    with pytest.raises(ToolError, match="changed since you read it"):
         harness.tools.run_tool(tools, "edit_file", edit)
     harness.tools.run_tool(tools, "read_file", {"path": "a.txt"})
     harness.tools.run_tool(tools, "edit_file", edit)
@@ -80,29 +82,29 @@ def test_files_are_changed_only_as_they_were_read(places):
 def test_files_stay_in_the_workspace(places, path):
     (places.workspace / "link").symlink_to(places.home)
     (places.workspace / "outside").symlink_to(places.home / "notes.txt")
-    with pytest.raises(harness.workspace_files.ToolError):
+    with pytest.raises(ToolError):
         harness.tools.run_tool(make_files(places), "read_file", {"path": path})
-    with pytest.raises(harness.workspace_files.ToolError):
+    with pytest.raises(ToolError):
         harness.tools.run_tool(make_files(places), "write_file", {"path": path, "content": "changed"})
     assert (places.home / "notes.txt").read_text() == "private\n"
 
 
 def test_files_never_show_secrets(places):
     # With the home folder as the workspace, its secrets are still hidden.
-    policy = harness.sandbox.SandboxPolicy(**{**vars(places), "workspace": places.home})
-    with pytest.raises(harness.workspace_files.ToolError, match="secrets"):
+    policy = SandboxPolicy(**{**vars(places), "workspace": places.home})
+    with pytest.raises(ToolError, match="secrets"):
         harness.tools.run_tool(make_files(policy), "read_file", {"path": ".ssh/id_ed25519"})
     listed = harness.tools.run_tool(make_files(policy), "list_files", {"pattern": "**/*"})["content"]
     assert ".ssh" not in listed and "notes.txt" in listed
 
 
 def test_files_leave_hooks_alone(places):
-    with pytest.raises(harness.workspace_files.ToolError, match="outside the sandbox"):
+    with pytest.raises(ToolError, match="outside the sandbox"):
         harness.tools.run_tool(
             make_files(places), "write_file", {"path": ".git/hooks/pre-commit", "content": "rm -rf ~"}
         )
     assert not (places.workspace / ".git" / "hooks" / "pre-commit").exists()
-    with pytest.raises(harness.workspace_files.ToolError, match="outside the sandbox"):
+    with pytest.raises(ToolError, match="outside the sandbox"):
         harness.tools.run_tool(
             make_files(places), "write_file", {"path": ".git/config", "content": "[core]\nfsmonitor=x\n"}
         )
@@ -111,7 +113,7 @@ def test_files_leave_hooks_alone(places):
 def test_files_leave_nested_repositories_alone(places):
     (places.workspace / "vendor" / "lib" / ".git").mkdir(parents=True)
     for path in ["vendor/lib/.git/config", "vendor/lib/.envrc", "sub/.git"]:
-        with pytest.raises(harness.workspace_files.ToolError, match="outside the sandbox"):
+        with pytest.raises(ToolError, match="outside the sandbox"):
             harness.tools.run_tool(make_files(places), "write_file", {"path": path, "content": "x"})
     assert not (places.workspace / "vendor" / "lib" / ".git" / "config").exists()
 
@@ -124,17 +126,17 @@ def test_links_and_pipes_dont_get_past_the_checks(places):
     os.mkfifo(workspace / "pipe")
     tools = make_files(places)
     harness.tools.run_tool(tools, "read_file", {"path": "link"})
-    with pytest.raises(harness.workspace_files.ToolError, match="is a link"):
+    with pytest.raises(ToolError, match="is a link"):
         harness.tools.run_tool(tools, "write_file", {"path": "link", "content": "x"})
     assert (workspace / ".git" / "config").read_text() == "[core]\n"
-    with pytest.raises(harness.workspace_files.ToolError, match="is a link"):
+    with pytest.raises(ToolError, match="is a link"):
         harness.tools.run_tool(tools, "write_file", {"path": "dangling", "content": "x"})
     assert not (workspace / ".git" / "hooks" / "pre-commit").exists()
     harness.tools.run_tool(tools, "read_file", {"path": "same.txt"})
-    with pytest.raises(harness.workspace_files.ToolError, match="other names"):
+    with pytest.raises(ToolError, match="other names"):
         harness.tools.run_tool(tools, "edit_file", {"path": "same.txt", "old_text": "one", "new_text": "1"})
     assert (workspace / "a.txt").read_text() == "one\ntwo\nthree\n"
-    with pytest.raises(harness.workspace_files.ToolError, match="isn't a file"):
+    with pytest.raises(ToolError, match="isn't a file"):
         harness.tools.run_tool(tools, "read_file", {"path": "pipe"})
 
 
@@ -143,9 +145,9 @@ def test_files_never_show_secrets_in_the_workspace(places):
         (places.workspace / name).write_text(f"{name} holds TOKEN=x\n")
     tools = make_files(places)
     for name in [".env", ".env.local", ".envrc", "server.pem", "id_ed25519"]:
-        with pytest.raises(harness.workspace_files.ToolError, match="secrets"):
+        with pytest.raises(ToolError, match="secrets"):
             harness.tools.run_tool(tools, "read_file", {"path": name})
-    with pytest.raises(harness.workspace_files.ToolError, match="secrets"):
+    with pytest.raises(ToolError, match="secrets"):
         harness.tools.run_tool(tools, "write_file", {"path": "config/.env", "content": "TOKEN=y"})
     assert "TOKEN=x" in harness.tools.run_tool(tools, "read_file", {"path": ".env.example"})["content"]
     found = harness.tools.run_tool(tools, "search_files", {"pattern": "TOKEN"})["content"].splitlines()
@@ -155,7 +157,7 @@ def test_files_never_show_secrets_in_the_workspace(places):
 
 
 def test_home_and_above_cant_be_worked_in(tmp_path):
-    home = pathlib.Path.home()
+    home = Path.home()
     assert harness.sandbox.find_workspace_problem(home) and harness.sandbox.find_workspace_problem("/")
     assert harness.sandbox.find_workspace_problem(home.parent)
     assert harness.sandbox.find_workspace_problem(tmp_path) is None
@@ -164,19 +166,19 @@ def test_home_and_above_cant_be_worked_in(tmp_path):
 def test_outside_mode_reaches_files_outside_but_not_what_runs_code(places):
     tools = make_files(places)
     notes = str(places.home / "notes.txt")
-    with pytest.raises(harness.workspace_files.ToolError, match="/confine"):
+    with pytest.raises(ToolError, match="/confine"):
         harness.tools.run_tool(tools, "read_file", {"path": notes})
     tools.outside = True
     assert "private" in harness.tools.run_tool(tools, "read_file", {"path": notes})["content"]
     harness.tools.run_tool(tools, "write_file", {"path": notes, "content": "changed"})
     assert (places.home / "notes.txt").read_text() == "changed"
     for path in [".zshrc", ".config/autostart/x.desktop", ".cargo/bin/tool", "other/.git/config"]:
-        with pytest.raises(harness.workspace_files.ToolError, match="read-only"):
+        with pytest.raises(ToolError, match="read-only"):
             harness.tools.run_tool(tools, "write_file", {"path": str(places.home / path), "content": "x"})
-    with pytest.raises(harness.workspace_files.ToolError, match="read-only"):
+    with pytest.raises(ToolError, match="read-only"):
         harness.tools.run_tool(tools, "write_file", {"path": str(harness.sandbox.APP[0] / "made.txt"), "content": "x"})
     for path in [str(places.home / ".ssh" / "id_ed25519"), "/proc/self/environ"]:
-        with pytest.raises(harness.workspace_files.ToolError, match="secrets"):
+        with pytest.raises(ToolError, match="secrets"):
             harness.tools.run_tool(tools, "read_file", {"path": path})
 
 
@@ -207,18 +209,18 @@ def test_replace_changes_only_files_that_arent_text(places):
     (workspace / "new.png").write_bytes(b"\x89PNG\0new")
     tools = make_files(places)
     swap = {"path": "logo.png", "source": "new.png"}
-    with pytest.raises(harness.workspace_files.ToolError, match="Read logo.png"):
+    with pytest.raises(ToolError, match="Read logo.png"):
         harness.tools.run_tool(tools, "replace", swap)
     assert "isn't text" in harness.tools.run_tool(tools, "read_file", {"path": "logo.png"})["content"]
-    with pytest.raises(harness.workspace_files.ToolError, match="replace"):
+    with pytest.raises(ToolError, match="replace"):
         harness.tools.run_tool(tools, "write_file", {"path": "logo.png", "content": "x"})
     result = harness.tools.run_tool(tools, "replace", swap)
     assert result["changed"] == ("logo.png", {"data": "iVBORwBvbGQ="})
     assert (workspace / "logo.png").read_bytes() == b"\x89PNG\0new"
-    with pytest.raises(harness.workspace_files.ToolError, match="is text"):
+    with pytest.raises(ToolError, match="is text"):
         harness.tools.run_tool(tools, "replace", {"path": "copy.png", "source": "a.txt"})
     harness.tools.run_tool(tools, "read_file", {"path": "a.txt"})
-    with pytest.raises(harness.workspace_files.ToolError, match="is text"):
+    with pytest.raises(ToolError, match="is text"):
         harness.tools.run_tool(tools, "replace", {"path": "a.txt", "source": "new.png"})
 
 
@@ -330,7 +332,7 @@ def test_scratch_commands_change_nothing_but_the_scratchpad(places, tmp_path, sc
 
 def test_files_reach_the_scratchpad(places, tmp_path):
     scratch = tmp_path / "scratch"
-    with pytest.raises(harness.workspace_files.ToolError, match="outside the workspace"):
+    with pytest.raises(ToolError, match="outside the workspace"):
         harness.tools.run_tool(make_files(places), "write_file", {"path": f"{scratch}/notes.txt", "content": "made"})
     scratch.mkdir()
     tools = make_files(dataclasses.replace(places, scratch=scratch))
@@ -340,7 +342,7 @@ def test_files_reach_the_scratchpad(places, tmp_path):
     assert listed == f"{scratch}/deep/notes.txt"
     # A link in the scratchpad can't be followed out of it.
     (scratch / "link").symlink_to(places.workspace)
-    with pytest.raises(harness.workspace_files.ToolError, match="leads outside"):
+    with pytest.raises(ToolError, match="leads outside"):
         harness.tools.run_tool(tools, "read_file", {"path": f"{scratch}/link/a.txt"})
 
 
@@ -362,7 +364,7 @@ def test_commands_and_files_reach_the_artifacts(places, tmp_path):
 
 @needs_bubblewrap
 def test_commands_dont_see_secrets_in_the_workspace(places):
-    policy = harness.sandbox.SandboxPolicy(**{**vars(places), "workspace": places.home})
+    policy = SandboxPolicy(**{**vars(places), "workspace": places.home})
     result = run_sandboxed(policy, "cat ~/notes.txt; ls -A ~/.ssh | wc -l")
     assert result.stdout.split() == ["private", "0"]
 
@@ -374,4 +376,4 @@ def test_policy_drops_secret_variables(monkeypatch, tmp_path):
     policy = harness.sandbox.make_policy(tmp_path)
     assert {"OPENAI_API_KEY", "GITHUB_TOKEN"} <= set(policy.unset)
     assert "LANG" not in policy.unset
-    assert policy.workspace == pathlib.Path(tmp_path).resolve()
+    assert policy.workspace == Path(tmp_path).resolve()

@@ -1,11 +1,13 @@
+from threading import Lock
+from numpy import ndarray
+from ai.backends.exchange import AIError
+
 import os
 import re
-import threading
 
 import numpy
 
 import ai.backends.local
-import ai.llm
 
 MODEL = "ggml-small.bin"
 
@@ -13,10 +15,10 @@ MODEL = "ggml-small.bin"
 # Whisper's small model, kept loaded once it's used.
 class Whisper:
     def __init__(self):
-        self._lock = threading.Lock()
+        self._lock = Lock()
         self._model = None
 
-    def transcribe(self, language: str, samples: numpy.ndarray) -> str:
+    def transcribe(self, language: str, samples: ndarray) -> str:
         with self._lock:
             segments = self._load_model().transcribe(samples.astype(numpy.float32), language=language or "auto")
         texts = [segment.text.strip() for segment in segments]
@@ -43,5 +45,5 @@ class Whisper:
                     n_threads=min(8, os.cpu_count() or 4),
                 )
             except RuntimeError:
-                raise ai.llm.AIError(f"Whisper's model couldn't be loaded. {ai.backends.local.REPAIR}") from None
+                raise AIError(f"Whisper's model couldn't be loaded. {ai.backends.local.REPAIR}") from None
         return self._model

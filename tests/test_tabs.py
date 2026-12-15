@@ -1,9 +1,10 @@
+from PySide6.QtCore import QObject, QUrl
+from gui.tabs import Tabs
+
 import PySide6.QtCore
 
-import gui.tabs
 
-
-class Session(PySide6.QtCore.QObject):
+class Session(QObject):
     ended = PySide6.QtCore.Signal()
     finished = PySide6.QtCore.Signal(int)
 
@@ -18,13 +19,13 @@ def make_session(target, parent):
 
 
 def test_a_tab_without_a_target_is_the_start_page(qtbot):
-    tabs = gui.tabs.Tabs(make_session)
+    tabs = Tabs(make_session)
     assert tabs.sessions == []
-    row = tabs.add(0, PySide6.QtCore.QUrl())
+    row = tabs.add(0, QUrl())
     assert tabs.sessions[row].kind == "start" and tabs.sessions[row].name == "New tab"
     # A second start page goes to the first, as a second Settings would.
-    assert tabs.add(1, PySide6.QtCore.QUrl()) == row
-    folder = PySide6.QtCore.QUrl.fromLocalFile("/tmp")
+    assert tabs.add(1, QUrl()) == row
+    folder = QUrl.fromLocalFile("/tmp")
     assert tabs.sessions[tabs.add(1, folder)].target == folder
 
 
@@ -43,8 +44,8 @@ class Sounds:
 
 def test_what_ends_in_another_tab_sounds_and_stays_on_it(qtbot):
     sounds = Sounds()
-    tabs = gui.tabs.Tabs(lambda target, parent: Working(target, parent), sounds=sounds)
-    first, second = (tabs.sessions[tabs.add(row, PySide6.QtCore.QUrl(f"file:///{row}"))] for row in range(2))
+    tabs = Tabs(lambda target, parent: Working(target, parent), sounds=sounds)
+    first, second = (tabs.sessions[tabs.add(row, QUrl(f"file:///{row}"))] for row in range(2))
 
     def get_unseen():
         return [tabs.data(tabs.index(row), tabs.UNSEEN) for row in range(2)]
@@ -68,9 +69,9 @@ def test_what_ends_in_another_tab_sounds_and_stays_on_it(qtbot):
 # A kept session, like a harness subagent's, isn't closed with its tab.
 def test_a_kept_session_sounds_once_however_often_its_opened(qtbot):
     sounds = Sounds()
-    session = Working(PySide6.QtCore.QUrl("file:///kept"))
+    session = Working(QUrl("file:///kept"))
     session.kept = True
-    tabs = gui.tabs.Tabs(lambda target, parent: session, sounds=sounds)
+    tabs = Tabs(lambda target, parent: session, sounds=sounds)
     for _ in range(3):
         tabs.close(tabs.add(0, session.target))
     tabs.add(0, session.target)

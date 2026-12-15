@@ -1,7 +1,7 @@
 import QtQuick
 import QtQuick.Controls
 
-// Lists completions above the input box, like its history list, with the chosen one raised and descriptions aligned.
+// Lists completions above the input box, like its history list, with the picked one raised and descriptions aligned.
 Popup {
     id: box
     required property Item input
@@ -18,7 +18,7 @@ Popup {
     contentHeight: Math.min(list.contentHeight, 8 * rowHeight)
     padding: 4
 
-    // Moves the choice up or down, wrapping around the ends.
+    // Moves the pick up or down, wrapping around the ends.
     function step(by) {
         list.currentIndex = (list.currentIndex + by + list.count) % list.count;
     }

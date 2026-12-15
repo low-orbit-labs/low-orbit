@@ -1,11 +1,12 @@
-import argparse
+from argparse import ArgumentParser
+from pathlib import Path
+from zipfile import ZipFile
+
 import hashlib
-import pathlib
 import sys
 import urllib.request
-import zipfile
 
-SOURCE = pathlib.Path(__file__).parent.parent / "source"
+SOURCE = Path(__file__).parent.parent / "source"
 NERD_FONTS = "https://github.com/ryanoasis/nerd-fonts/raw/v3.5.1/patched-fonts"
 INTER = "https://github.com/rsms/inter/releases/download/v4.1/Inter-4.1.zip"
 KOKORO = "https://github.com/thewh1teagle/kokoro-onnx/releases/download/model-files-v1.1"
@@ -95,8 +96,8 @@ FILES = {
 
 # Downloads the groups' files that are missing from source or don't match their hash, and returns where each file is,
 # keyed as in FILES.
-def fetch(groups: list[str]) -> dict[str, pathlib.Path]:
-    def hash_file(path: pathlib.Path) -> str:
+def fetch(groups: list[str]) -> dict[str, Path]:
+    def hash_file(path: Path) -> str:
         with path.open("rb") as file:
             return hashlib.file_digest(file, "sha256").hexdigest()
 
@@ -116,7 +117,7 @@ def fetch(groups: list[str]) -> dict[str, pathlib.Path]:
                     if url not in zips:
                         print(f"Downloading {url}", flush=True)
                         zips[url] = urllib.request.urlretrieve(url)[0]
-                    with zipfile.ZipFile(zips[url]) as archive:
+                    with ZipFile(zips[url]) as archive:
                         partial.write_bytes(archive.read(member[0]))
                 if hash_file(partial) != digest:
                     partial.unlink()
@@ -128,6 +129,6 @@ def fetch(groups: list[str]) -> dict[str, pathlib.Path]:
 
 
 if __name__ == "__main__":
-    parser = argparse.ArgumentParser()
+    parser = ArgumentParser()
     parser.add_argument("groups", nargs="*", choices=FILES, default=list(FILES))
     fetch(parser.parse_args().groups)

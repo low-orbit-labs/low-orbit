@@ -1,5 +1,6 @@
+from pathlib import Path
+
 import contextlib
-import pathlib
 import sys
 
 # A program in a pseudo-terminal, started by Process.spawn. It's read and written as bytes, and fd is watched for what
@@ -12,7 +13,7 @@ if sys.platform == "win32":
         def spawn(
             cls,
             command: list[str],
-            cwd: pathlib.Path,
+            cwd: Path,
             env: dict[str, str],
             dimensions: tuple[int, int] = (24, 80),
             pass_fds: tuple[int, ...] = (),

@@ -1,7 +1,8 @@
-import PySide6.QtCore
-import PySide6.QtGui
+from PySide6.QtCore import QObject, Qt
+from PySide6.QtGui import QKeySequence
+from gui.settings import Settings
 
-import gui.settings
+import PySide6.QtCore
 
 ACTIONS = {
     "new_tab": ("New tab", "Ctrl+T"),
@@ -36,15 +37,15 @@ EDITING = {
 
 # actions are the app's own, added to those every app has, like the chat's new incognito tab. commands are the
 # meta-commands that keys can run, each under "commands." and its name. Both are {action: (label, default keys)}.
-class Keybindings(PySide6.QtCore.QObject):
+class Keybindings(QObject):
     changed = PySide6.QtCore.Signal()
 
     def __init__(
         self,
-        settings: gui.settings.Settings,
+        settings: Settings,
         actions: dict[str, tuple[str, str]],
         commands: dict[str, tuple[str, str]],
-        parent: PySide6.QtCore.QObject | None = None,
+        parent: QObject | None = None,
     ):
         super().__init__(parent)
         self._settings = settings
@@ -95,7 +96,7 @@ class Keybindings(PySide6.QtCore.QObject):
 
     @PySide6.QtCore.Slot(int, int, result=str)
     def describe_key(self, key: int, modifiers: int) -> str:
-        Key = PySide6.QtCore.Qt.Key
+        Key = Qt.Key
         alone = (
             Key.Key_Control,
             Key.Key_Shift,
@@ -110,7 +111,7 @@ class Keybindings(PySide6.QtCore.QObject):
         # Shift+Tab comes as Backtab, but shortcuts are written with Tab.
         if key == Key.Key_Backtab:
             key = Key.Key_Tab
-        modifier = PySide6.QtCore.Qt.KeyboardModifier
+        modifier = Qt.KeyboardModifier
         mask = (modifier.ShiftModifier | modifier.ControlModifier | modifier.AltModifier | modifier.MetaModifier).value
-        sequence = PySide6.QtGui.QKeySequence(int(key) | (modifiers & mask))
-        return sequence.toString(PySide6.QtGui.QKeySequence.SequenceFormat.PortableText)
+        sequence = QKeySequence(int(key) | (modifiers & mask))
+        return sequence.toString(QKeySequence.SequenceFormat.PortableText)

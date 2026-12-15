@@ -13,8 +13,6 @@ skip=$(awk '/^__ARCHIVE__$/ { print NR + 1; exit }' "$0")
 tail -n +"$skip" "$0" | tar -xz -C "$prefix/lib"
 
 app="$prefix/lib/$name"
-# Earlier versions named the command after the app, so remove that one.
-rm -f "$prefix/bin/$name"
 ln -sf "$app/$command" "$prefix/bin/$command"
 sed "s|^Exec=.*|Exec=$prefix/bin/$command|" "$app/assets/$name.desktop" > "$prefix/share/applications/$name.desktop"
 cp "$app/assets/icon.svg" "$prefix/share/icons/hicolor/scalable/apps/$name.svg"

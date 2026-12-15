@@ -1,6 +1,7 @@
-import base64
+from PySide6.QtCore import QProcess
+from harness.diffs import DiffApps
 
-import PySide6.QtCore
+import base64
 
 import harness.diffs
 
@@ -34,14 +35,14 @@ def test_copies_for_an_app_that_compares(tmp_path):
 def test_each_app_opens_its_own_way(monkeypatch):
     runs = []
     monkeypatch.setattr(
-        PySide6.QtCore.QProcess,
+        QProcess,
         "startDetached",
         staticmethod(lambda program, arguments, folder: (runs.append([program, *arguments]) is None, 0)),
     )
     for program in ["/usr/bin/code", "/usr/bin/zed", "/usr/bin/meld", "/opt/other"]:
-        apps = harness.diffs.DiffApps(Settings(diff_app=program))
+        apps = DiffApps(Settings(diff_app=program))
         assert not apps.compares and apps.open("/review/Session")
-    kdiff3 = harness.diffs.DiffApps(Settings(diff_app="/usr/bin/kdiff3"))
+    kdiff3 = DiffApps(Settings(diff_app="/usr/bin/kdiff3"))
     assert kdiff3.compares and kdiff3.open("/before", "/now")
     assert runs == [
         ["/usr/bin/code", "--new-window", "/review/Session"],

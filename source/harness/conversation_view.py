@@ -1,21 +1,23 @@
+from collections.abc import Callable
+from typing import Final
+from PySide6.QtCore import QObject, QTimer
+from gui.fonts import Fonts
 from gui.markdown import ToolCallLine, WebSearch
+from gui.response_blocks import ResponseBlocks
+from gui.theme import Theme
+from harness.conversation import Conversation
+from harness.saved_sessions import MessageStep, TextStep, ToolCallStep
+from harness.workspace_files import WorkspaceFiles
 
-import collections.abc
 import html
 import time
 
-import PySide6.QtCore
-
 import ai.attachments
-import gui.fonts
 import gui.markdown
 import gui.response_blocks
-import gui.theme
-import harness.conversation
 import harness.subagents
 import harness.tools
 import harness.transcript
-import harness.workspace_files
 
 # A waiting call's buttons, with Codicons' check and close, and a message's, with refresh, discard and repo-forked.
 APPROVE = {"name": "approve", "icon": "", "tip": "Allow", "shown": True, "style": "green"}
@@ -50,16 +52,16 @@ def make_block(command: str = "", output: str = "", status: int = 0, **fields) -
 # that came between two of the user's messages. start() returns the row of the first message waiting to be sent,
 # which every other block comes before. printed(step) returns what the step's command has printed so far, or None if
 # that isn't known.
-class ConversationView(PySide6.QtCore.QObject):
+class ConversationView(QObject):
     def __init__(
         self,
-        conversation: harness.conversation.Conversation,
-        files: harness.workspace_files.WorkspaceFiles,
-        theme: gui.theme.Theme,
-        fonts: gui.fonts.Fonts,
-        start: collections.abc.Callable[[], int],
-        printed: collections.abc.Callable[[dict], bytes | None],
-        parent: PySide6.QtCore.QObject | None = None,
+        conversation: Conversation,
+        files: WorkspaceFiles,
+        theme: Theme,
+        fonts: Fonts,
+        start: Callable[[], int],
+        printed: Callable[[ToolCallStep], bytes | None],
+        parent: QObject | None = None,
     ):
         super().__init__(parent)
         self._conversation = conversation
@@ -68,7 +70,7 @@ class ConversationView(PySide6.QtCore.QObject):
         self._fonts = fonts
         self._start = start
         self._printed = printed
-        self.blocks = gui.response_blocks.ResponseBlocks(FIELDS, self)
+        self.blocks: Final = ResponseBlocks(FIELDS, self)
         # The row of each turn's block.
         self.rows = []
         # Where each step shows, as {id(step): {step, row, expanded}}. row is its block's row, or None for a step that
@@ -84,9 +86,9 @@ class ConversationView(PySide6.QtCore.QObject):
         # The steps that changed since they were last shown, as {id(step): step}. What a command prints can come
         # faster than it can be shown.
         self._unshown = {}
-        self._show_timer = PySide6.QtCore.QTimer(self, singleShot=True)
+        self._show_timer = QTimer(self, singleShot=True)
         self._show_timer.timeout.connect(self._show_unshown)
-        self._clock_timer = PySide6.QtCore.QTimer(self, interval=100)
+        self._clock_timer = QTimer(self, interval=100)
         self._clock_timer.timeout.connect(self._show_duration)
         theme.changed.connect(self._show_replies)
         fonts.changed.connect(self._show_replies)
@@ -121,18 +123,18 @@ class ConversationView(PySide6.QtCore.QObject):
                 reply = None
             for step in turn.steps:
                 row = reply
-                if step["kind"] == "message" and step.get("user"):
+                if isinstance(step, MessageStep) and step.user:
                     row = self.blocks.rowCount()
-                    chips = ai.attachments.make_chips([*step["attached"], *step["included"]])
-                    self.blocks.append(make_block(step["text"], attachments=chips))
+                    chips = ai.attachments.make_chips([*step.attached, *step.included])
+                    self.blocks.append(make_block(step.text, attachments=chips))
                     reply = None
-                elif step["kind"] == "message":
+                elif isinstance(step, MessageStep):
                     row = None
                 elif reply is None:
                     row = reply = self.blocks.rowCount()
                     self.blocks.append(make_block())
                 self._places[id(step)] = {"step": step, "row": row, "expanded": False}
-            for row in {self._places[id(step)]["row"] for step in turn.steps if step["kind"] != "message"}:
+            for row in {self._places[id(step)]["row"] for step in turn.steps if not isinstance(step, MessageStep)}:
                 self._show_reply(row)
             if turn.error:
                 self.blocks.append(make_block(output=html.escape(turn.error), status=1))
@@ -151,14 +153,14 @@ class ConversationView(PySide6.QtCore.QObject):
 
     # Gives a new step of the turn being worked on its place: the reply block of the step before it, or a new block
     # if the step follows a message of the user's.
-    def place(self, step: dict):
+    def place(self, step: TextStep | ToolCallStep):
         if id(step) in self._places:
             return
         turn = self._conversation.turn
         before = turn.steps[: next(index for index, other in enumerate(turn.steps) if other is step)]
         # The user's messages break a reply. The harness's notes don't.
-        steps = [other for other in before if other["kind"] != "message" or other.get("user")]
-        if steps and steps[-1]["kind"] != "message":
+        steps = [other for other in before if not isinstance(other, MessageStep) or other.user]
+        if steps and not isinstance(steps[-1], MessageStep):
             row = self._places[id(steps[-1])]["row"]
         elif turn.note and not steps:
             row = self.rows[self._conversation.replying]
@@ -167,40 +169,40 @@ class ConversationView(PySide6.QtCore.QObject):
         self._places[id(step)] = {"step": step, "row": row, "expanded": False}
 
     # A message given to the agent while it works shows in the block at row, or nowhere if row is None.
-    def place_message(self, step: dict, row: int | None):
+    def place_message(self, step: MessageStep, row: int | None):
         self._places[id(step)] = {"step": step, "row": row, "expanded": False}
 
     # Shows a step as it is now, if it still has a place.
-    def show(self, step: dict):
+    def show(self, step: TextStep | ToolCallStep):
         self._unshown.pop(id(step), None)
         place = self._places.get(id(step))
         if place is not None and place["row"] is not None:
             self._show_reply(place["row"])
 
     # Shows a step as it is now, or a moment later if steps were shown only just now.
-    def show_soon(self, step: dict):
+    def show_soon(self, step: TextStep | ToolCallStep):
         self._unshown[id(step)] = step
         if not self._show_timer.isActive():
             self._show_unshown()
 
     # The call with the id key that shows in the block at row, or None.
-    def find_call(self, row: int, key: str) -> dict | None:
+    def find_call(self, row: int, key: str) -> ToolCallStep | None:
         steps = [place["step"] for place in self._places.values() if place["row"] == row]
-        return next((step for step in steps if step["kind"] == "call" and step["id"] == key), None)
+        return next((step for step in steps if isinstance(step, ToolCallStep) and step.id == key), None)
 
     # The call waiting to be allowed in the block at row, if one is.
-    def find_asking(self, row: int) -> dict | None:
+    def find_asking(self, row: int) -> ToolCallStep | None:
         steps = [place["step"] for place in self._places.values() if place["row"] == row]
-        return next((step for step in steps if step["kind"] == "call" and step["state"] == "asking"), None)
+        return next((step for step in steps if isinstance(step, ToolCallStep) and step.state == "asking"), None)
 
     # Shows a call's details, or hides them.
-    def toggle_details(self, step: dict):
+    def toggle_details(self, step: ToolCallStep):
         place = self._places[id(step)]
         place["expanded"] = not place["expanded"]
         self._show_reply(place["row"])
 
     # The turn at index ended. Its block shows how, and the replies that hold the given steps are shown again.
-    def end_turn(self, index: int, steps: list[dict]):
+    def end_turn(self, index: int, steps: list[TextStep | ToolCallStep]):
         self._clock_timer.stop()
         self._show_timer.stop()
         self._unshown = {}
@@ -284,7 +286,7 @@ class ConversationView(PySide6.QtCore.QObject):
         rows = set()
         for key, step in self._unshown.items():
             place = self._places.get(key)
-            if place is not None and (step["kind"] == "text" or place["expanded"]):
+            if place is not None and (isinstance(step, TextStep) or place["expanded"]):
                 rows.add(place["row"])
         self._unshown = {}
         for row in rows:
@@ -300,7 +302,7 @@ class ConversationView(PySide6.QtCore.QObject):
     # details of the calls that were clicked or wait to be allowed. A call that waits gives the block its buttons.
     def _show_reply(self, row: int):
         places = [place for place in self._places.values() if place["row"] == row]
-        places = [place for place in places if place["step"]["kind"] != "message"]
+        places = [place for place in places if not isinstance(place["step"], MessageStep)]
         turn = next(
             (
                 turn
@@ -318,23 +320,17 @@ class ConversationView(PySide6.QtCore.QObject):
             step = place["step"]
             if markdown:
                 markdown += "\n\n"
-            if step["kind"] == "text":
+            if isinstance(step, TextStep):
                 start = len(markdown)
-                lines += [
-                    WebSearch(search["query"], start + search["at"]) for search in step["searches"] if "query" in search
-                ]
-                searching = (
-                    step is self._conversation.text
-                    and bool(step["searches"])
-                    and step["searches"][-1].get("searching", False)
-                )
-                markdown += step["text"]
+                lines += [WebSearch(search.query, start + search.at) for search in step.searches]
+                searching = step is self._conversation.text and self._conversation.searching
+                markdown += step.text
                 continue
             # What a call waiting to be allowed would change is read once, as it starts to wait.
-            if "preview" not in place and step["state"] == "asking" and step["name"] in harness.tools.EDITING:
-                place["preview"] = harness.tools.preview(self._files, step["name"], step["arguments"] or {})
+            if "preview" not in place and step.state == "asking" and harness.tools.find_tool(step.name).edits:
+                place["preview"] = harness.tools.preview(self._files, step.name, step.arguments or {})
             printed, preview = self._printed(step), place.get("preview")
-            shown = place["expanded"] or step["state"] == "asking"
+            shown = place["expanded"] or step.state == "asking"
             line, style, href = harness.transcript.build_line(
                 step, harness.subagents.SUBAGENTS, printed, preview, shown
             )
@@ -345,12 +341,12 @@ class ConversationView(PySide6.QtCore.QObject):
         output = (
             gui.markdown.render(markdown, self._theme, self._fonts, lines, searching, last) if lines or markdown else ""
         )
-        asking = any(place["step"]["kind"] == "call" and place["step"]["state"] == "asking" for place in places)
+        asking = any(isinstance(place["step"], ToolCallStep) and place["step"].state == "asking" for place in places)
         self.blocks.update(row, "output", output)
         self.blocks.update(row, "output_actions", [APPROVE, DENY] if asking else [])
 
     # Replies are rendered again when the theme or the fonts change.
     def _show_replies(self):
-        rows = {place["row"] for place in self._places.values() if place["step"]["kind"] != "message"}
+        rows = {place["row"] for place in self._places.values() if not isinstance(place["step"], MessageStep)}
         for row in rows:
             self._show_reply(row)

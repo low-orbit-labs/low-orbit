@@ -29,8 +29,8 @@ Item {
             return bar.status.find_chats(chatList.query);
         }
         onPicked: row => {
-            if (row.action) {
-                SavedChats.act(row.action, "");
+            if (row.action === "delete_all") {
+                SavedChats.delete_all();
                 return;
             }
             chatList.close();

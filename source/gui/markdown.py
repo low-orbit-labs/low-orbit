@@ -1,17 +1,30 @@
+from collections.abc import Iterator, Sequence
+from PySide6.QtCore import QObject, Qt
+from PySide6.QtGui import (
+    QFont,
+    QFontMetricsF,
+    QTextBlock,
+    QTextBlockFormat,
+    QTextCharFormat,
+    QTextCursor,
+    QTextDocument,
+    QTextFrameFormat,
+    QTextLength,
+    QTextTable,
+    QTextTableFormat,
+)
+from gui.fonts import Fonts
+from gui.meta_commands import MetaCommandHighlighter
+from gui.theme import Theme
+
 import bisect
-import collections.abc
 import dataclasses
 import itertools
 import re
 
-import PySide6.QtCore
-import PySide6.QtGui
-
 import gui.code_blocks
 import gui.fonts
 import gui.latex
-import gui.meta_commands
-import gui.theme
 
 # Codicons' search icon, which starts the line that shows a search in a reply.
 SEARCH_ICON = ""
@@ -51,7 +64,7 @@ CODE_MARK = MUTED | CODE_STYLE
 
 
 # Colors Markdown for a highlighter, one block at a time. Marks are muted, and what they mark is styled.
-class Styles:
+class MarkdownStyles:
     def __init__(self):
         self._text = None
         # The document's styles as (start, end, style), in UTF-16 units as Qt counts, in order and without overlap.
@@ -63,10 +76,10 @@ class Styles:
     def make_formats(
         self,
         document: str,
-        block: PySide6.QtGui.QTextBlock,
-        theme: gui.theme.Theme,
-        code: PySide6.QtGui.QTextCharFormat,
-    ) -> collections.abc.Iterator[tuple[int, int, PySide6.QtGui.QTextCharFormat]]:
+        block: QTextBlock,
+        theme: Theme,
+        code: QTextCharFormat,
+    ) -> Iterator[tuple[int, int, QTextCharFormat]]:
         # A line's inline styles as (start, end, style). The block marks before start are skipped.
         def find_inline(line: str, start: int) -> list[tuple[int, int, dict]]:
             styles = []
@@ -165,11 +178,11 @@ class Styles:
             if start >= last:
                 break
             start, end = max(start, first), min(end, last)
-            form = PySide6.QtGui.QTextCharFormat()
+            form = QTextCharFormat()
             if "color" in style:
                 form.setForeground(theme.get_color(style["color"]))
             if style.get("bold"):
-                form.setFontWeight(PySide6.QtGui.QFont.Weight.Bold)
+                form.setFontWeight(QFont.Weight.Bold)
             if style.get("italic"):
                 form.setFontItalic(True)
             if style.get("strike"):
@@ -181,18 +194,18 @@ class Styles:
 
 # Colors Markdown in the input box, for apps whose input is Markdown, like the chat. A sent message keeps its colors in
 # its block; see search.py's SearchHighlighter.
-class MarkdownHighlighter(gui.meta_commands.MetaCommandHighlighter):
+class MarkdownHighlighter(MetaCommandHighlighter):
     def __init__(
         self,
-        theme: gui.theme.Theme,
-        parent: PySide6.QtCore.QObject | None = None,
-        fonts: gui.fonts.Fonts | None = None,
+        theme: Theme,
+        parent: QObject | None = None,
+        fonts: Fonts | None = None,
     ):
         super().__init__(theme, parent, fonts)
-        self._styles = Styles()
+        self.__styles = MarkdownStyles()
 
     def highlight_input(self, text: str, document: str):
-        for start, length, form in self._styles.make_formats(
+        for start, length, form in self.__styles.make_formats(
             document, self.currentBlock(), self._theme, self.make_code_format()
         ):
             self.setFormat(start, length, form)
@@ -219,9 +232,9 @@ class ToolCallLine:
 # Markdown as rich text in the theme's colors. Each of searches adds a muted line at its place in the markdown.
 def render(
     markdown: str,
-    theme: gui.theme.Theme,
-    fonts: gui.fonts.Fonts,
-    searches: collections.abc.Sequence[WebSearch | ToolCallLine] = (),
+    theme: Theme,
+    fonts: Fonts,
+    searches: Sequence[WebSearch | ToolCallLine] = (),
     searching: bool = False,
     truncated: bool = False,
 ) -> str:
@@ -244,14 +257,14 @@ def render(
         at = min(line.at, length)
         markdown = f"{markdown[:at]}\n\n{mark}\n\n{markdown[at:]}"
     markdown, maths = gui.latex.take_math(markdown)
-    document = PySide6.QtGui.QTextDocument()
+    document = QTextDocument()
     document.setMarkdown(markdown)
     surface = theme.get_color("surface")
     # The block shows the text in the prose font, so code has to name the code font.
     code = gui.fonts.make_char_format(fonts.code)
     # Qt adds a line's extra height below it. Prose after a search's line or a piece of code gets the same space above,
     # so it sits as far from that as the prose before it does.
-    leading = PySide6.QtGui.QFontMetricsF(fonts.prose).lineSpacing() * (LINE_HEIGHT - 100) / 100
+    leading = QFontMetricsF(fonts.prose).lineSpacing() * (LINE_HEIGHT - 100) / 100
     blocks = []
     fragments = []
     marked = []
@@ -265,7 +278,7 @@ def render(
             style.setBackground(surface)
         # The searches' lines get no extra height, so a run of them, like calls, stays close together.
         elif block.text() not in lines:
-            style.setLineHeight(LINE_HEIGHT, PySide6.QtGui.QTextBlockFormat.LineHeightTypes.ProportionalHeight.value)
+            style.setLineHeight(LINE_HEIGHT, QTextBlockFormat.LineHeightTypes.ProportionalHeight.value)
             if block.previous().text() in lines:
                 style.setTopMargin(style.topMargin() + leading)
         blocks.append((block.position(), style))
@@ -281,23 +294,23 @@ def render(
                 style.setForeground(theme.get_color("accent"))
                 fragments.append((fragment.position(), fragment.length(), style))
         block = block.next()
-    cursor = PySide6.QtGui.QTextCursor(document)
+    cursor = QTextCursor(document)
     for position, style in blocks:
         cursor.setPosition(position)
         cursor.setBlockFormat(style)
     for position, length, style in fragments:
         cursor.setPosition(position)
-        cursor.setPosition(position + length, PySide6.QtGui.QTextCursor.MoveMode.KeepAnchor)
+        cursor.setPosition(position + length, QTextCursor.MoveMode.KeepAnchor)
         cursor.setCharFormat(style)
     gui.code_blocks.highlight(document, theme)
     # A table's cells are ruled and padded, with their text in the middle, and its header row is shaded. A cell's
     # background doesn't cover its padding, so the text's margins pad the cell instead.
     for frame in document.rootFrame().childFrames():
-        if isinstance(frame, PySide6.QtGui.QTextTable):
+        if isinstance(frame, QTextTable):
             style = frame.format()
             style.setBorder(1)
             style.setBorderBrush(theme.get_color("border"))
-            style.setBorderStyle(PySide6.QtGui.QTextFrameFormat.BorderStyle.BorderStyle_Solid)
+            style.setBorderStyle(QTextFrameFormat.BorderStyle.BorderStyle_Solid)
             style.setBorderCollapse(True)
             style.setCellSpacing(0)
             style.setCellPadding(0)
@@ -306,7 +319,7 @@ def render(
                 for column in range(frame.columns()):
                     cell = frame.cellAt(row, column)
                     shaded = cell.format()
-                    shaded.setVerticalAlignment(PySide6.QtGui.QTextCharFormat.VerticalAlignment.AlignMiddle)
+                    shaded.setVerticalAlignment(QTextCharFormat.VerticalAlignment.AlignMiddle)
                     if row == 0:
                         shaded.setBackground(surface)
                     cell.setFormat(shaded)
@@ -320,16 +333,16 @@ def render(
                         cursor.setPosition(block.position())
                         cursor.setBlockFormat(padded)
                         block = block.next()
-    muted = PySide6.QtGui.QTextCharFormat()
+    muted = QTextCharFormat()
     muted.setForeground(theme.get_color("muted"))
     for position, size, (parts, color, href) in reversed(marked):
         cursor.setPosition(position)
-        cursor.setPosition(position + size, PySide6.QtGui.QTextCursor.MoveMode.KeepAnchor)
+        cursor.setPosition(position + size, QTextCursor.MoveMode.KeepAnchor)
         cursor.removeSelectedText()
         # A given line can name a theme color for all its parts, and can be a link. Icons use the code font, which has
         # them.
         for part, kind in parts:
-            style = PySide6.QtGui.QTextCharFormat(muted)
+            style = QTextCharFormat(muted)
             if kind != "prose":
                 style.merge(code)
             if kind == "code":
@@ -345,26 +358,26 @@ def render(
     pieces = []
     block = document.begin()
     while block.isValid():
-        if block.blockFormat().background().style() != PySide6.QtCore.Qt.BrushStyle.NoBrush:
+        if block.blockFormat().background().style() != Qt.BrushStyle.NoBrush:
             end = block.position() + block.length() - 1
             if pieces and pieces[-1][1] == block.position() - 1:
                 pieces[-1][1] = end
             else:
                 pieces.append([block.position(), end, block.blockFormat()])
         block = block.next()
-    box = PySide6.QtGui.QTextTableFormat()
+    box = QTextTableFormat()
     box.setBorder(0)
     box.setMargin(0)
     box.setCellSpacing(0)
     box.setCellPadding(CODE_PADDING)
     box.setBackground(surface)
-    box.setWidth(PySide6.QtGui.QTextLength(PySide6.QtGui.QTextLength.Type.PercentageLength, 100))
+    box.setWidth(QTextLength(QTextLength.Type.PercentageLength, 100))
     # Qt leaves an empty block before the table, so it's shrunk to one pixel high.
-    gap = PySide6.QtGui.QTextBlockFormat()
-    gap.setLineHeight(1, PySide6.QtGui.QTextBlockFormat.LineHeightTypes.FixedHeight.value)
+    gap = QTextBlockFormat()
+    gap.setLineHeight(1, QTextBlockFormat.LineHeightTypes.FixedHeight.value)
     for start, end, first in reversed(pieces):
         cursor.setPosition(start)
-        cursor.setPosition(end, PySide6.QtGui.QTextCursor.MoveMode.KeepAnchor)
+        cursor.setPosition(end, QTextCursor.MoveMode.KeepAnchor)
         piece = cursor.selection()
         cursor.removeSelectedText()
         table = cursor.insertTable(1, 1, box)
@@ -389,10 +402,10 @@ def render(
     # The notice is a paragraph of its own, even if the reply stopped partway through a list or a piece of code. It
     # takes the empty line that a table ends with.
     if truncated:
-        paragraph = PySide6.QtGui.QTextDocument()
+        paragraph = QTextDocument()
         paragraph.setMarkdown(TRUNCATED)
         style = paragraph.begin().blockFormat()
-        cursor.movePosition(PySide6.QtGui.QTextCursor.MoveOperation.End)
+        cursor.movePosition(QTextCursor.MoveOperation.End)
         if cursor.block().text():
             cursor.insertBlock(style, muted)
         else:

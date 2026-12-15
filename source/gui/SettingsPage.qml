@@ -75,7 +75,7 @@ PageView {
                 Layout.preferredWidth: 260
                 model: Theme.names
                 currentIndex: Theme.names.indexOf(Theme.name)
-                onActivated: index => Theme.choose(Theme.names[index])
+                onActivated: index => Theme.pick(Theme.names[index])
             }
         }
 

@@ -1,3 +1,3 @@
-import pathlib
+from pathlib import Path
 
-IMPORT_PATH = pathlib.Path(__file__).parent.parent
+IMPORT_PATH = Path(__file__).parent.parent

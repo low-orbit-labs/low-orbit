@@ -1,33 +1,35 @@
-import argparse
-import pathlib
+from argparse import ArgumentParser
+from pathlib import Path
+from PySide6.QtCore import QObject, QUrl
+from ai.output_speech import OutputSpeech
+from chat.chat_tab import ChatTab
+from chat.saved_chats import SavedChats
+from gui.app import App
+from gui.sounds import SoundPlayer
+
 import sys
 
-import PySide6.QtCore
 import PySide6.QtQml
 
-import ai.output_speech
 import chat.chat_tab
-import chat.saved_chats
-import gui.app
-import gui.sounds
 
 
 def main() -> int:
-    argparse.ArgumentParser(prog="lo-chat", description="Chat with the AI model of your choice.").parse_args()
-    chats = chat.saved_chats.SavedChats()
-    PySide6.QtQml.qmlRegisterSingletonInstance(chat.saved_chats.SavedChats, "chat", 1, 0, "SavedChats", chats)
-    app = gui.app.App("Low-Orbit Chat", "chat", pathlib.Path(__file__).parent, assistant=True)
+    ArgumentParser(prog="lo-chat", description="Chat with the AI model of your choice.").parse_args()
+    app = App("Low-Orbit Chat", "chat", Path(__file__).parent, assistant=True)
+    chats = SavedChats(app.settings)
+    PySide6.QtQml.qmlRegisterSingletonInstance(SavedChats, "chat", 1, 0, "SavedChats", chats)
     # One speaker reads replies aloud for every tab.
-    speaker = ai.output_speech.OutputSpeech(app.settings, app.accounts, gui.sounds.Player())
-    PySide6.QtQml.qmlRegisterSingletonInstance(ai.output_speech.OutputSpeech, "chat", 1, 0, "OutputSpeech", speaker)
+    speaker = OutputSpeech(app.settings, app.accounts, SoundPlayer())
+    PySide6.QtQml.qmlRegisterSingletonInstance(OutputSpeech, "chat", 1, 0, "OutputSpeech", speaker)
 
     # A tab opens the saved chat at its target, or else a new one. An "incognito:" target opens a new incognito chat.
-    def make_session(target: PySide6.QtCore.QUrl, parent: PySide6.QtCore.QObject) -> chat.chat_tab.ChatTab:
+    def make_session(target: QUrl, parent: QObject) -> ChatTab:
         shared = (app.theme, app.fonts, app.accounts, parent)
         if target.scheme() == "incognito":
-            return chat.chat_tab.ChatTab(chats, speaker, None, *shared, incognito=True)
-        path = pathlib.Path(target.toLocalFile()) if target.isLocalFile() else None
-        return chat.chat_tab.ChatTab(chats, speaker, path, *shared)
+            return ChatTab(chats, speaker, None, *shared, incognito=True)
+        path = Path(target.toLocalFile()) if target.isLocalFile() else None
+        return ChatTab(chats, speaker, path, *shared)
 
     return app.run(
         make_session,

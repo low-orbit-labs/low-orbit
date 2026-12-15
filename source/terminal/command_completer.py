@@ -1,13 +1,15 @@
+from pathlib import Path
+from PySide6.QtCore import QObject, QSocketNotifier, QTimer
+from PySide6.QtNetwork import QHostAddress, QTcpServer
+from shell.process import Process
+
 import os
-import pathlib
 import secrets
 import sys
 
 import PySide6.QtCore
-import PySide6.QtNetwork
 
 import gui.meta_commands
-import shell.process
 import shell.shell
 import terminal.shells
 
@@ -15,13 +17,13 @@ import terminal.shells
 ARGUMENTS = {"cat": "cat", "editor": "cat", "harness": "cd"}
 
 
-class CommandCompleter(PySide6.QtCore.QObject):
+class CommandCompleter(QObject):
     ghost_changed = PySide6.QtCore.Signal()
     options_changed = PySide6.QtCore.Signal()
     # Asks the input box to show this text, with its cursor at this position.
     replace = PySide6.QtCore.Signal(str, int)
 
-    def __init__(self, directory: pathlib.Path, program: str, parent: PySide6.QtCore.QObject | None):
+    def __init__(self, directory: Path, program: str, parent: QObject | None):
         super().__init__(parent)
         self._directory = str(directory)
         self._program = program
@@ -50,9 +52,9 @@ class CommandCompleter(PySide6.QtCore.QObject):
         self._next = None
         self._sent = None
         self._start_shell()
-        self._pause = PySide6.QtCore.QTimer(self, singleShot=True, interval=50)
+        self._pause = QTimer(self, singleShot=True, interval=50)
         self._pause.timeout.connect(lambda: self._ask("typing", self._text))
-        self._timeout = PySide6.QtCore.QTimer(self, singleShot=True, interval=3000)
+        self._timeout = QTimer(self, singleShot=True, interval=3000)
         self._timeout.timeout.connect(self._interrupt)
 
     def _start_shell(self):
@@ -64,9 +66,9 @@ class CommandCompleter(PySide6.QtCore.QObject):
         environment["LOW_ORBIT_COMPLETION"] = str(terminal.shells.get_completion(self._program))
         passed = ()
         if self._piped and sys.platform == "win32":
-            self._server = PySide6.QtNetwork.QTcpServer(self)
-            self._server.newConnection.connect(self._connect)
-            self._server.listen(PySide6.QtNetwork.QHostAddress(PySide6.QtNetwork.QHostAddress.SpecialAddress.LocalHost))
+            self._server = QTcpServer(self)
+            self._server.newConnection.connect(self._on_server_connected)
+            self._server.listen(QHostAddress(QHostAddress.SpecialAddress.LocalHost))
             self._token = secrets.token_hex(16)
             environment["LOW_ORBIT_PORT"] = str(self._server.serverPort())
             environment["LOW_ORBIT_TOKEN"] = self._token
@@ -76,16 +78,14 @@ class CommandCompleter(PySide6.QtCore.QObject):
             environment["LOW_ORBIT_REQUESTS"] = str(reading)
             passed = (reading,)
         try:
-            self._process = shell.process.Process.spawn(
+            self._process = Process.spawn(
                 command, cwd=self._directory, env=environment, dimensions=(24, 1000), pass_fds=passed
             )
         finally:
             for descriptor in passed:
                 os.close(descriptor)
-        self._notifier = PySide6.QtCore.QSocketNotifier(
-            self._process.fd, PySide6.QtCore.QSocketNotifier.Type.Read, self
-        )
-        self._notifier.activated.connect(self._read_output)
+        self._notifier = QSocketNotifier(self._process.fd, QSocketNotifier.Type.Read, self)
+        self._notifier.activated.connect(self._on_notifier_activated)
 
     @PySide6.QtCore.Property(str, notify=ghost_changed)
     def ghost(self) -> str:
@@ -207,13 +207,13 @@ class CommandCompleter(PySide6.QtCore.QObject):
         self._send_request()
 
     # Only the first to connect is heard, and only once it gives the token.
-    def _connect(self):
+    def _on_server_connected(self):
         connection = self._server.nextPendingConnection()
         self._server.close()
         self._connection = connection
         connection.readyRead.connect(lambda: self._take(bytes(connection.readAll().data())))
 
-    def _read_output(self):
+    def _on_notifier_activated(self):
         try:
             data = self._process.read(65536)
         except EOFError:

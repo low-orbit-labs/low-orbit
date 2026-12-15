@@ -48,6 +48,10 @@ namespace = true
 line-length = 120
 src = ["source"]
 
+[tool.ruff.lint]
+# Types are imported by name in a block at the top of each file, which the import-order rule would move.
+ignore = ["I001"]
+
 [tool.pytest.ini_options]
 pythonpath = ["source"]
 testpaths = ["tests"]

@@ -1,6 +1,8 @@
+from pathlib import Path
+from tomllib import TOMLDecodeError
+
 import functools
 import os
-import pathlib
 import sys
 import time
 import tomllib
@@ -12,7 +14,7 @@ _listings = {}
 
 @functools.cache
 def load_toolchains() -> dict[str, dict]:
-    with (pathlib.Path(__file__).parent / "toolchains.toml").open("rb") as file:
+    with (Path(__file__).parent / "toolchains.toml").open("rb") as file:
         table = tomllib.load(file)
     your_file = places.CONFIG / "toolchains.toml"
     try:
@@ -20,7 +22,7 @@ def load_toolchains() -> dict[str, dict]:
             yours = tomllib.load(file)
     except FileNotFoundError:
         yours = {}
-    except tomllib.TOMLDecodeError as error:
+    except TOMLDecodeError as error:
         print(f"{your_file} isn't valid TOML, so it's ignored: {error}", file=sys.stderr)
         yours = {}
     for name, entry in yours.items():
@@ -29,8 +31,8 @@ def load_toolchains() -> dict[str, dict]:
     return {name: entry for name, entry in table.items() if not entry.get("disabled")}
 
 
-def find_toolchains(folder: pathlib.Path, root: pathlib.Path | None) -> list[tuple]:
-    def list_contents(folder: pathlib.Path) -> tuple[set[str], set[str], set[str]]:
+def find_toolchains(folder: Path, root: Path | None) -> list[tuple]:
+    def list_contents(folder: Path) -> tuple[set[str], set[str], set[str]]:
         changed = folder.stat().st_mtime_ns
         listing = _listings.get(folder)
         if listing is not None and listing[0] == changed:

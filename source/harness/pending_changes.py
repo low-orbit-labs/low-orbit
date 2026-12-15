@@ -1,8 +1,12 @@
+from os import stat_result
+from pathlib import Path
+from subprocess import TimeoutExpired
+from harness.sandbox import SandboxPolicy
+
 import contextlib
 import dataclasses
 import fnmatch
 import os
-import pathlib
 import shutil
 import stat
 import subprocess
@@ -12,7 +16,7 @@ import harness.sandbox
 import harness.workspace_files
 
 # Where the shell's state is saved inside the sandbox. The shell integration saves it to the path in LOW_ORBIT_STATE.
-STATE = pathlib.Path("/run/low-orbit")
+STATE = Path("/run/low-orbit")
 # Variables that zsh sets itself or that each command's zsh is given, so they aren't carried to the next command.
 OWN = {"PWD", "OLDPWD", "SHLVL", "_", "TERM", "ZDOTDIR", "LOW_ORBIT_ZDOTDIR"}
 # How overlayfs marks a folder that hides everything in the folder below it, like one that was deleted and made again.
@@ -43,12 +47,12 @@ GIT_CONFIGS = ("config", "config.worktree")
 
 # Whether a tab's commands in workspace can each write to a layer kept in root. They can't when root is inside the
 # workspace.
-def is_possible(workspace: pathlib.Path, root: pathlib.Path) -> bool:
+def is_possible(workspace: Path, root: Path) -> bool:
     return not root.resolve().is_relative_to(workspace) and harness.sandbox.can_layer(workspace, root)
 
 
 # Deletes one of a tab's folders, including the unreadable folder that an overlay leaves in its work folder.
-def remove(folder: pathlib.Path):
+def remove(folder: Path):
     if not folder.exists():
         return
     for top, folders, _ in os.walk(folder):
@@ -65,16 +69,16 @@ def remove(folder: pathlib.Path):
 # exactly. The tab's /tmp and its shell's state are kept too, so a reopened session carries on from them: a command
 # starts in the last one's folder, with its exports.
 class PendingChanges:
-    def __init__(self, root: pathlib.Path):
+    def __init__(self, root: Path):
         self.root = root
 
     # The policy for a command, with a layer of its own. With saves, its shell's state is left for the next command.
-    def make_policy(self, policy: harness.sandbox.SandboxPolicy, saves: bool = True) -> harness.sandbox.SandboxPolicy:
+    def make_policy(self, policy: SandboxPolicy, saves: bool = True) -> SandboxPolicy:
         self.root.mkdir(parents=True, exist_ok=True)
         tmp, state = self.root / "tmp", self.root / "state"
         tmp.mkdir(exist_ok=True)
         state.mkdir(exist_ok=True)
-        layer = pathlib.Path(tempfile.mkdtemp(prefix="layer-", dir=self.root))
+        layer = Path(tempfile.mkdtemp(prefix="layer-", dir=self.root))
         upper, work = layer / "upper", layer / "work"
         upper.mkdir()
         work.mkdir()
@@ -107,14 +111,14 @@ class PendingChanges:
             }
             # The command starts in the last one's folder only if it still exists and, in the sandbox, only if it's in
             # the workspace, an added folder or /tmp.
-            last = pathlib.Path(environment.get("PWD") or "/")
+            last = Path(environment.get("PWD") or "/")
             if not policy.confined:
                 directory = last if last.is_dir() else None
             elif (
                 any(last.is_relative_to(folder) for folder in [policy.workspace, *policy.added]) and last.is_dir()
             ) or (last.is_relative_to("/tmp") and (tmp / last.relative_to("/tmp")).is_dir()):
                 directory = last
-        replaced = {**policy.replaced, pathlib.Path("/tmp"): tmp, STATE: state} if policy.confined else policy.replaced
+        replaced = {**policy.replaced, Path("/tmp"): tmp, STATE: state} if policy.confined else policy.replaced
         return dataclasses.replace(
             policy,
             replaced=replaced,
@@ -128,9 +132,7 @@ class PendingChanges:
     # Applies a command's layer under its policy. A workspace file changed since started, a time.time_ns(), keeps that
     # change, going by its status change time, which programs can't set. Returns the text files it changed, as
     # {path: (before, after)}, and the paths it left alone, as {path: why}.
-    def apply_layer(
-        self, policy: harness.sandbox.SandboxPolicy, started: int
-    ) -> tuple[dict[str, tuple], dict[str, str]]:
+    def apply_layer(self, policy: SandboxPolicy, started: int) -> tuple[dict[str, tuple], dict[str, str]]:
         changed = {}
         refused = {}
         upper = policy.layer[0]
@@ -150,7 +152,7 @@ class PendingChanges:
                 )
 
         # Whether path may be changed. A path in a repository the command made isn't protected like git's other files.
-        def is_allowed(path: str, found: os.stat_result | None, made_repository: bool = False) -> bool:
+        def is_allowed(path: str, found: stat_result | None, made_repository: bool = False) -> bool:
             real = policy.workspace / path
             if harness.sandbox.is_hidden(policy, real):
                 refused[path] = "it holds secrets"
@@ -162,7 +164,7 @@ class PendingChanges:
                 return True
             return False
 
-        def look(folder: int, name: str) -> os.stat_result | None:
+        def look(folder: int, name: str) -> stat_result | None:
             try:
                 return os.stat(name, dir_fd=folder, follow_symlinks=False)
             except FileNotFoundError:
@@ -198,7 +200,7 @@ class PendingChanges:
 
         # A config for a repository the command made, holding only the GIT_SETTINGS from the config the command wrote.
         # Git reads that config without its includes or the user's settings.
-        def build_git_config(source: pathlib.Path) -> bytes:
+        def build_git_config(source: Path) -> bytes:
             environment = {
                 "PATH": os.environ.get("PATH", ""),
                 "HOME": str(upper.parent),
@@ -208,7 +210,7 @@ class PendingChanges:
             command = ["git", "config", "--file", str(source), "--no-includes", "--list", "-z"]
             listed = b""
             if stat.S_ISREG(os.lstat(source).st_mode):
-                with contextlib.suppress(OSError, subprocess.TimeoutExpired):
+                with contextlib.suppress(OSError, TimeoutExpired):
                     run = subprocess.run(
                         command, check=False, capture_output=True, env=environment, cwd=upper.parent, timeout=10
                     )
@@ -231,7 +233,7 @@ class PendingChanges:
 
         # Applies the layer's folder at path to the workspace's, folder, a descriptor. In a repository the command
         # made, a folder with a HEAD is a git folder, and is applied without what could run programs.
-        def merge_layer(layer: pathlib.Path, folder: int, path: str, made_repository: bool = False):
+        def merge_layer(layer: Path, folder: int, path: str, made_repository: bool = False):
             names = sorted(os.listdir(layer))
             git_folder = made_repository and "HEAD" in names
             with contextlib.suppress(OSError):

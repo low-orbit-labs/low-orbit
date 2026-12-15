@@ -1,6 +1,8 @@
+from pathlib import Path, PurePath, PurePosixPath
+from subprocess import CompletedProcess, TimeoutExpired
+
 import hashlib
 import os
-import pathlib
 import shlex
 import subprocess
 import sys
@@ -12,11 +14,11 @@ import shell.shell
 # The folder of sockets, one for each machine's login. Every tab on a machine shares its login, so only the first asks
 # for a password. A login lasts PERSIST seconds after the last tab on its machine closes.
 if "XDG_RUNTIME_DIR" in os.environ:
-    SOCKETS = pathlib.Path(os.environ["XDG_RUNTIME_DIR"]) / "low-orbit" / "ssh"
+    SOCKETS = Path(os.environ["XDG_RUNTIME_DIR"]) / "low-orbit" / "ssh"
 elif sys.platform == "win32":
-    SOCKETS = pathlib.Path(tempfile.gettempdir()) / "low-orbit" / "ssh"
+    SOCKETS = Path(tempfile.gettempdir()) / "low-orbit" / "ssh"
 else:
-    SOCKETS = pathlib.Path(tempfile.gettempdir()) / f"low-orbit-{os.getuid()}" / "ssh"
+    SOCKETS = Path(tempfile.gettempdir()) / f"low-orbit-{os.getuid()}" / "ssh"
 PERSIST = 600
 
 
@@ -29,19 +31,19 @@ def build_options() -> list[str]:
     # Another user could make this folder first, as in /tmp, and then use the logins.
     if SOCKETS.stat().st_uid != os.getuid():
         raise PermissionError(f"{SOCKETS} isn't yours")
-    chosen = {
+    picked = {
         "ControlMaster": "auto",
         "ControlPath": str(SOCKETS / "%C"),
         "ControlPersist": str(PERSIST),
         # A RemoteCommand in the user's ssh config would clash with the scripts.
         "RemoteCommand": "none",
     }
-    return [f"-o{key}={value}" for key, value in chosen.items()]
+    return [f"-o{key}={value}" for key, value in picked.items()]
 
 
 # A script for sh that starts zsh with the integration. It writes the integration to a temporary folder, which is
 # deleted once zsh has read it. confine is bubblewrap's arguments, to start zsh sandboxed.
-def build_bootstrap(folder: pathlib.PurePath | None = None, confine: list[str] | None = None) -> str:
+def build_bootstrap(folder: PurePath | None = None, confine: list[str] | None = None) -> str:
     names = (".zshenv", ".zprofile", ".zshrc")
     missing = "zsh isn't installed on $(hostname), and it's needed there."
     lines = [f"cd -- {shlex.quote(str(folder))} || exit 1"] if folder is not None else []
@@ -162,7 +164,7 @@ def list_connections() -> list[list[str]]:
             arguments = shlex.split(path.read_text())
             check = ["ssh", *build_options(), "-Ocheck", *arguments]
             alive = subprocess.run(check, check=False, capture_output=True, timeout=5).returncode == 0
-        except OSError, ValueError, subprocess.TimeoutExpired:
+        except OSError, ValueError, TimeoutExpired:
             alive = False
         if alive:
             found.append(arguments)
@@ -179,12 +181,12 @@ def describe_host(arguments: list[str]) -> str:
 
 # A folder on another machine as a target, for a harness tab and its saved sessions: ssh:/the/folder?ssh's arguments,
 # percent-encoded.
-def make_target(arguments: list[str], folder: pathlib.PurePath) -> str:
+def make_target(arguments: list[str], folder: PurePath) -> str:
     return "ssh:" + urllib.parse.quote(str(folder)) + "?" + urllib.parse.quote(shlex.join(arguments), safe="")
 
 
 # A target's ssh arguments and folder, or None for one that isn't a folder on another machine.
-def parse_target(target: str) -> tuple[list[str], pathlib.PurePosixPath] | None:
+def parse_target(target: str) -> tuple[list[str], PurePosixPath] | None:
     if not target.startswith("ssh:") or "?" not in target:
         return None
     folder, _, arguments = target.removeprefix("ssh:").partition("?")
@@ -192,7 +194,7 @@ def parse_target(target: str) -> tuple[list[str], pathlib.PurePosixPath] | None:
         arguments = shlex.split(urllib.parse.unquote(arguments))
     except ValueError:
         return None
-    folder = pathlib.PurePosixPath(urllib.parse.unquote(folder))
+    folder = PurePosixPath(urllib.parse.unquote(folder))
     return (arguments, folder) if arguments and folder.is_absolute() else None
 
 
@@ -211,13 +213,13 @@ class SshHost:
 
     # Logs in, unless a tab already has, and finds the machine's home and whether it can sandbox. Returns the folder's
     # real path, or raises OSError.
-    def connect(self, folder: pathlib.PurePath | str, password: str = "") -> pathlib.PurePosixPath:
+    def connect(self, folder: PurePath | str, password: str = "") -> PurePosixPath:
         try:
             check = ["ssh", *build_options(), "-Ocheck", *self.arguments]
             alive = subprocess.run(check, check=False, capture_output=True, timeout=10).returncode == 0
             if not alive:
                 self._log_in(password)
-        except subprocess.TimeoutExpired:
+        except TimeoutExpired:
             raise OSError(f"{self.name} didn't answer.") from None
         script = (
             'case $1 in "~") set -- "$HOME" ;; "~/"*) set -- "$HOME/${1#"~/"}" ;; esac\n'
@@ -237,7 +239,7 @@ class SshHost:
             raise OSError(f"{folder} isn't a folder on {self.name}.")
         if parts[3] != "zsh":
             raise OSError(f"zsh isn't installed on {self.name}, and it's needed there.")
-        self.home = pathlib.PurePosixPath(parts[0])
+        self.home = PurePosixPath(parts[0])
         if parts[2] == "works":
             self.sandbox = None
         elif parts[2] == "missing":
@@ -245,7 +247,7 @@ class SshHost:
         else:
             self.sandbox = f"bubblewrap couldn't start on {self.name}, so commands can't be sandboxed{parts[2][6:]}"
         remember(self.arguments)
-        return pathlib.PurePosixPath(parts[1])
+        return PurePosixPath(parts[1])
 
     # Starts the shared login, which keeps running in the background, so it mustn't hold any of this process's pipes.
     # What ssh says goes to a file instead, which tells why a login failed.
@@ -274,23 +276,21 @@ class SshHost:
                 why = os.fsdecode(said.read()).replace("\r", "").strip().splitlines()
         finally:
             if secret is not None:
-                pathlib.Path(secret).unlink(missing_ok=True)
+                Path(secret).unlink(missing_ok=True)
         if done.returncode:
             raise OSError(why[-1] if why else f"Couldn't log in to {self.name}.")
 
     # Runs script with sh on the machine, and returns what subprocess.run does. It never asks for a password. Status
     # 255 means the machine couldn't be reached.
-    def run(
-        self, script: str, *arguments: str, data: bytes = b"", timeout: float = 60
-    ) -> subprocess.CompletedProcess[bytes]:
+    def run(self, script: str, *arguments: str, data: bytes = b"", timeout: float = 60) -> CompletedProcess[bytes]:
         words = ["ssh", "-T", "-oBatchMode=yes", "-oControlMaster=no", *build_options(), *self.arguments]
         words.append(build_remote(script, arguments, piped=False))
         try:
             return subprocess.run(words, check=False, input=data, capture_output=True, timeout=timeout)
-        except subprocess.TimeoutExpired:
-            return subprocess.CompletedProcess(words, 255, b"", b"")
+        except TimeoutExpired:
+            return CompletedProcess(words, 255, b"", b"")
 
     # The command line that starts zsh on the machine, in folder, with the integration, for a pseudo-terminal. confine
     # is bubblewrap's arguments, to start zsh sandboxed.
-    def build_program(self, folder: pathlib.PurePath, confine: list[str] | None = None) -> list[str]:
+    def build_program(self, folder: PurePath, confine: list[str] | None = None) -> list[str]:
         return ["ssh", "-tt", *build_options(), *self.arguments, build_remote(build_bootstrap(folder, confine))]

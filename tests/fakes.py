@@ -1,40 +1,43 @@
-import PySide6.QtCore
-import PySide6.QtGui
+from PySide6.QtCore import QObject
+from PySide6.QtGui import QColor, QFont
+from ai.backends.exchange import ModelRequest
+from ai.picked_backend import PickedModel
 
-import ai.backends.exchange
+import PySide6.QtCore
+
 import ai.backends.router
 import harness.tool_calls
 
 
-class Theme(PySide6.QtCore.QObject):
+class Theme(QObject):
     changed = PySide6.QtCore.Signal()
 
     def get_color(self, name):
-        return PySide6.QtGui.QColor("#808080")
+        return QColor("#808080")
 
     @property
     def ansi(self):
-        return [PySide6.QtGui.QColor("#808080")] * 8
+        return [QColor("#808080")] * 8
 
 
-class Fonts(PySide6.QtCore.QObject):
+class Fonts(QObject):
     changed = PySide6.QtCore.Signal()
 
     @property
     def font(self):
-        return PySide6.QtGui.QFont("monospace", 11)
+        return QFont("monospace", 11)
 
     @property
     def prose(self):
-        return PySide6.QtGui.QFont("sans", 11)
+        return QFont("sans", 11)
 
     @property
     def code(self):
-        return PySide6.QtGui.QFont("monospace", 10)
+        return QFont("monospace", 10)
 
 
 # A scripted model. It gives the answers it's handed, in order, and keeps what it was asked.
-class BackendChoice(PySide6.QtCore.QObject):
+class PickedBackend(QObject):
     changed = PySide6.QtCore.Signal()
 
     def __init__(self, answers, parent=None):
@@ -48,10 +51,10 @@ class BackendChoice(PySide6.QtCore.QObject):
         self.checked = []
         self.model = "scripted"
         self.summary = "scripted"
-        self.picked = {}
+        self.picked = PickedModel()
 
     def restore(self, picked):
-        pass
+        self.picked = picked
 
     @property
     def effort_used(self):
@@ -67,13 +70,14 @@ class BackendChoice(PySide6.QtCore.QObject):
 
     # Requests go to the scripted backend, registered below, with this object as the client.
     def prepare_request(self, thinking=True):
-        return ai.backends.exchange.ModelRequest("scripted", "the script", self, self.model, "", None)
+        return ModelRequest("scripted", "the script", self, self.model, "", None)
 
     def ask(self, request, reply):
         instructions, messages = request.instructions, request.messages
         if instructions == harness.tool_calls.CHECKING:
             self.checked.append(messages)
             answer = self.checks.pop(0) if self.checks else {"content": "allow", "calls": [], "native": None}
+            reply.take(answer["content"])
         else:
             self.asked.append(messages)
             self.instructions.append(instructions)
@@ -82,35 +86,34 @@ class BackendChoice(PySide6.QtCore.QObject):
                 reply.take(answer["content"])
             request.spend(answer.get("tokens", 1))
         reply.calls, reply.native = answer["calls"], answer["native"]
-        return answer["content"]
 
 
 class Scripted:
     @staticmethod
     def ask(request, reply):
-        return request.client.ask(request, reply)
+        request.client.ask(request, reply)
 
 
 ai.backends.router.BACKENDS["scripted"] = Scripted
 ai.backends.router.SOURCES["scripted"] = "the script"
 
 
-class BackendAccounts(PySide6.QtCore.QObject):
+class BackendAccounts(QObject):
     changed = PySide6.QtCore.Signal()
 
     def __init__(self, answers):
         super().__init__()
-        self.choice = None
+        self.picked_backend = None
         self.answers = answers
         self.auto_compact = True
         self.search_is_allowed = True
 
-    def make_tab_choice(self, parent, assistant=False, settings=None):
+    def make_tab_picked_backend(self, parent, assistant=False, settings=None):
         if assistant:
-            self.assistant = BackendChoice([{"content": "A title", "calls": [], "native": None}] * 5, parent)
+            self.assistant = PickedBackend([{"content": "A title", "calls": [], "native": None}] * 5, parent)
             return self.assistant
-        self.choice = BackendChoice(self.answers, parent)
-        return self.choice
+        self.picked_backend = PickedBackend(self.answers, parent)
+        return self.picked_backend
 
 
 class Settings:

@@ -1,9 +1,9 @@
+from anthropic import Anthropic
+from ai.backends.exchange import AIError, ModelReply, ModelRequest
+
 import base64
 
-import anthropic
-
 import ai.backends.exchange
-import ai.llm
 
 # The most web searches a model makes for one answer, since each costs extra.
 MAX_SEARCHES = 5
@@ -13,15 +13,15 @@ MAX_TOKENS = 16000
 THINKING_BINDING = "thinking-binding-controls-2026-08-01"
 
 
-# Asks one of Anthropic's models, through its Messages API, and returns the answer's text.
-def ask(request: ai.backends.exchange.ModelRequest, reply: ai.backends.exchange.ModelReply) -> str:
+# Asks one of Anthropic's models, through its Messages API, and fills reply with the answer.
+def ask(request: ModelRequest, reply: ModelReply):
     def build_content(message: dict) -> str | list[dict]:
         text, files = ai.backends.exchange.split(message)
         parts = []
         for file in files:
             data = base64.b64encode(file["data"]).decode()
-            source = {"type": "base64", "media_type": file["type"], "data": data}
-            parts.append({"type": "image" if file["type"].startswith("image/") else "document", "source": source})
+            source = {"type": "base64", "media_type": file["mime_type"], "data": data}
+            parts.append({"type": "image" if file["mime_type"].startswith("image/") else "document", "source": source})
         if not parts:
             return text
         return [*parts, {"type": "text", "text": text}] if text else parts
@@ -92,7 +92,6 @@ def ask(request: ai.backends.exchange.ModelRequest, reply: ai.backends.exchange.
     # The answer so far, sent back so the model can go on after it pauses partway through its searches.
     said = []
     # The cited pages as {address: title}. The model gives them apart from its text.
-    sources = {}
     sent = build_conversation()
     while True:
         turn = [*sent, {"role": "assistant", "content": said}] if said else sent
@@ -105,7 +104,7 @@ def ask(request: ai.backends.exchange.ModelRequest, reply: ai.backends.exchange.
         ) as stream:
             for event in stream:
                 if request.stopped():
-                    return reply.text
+                    return
                 # A search starts once its whole query has arrived, and ends when its results begin.
                 if event.type == "content_block_stop" and event.content_block.type == "server_tool_use":
                     reply.after_search = True
@@ -125,12 +124,12 @@ def ask(request: ai.backends.exchange.ModelRequest, reply: ai.backends.exchange.
         for block in response.content:
             for citation in (block.citations or []) if block.type == "text" else []:
                 if citation.type == "web_search_result_location":
-                    sources.setdefault(citation.url, citation.title or citation.url)
+                    reply.sources.setdefault(citation.url, citation.title or citation.url)
         if response.stop_reason != "pause_turn":
             break
         said += response.content
     if response.stop_reason == "refusal":
-        raise ai.llm.AIError("The request was declined.")
+        raise AIError("The request was declined.")
     blocks = [*said, *response.content]
     items = [block.to_dict(mode="json") for block in blocks]
     reply.native = {"provider": request.provider, "model": request.model, "items": items}
@@ -143,18 +142,17 @@ def ask(request: ai.backends.exchange.ModelRequest, reply: ai.backends.exchange.
             for block in blocks
             if block.type == "tool_use"
         )
-    return reply.cite(sources)
 
 
 EFFORTS = ("low", "medium", "high", "xhigh", "max")
 
 
-def make_client(key: str, url: str) -> anthropic.Anthropic:
-    return anthropic.Anthropic(api_key=key, timeout=60.0)
+def make_client(key: str, url: str) -> Anthropic:
+    return Anthropic(api_key=key, timeout=60.0)
 
 
 # Anthropic's models that aren't deprecated or retired, each with the capabilities it reports.
-def list_models(client: anthropic.Anthropic) -> list[dict]:
+def list_models(client: Anthropic) -> list[dict]:
     models = []
     for info in client.models.list(limit=1000):
         if info.lifecycle in ("deprecated", "retired"):

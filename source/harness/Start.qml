@@ -13,10 +13,19 @@ Item {
     id: start
     signal newTab(url folder)
     property url workspace
+    // The workspace's saved sessions, once the window works in a folder.
+    readonly property var sessions: workspace.toString() !== "" ? RecentWorkspaces.get_sessions_at(workspace) : null
     readonly property Item first: workspace.toString() !== "" ? newSession : openFolder
-    onVisibleChanged: if (visible) first.forceActiveFocus()
-    onFirstChanged: if (visible) first.forceActiveFocus()
-    Component.onCompleted: Qt.callLater(() => { if (visible) first.forceActiveFocus() })
+    onVisibleChanged: focusFirst()
+    // Later, because while the window loads the page counts as visible, even if a tab is about to cover it, and a
+    // hidden button would keep the keyboard from the tab's input.
+    onFirstChanged: Qt.callLater(focusFirst)
+    Component.onCompleted: Qt.callLater(focusFirst)
+
+    function focusFirst() {
+        if (visible)
+            first.forceActiveFocus();
+    }
 
     ColumnLayout {
         anchors.centerIn: parent
@@ -37,11 +46,7 @@ Item {
         Rectangle {
             Layout.fillWidth: true
             Layout.preferredHeight: savedColumn.implicitHeight + 8
-            visible: {
-                // Read so this updates when the sessions change, like when the last is deleted.
-                SavedSessions.folders;
-                return start.first === newSession && SavedSessions.find_saved_in(start.workspace, "").some(row => row.target);
-            }
+            visible: start.sessions !== null && start.sessions.rows.some(row => row.target)
             color: Theme.surface
             radius: 12
 
@@ -68,12 +73,14 @@ Item {
                     id: savedSessions
                     above: sessionSearch
                     rows: {
+                        if (start.sessions === null)
+                            return [];
                         // Read so the rows update when the sessions change, like when one is deleted.
-                        SavedSessions.folders;
-                        return start.first === newSession ? SavedSessions.find_saved_in(start.workspace, sessionSearch.text) : [];
+                        start.sessions.rows;
+                        return start.sessions.find_sessions(sessionSearch.text);
                     }
-                    onPicked: row => row.action ? SavedSessions.act(row.action, row.workspace) : start.newTab(row.target)
-                    onActed: (row, name) => SavedSessions.act(name, row.target)
+                    onPicked: row => row.action === "delete_all" ? start.sessions.delete_all() : start.newTab(row.target)
+                    onActed: (row, name) => start.sessions.act(name, row.target)
                 }
             }
         }
@@ -123,7 +130,7 @@ Item {
         Rectangle {
             Layout.fillWidth: true
             Layout.preferredHeight: recentColumn.implicitHeight + 8
-            visible: SavedSessions.folders.length > 0
+            visible: RecentWorkspaces.folders.length > 0
             color: Theme.surface
             radius: 12
 
@@ -137,7 +144,7 @@ Item {
                 RowList {
                     id: recent
                     above: openFolder
-                    rows: SavedSessions.folders
+                    rows: RecentWorkspaces.folders
                     onPicked: row => {
                         if (!row.remote) {
                             start.newTab(row.target);
@@ -156,7 +163,7 @@ Item {
         id: folderDialog
         title: "Open Folder"
         onAccepted: {
-            problemLabel.text = SavedSessions.find_workspace_problem(selectedFolder);
+            problemLabel.text = RecentWorkspaces.find_workspace_problem(selectedFolder);
             if (problemLabel.text === "")
                 start.newTab(selectedFolder);
         }

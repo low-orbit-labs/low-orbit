@@ -1,9 +1,11 @@
+from pathlib import Path
+from subprocess import TimeoutExpired
+from tempfile import TemporaryDirectory
+
 import functools
 import os
-import pathlib
 import shutil
 import subprocess
-import tempfile
 
 
 # Why bubblewrap can't run here, worded for the status bar, or None if it can.
@@ -19,7 +21,7 @@ def find_sandbox_problem() -> str | None:
             text=True,
             timeout=10,
         )
-    except OSError, subprocess.TimeoutExpired:
+    except OSError, TimeoutExpired:
         return "bubblewrap couldn't start, so commands can't be sandboxed."
     if result.returncode != 0:
         reason = result.stderr.strip().removeprefix("bwrap: ")
@@ -30,14 +32,14 @@ def find_sandbox_problem() -> str | None:
 # Whether commands in workspace can write to a layer kept in folder. An overlay needs bubblewrap 0.9 or later, and a
 # kernel and folders that allow one, so this tries a mount.
 @functools.cache
-def can_layer(workspace: pathlib.Path, folder: pathlib.Path) -> bool:
+def can_layer(workspace: Path, folder: Path) -> bool:
     if find_sandbox_problem() is not None:
         return False
     # The trial goes in the nearest folder that exists, so none is made for it.
     there = next(parent for parent in [folder, *folder.parents] if parent.is_dir())
-    with tempfile.TemporaryDirectory(dir=there) as trial:
-        upper = pathlib.Path(trial) / "upper"
-        work = pathlib.Path(trial) / "work"
+    with TemporaryDirectory(dir=there) as trial:
+        upper = Path(trial) / "upper"
+        work = Path(trial) / "work"
         upper.mkdir()
         work.mkdir()
         overlay = ["--overlay-src", str(workspace), "--overlay", str(upper), str(work), str(workspace)]
@@ -48,7 +50,7 @@ def can_layer(workspace: pathlib.Path, folder: pathlib.Path) -> bool:
                 capture_output=True,
                 timeout=10,
             )
-        except OSError, subprocess.TimeoutExpired:
+        except OSError, TimeoutExpired:
             return False
         made = result.returncode == 0 and (upper / ".low-orbit-trial").exists()
         # The overlay leaves an unreadable folder in work, which would stop the trial from being deleted.
@@ -93,7 +95,7 @@ def build_confined(policy) -> list[str]:
     arguments = ["--unshare-ipc", "--unshare-uts"]
     if not policy.network:
         arguments.append("--unshare-net")
-    system = list(map(pathlib.Path, policy.system))
+    system = list(map(Path, policy.system))
     # System folders inside the home folder, like the app's when it runs from there, are mounted after the empty home.
     for folder in [folder for folder in system if not folder.is_relative_to(policy.home)]:
         if folder.is_symlink():

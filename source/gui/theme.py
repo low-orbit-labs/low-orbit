@@ -1,20 +1,22 @@
-import pathlib
+from pathlib import Path
+from PySide6.QtCore import QObject
+from PySide6.QtGui import QColor
+from gui.settings import Settings
+
 import sys
 import tomllib
 
 import PySide6.QtCore
-import PySide6.QtGui
 
-import gui.settings
 import places
 
 ANSI_NAMES = ("black", "red", "green", "yellow", "blue", "purple", "cyan", "white")
-FOLDERS = (places.CONFIG / "themes", pathlib.Path(__file__).parent / "themes")
+FOLDERS = (places.CONFIG / "themes", Path(__file__).parent / "themes")
 DEFAULT = "penumbra"
 
 
 def load_theme(name: str | None) -> dict:
-    def find_file(name: str, seen: set[pathlib.Path]) -> pathlib.Path | None:
+    def find_file(name: str, seen: set[Path]) -> Path | None:
         for folder in FOLDERS:
             path = folder / f"{name}.toml"
             if path.is_file() and path not in seen:
@@ -44,13 +46,13 @@ def load_theme(name: str | None) -> dict:
 
 
 def _make_color(key: str, changed: PySide6.QtCore.Signal) -> PySide6.QtCore.Property:
-    def get(self: Theme) -> PySide6.QtGui.QColor:
+    def get(self: Theme) -> QColor:
         return self.get_color(key)
 
-    return PySide6.QtCore.Property(PySide6.QtGui.QColor, get, notify=changed)
+    return PySide6.QtCore.Property(QColor, get, notify=changed)
 
 
-class Theme(PySide6.QtCore.QObject):
+class Theme(QObject):
     changed = PySide6.QtCore.Signal()
     base = _make_color("base", changed)
     chrome = _make_color("chrome", changed)
@@ -70,7 +72,7 @@ class Theme(PySide6.QtCore.QObject):
     cyan = _make_color("cyan", changed)
     white = _make_color("white", changed)
 
-    def __init__(self, settings: gui.settings.Settings, parent: PySide6.QtCore.QObject | None = None):
+    def __init__(self, settings: Settings, parent: QObject | None = None):
         super().__init__(parent)
         self._settings = settings
         self._colors = load_theme(settings.get("theme"))
@@ -84,18 +86,18 @@ class Theme(PySide6.QtCore.QObject):
         return sorted({path.stem for folder in FOLDERS for path in folder.glob("*.toml")})
 
     @PySide6.QtCore.Slot(str)
-    def choose(self, name: str):
+    def pick(self, name: str):
         self._settings.set("theme", name)
         self._colors = load_theme(name)
         self.changed.emit()
 
-    @PySide6.QtCore.Slot(str, result=PySide6.QtGui.QColor)
-    def get_color(self, name: str) -> PySide6.QtGui.QColor:
+    @PySide6.QtCore.Slot(str, result=QColor)
+    def get_color(self, name: str) -> QColor:
         if name in ANSI_NAMES:
-            return PySide6.QtGui.QColor(self._colors["ansi"][ANSI_NAMES.index(name)])
+            return QColor(self._colors["ansi"][ANSI_NAMES.index(name)])
         value = self._colors.get(name)
-        return PySide6.QtGui.QColor(value if isinstance(value, str) else name)
+        return QColor(value if isinstance(value, str) else name)
 
     @property
-    def ansi(self) -> list[PySide6.QtGui.QColor]:
-        return [PySide6.QtGui.QColor(value) for value in self._colors["ansi"]]
+    def ansi(self) -> list[QColor]:
+        return [QColor(value) for value in self._colors["ansi"]]

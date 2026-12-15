@@ -13,9 +13,9 @@ PageSection {
     component AppRow: RowLayout {
         id: row
         required property string label
-        required property var choices
-        required property string chosen
-        signal chose(string program)
+        required property var options
+        required property string picked
+        signal programPicked(string program)
         Layout.fillWidth: true
 
         Label {
@@ -25,17 +25,17 @@ PageSection {
 
         ComboBox {
             id: box
-            readonly property var options: row.choices.concat([{ id: null, name: "Other…" }])
+            readonly property var listed: row.options.concat([{ id: null, name: "Other…" }])
             Layout.preferredWidth: 360
-            model: options
+            model: listed
             textRole: "name"
             valueRole: "id"
-            currentIndex: options.findIndex(option => option.id === row.chosen)
-            onActivated: currentValue === null ? dialog.open() : row.chose(currentValue)
+            currentIndex: listed.findIndex(option => option.id === row.picked)
+            onActivated: currentValue === null ? dialog.open() : row.programPicked(currentValue)
 
             // Picking Other… left the box on that entry, so this puts it back on the program that's set.
             function followSetting() {
-                currentIndex = Qt.binding(() => options.findIndex(option => option.id === row.chosen));
+                currentIndex = Qt.binding(() => listed.findIndex(option => option.id === row.picked));
             }
         }
 
@@ -43,7 +43,7 @@ PageSection {
             id: dialog
             title: `Pick the ${row.label.toLowerCase()}'s program`
             onAccepted: {
-                row.chose(Apps.get_path(selectedFile));
+                row.programPicked(Apps.get_path(selectedFile));
                 box.followSetting();
             }
             onRejected: box.followSetting()
@@ -52,22 +52,22 @@ PageSection {
 
     AppRow {
         label: "Shell"
-        choices: Apps.shells
-        chosen: Apps.shell
-        onChose: program => Apps.set_shell(program)
+        options: Apps.shells
+        picked: Apps.shell
+        onProgramPicked: program => Apps.set_shell(program)
     }
 
     AppRow {
         label: "Editor"
-        choices: Apps.editors
-        chosen: Apps.editor
-        onChose: program => Apps.set_editor(program)
+        options: Apps.editors
+        picked: Apps.editor
+        onProgramPicked: program => Apps.set_editor(program)
     }
 
     AppRow {
         label: "Harness"
-        choices: Apps.harnesses
-        chosen: Apps.harness
-        onChose: program => Apps.set_harness(program)
+        options: Apps.harnesses
+        picked: Apps.harness
+        onProgramPicked: program => Apps.set_harness(program)
     }
 }

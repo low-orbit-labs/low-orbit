@@ -1,8 +1,10 @@
-import PySide6.QtCore
+from typing import Final
+from PySide6.QtCore import QObject
+from ai.backend_accounts import BackendAccounts
+from ai.llm import LLM
+from ai.picked_backend import PickedBackend
 
-import ai.backend_accounts
-import ai.backend_choice
-import ai.llm
+import PySide6.QtCore
 
 # Compaction is due once the last request used this share of the model's context window, or of CONTEXT when the
 # provider doesn't say how big the window is.
@@ -12,25 +14,25 @@ CONTEXT = 128_000
 
 # Compacts a conversation: the assistant summarizes its turns, and the summary's text is then sent in place of the
 # turns it covers. The summary is kept as {text, turns}, where turns is how many it covers.
-class Compactor(PySide6.QtCore.QObject):
+class Compactor(QObject):
     finished = PySide6.QtCore.Signal()
     # How many turns it was compacting, and why it couldn't.
     failed = PySide6.QtCore.Signal(int, str)
 
     def __init__(
         self,
-        choice: ai.backend_choice.BackendChoice,
-        assistant_choice: ai.backend_choice.BackendChoice,
-        accounts: ai.backend_accounts.BackendAccounts,
+        picked_backend: PickedBackend,
+        picked_assistant_backend: PickedBackend,
+        accounts: BackendAccounts,
         instructions: str,
-        parent: PySide6.QtCore.QObject | None = None,
+        parent: QObject | None = None,
     ):
         super().__init__(parent)
-        self._choice = choice
+        self._picked_backend = picked_backend
         self._accounts = accounts
-        self.summarizer = ai.llm.LLM(assistant_choice, instructions, self)
-        self.summarizer.answered.connect(self._take_summary)
-        self.summarizer.failed.connect(self._fail)
+        self.summarizer: Final = LLM(picked_assistant_backend, instructions, self)
+        self.summarizer.answered.connect(self._on_summarizer_answered)
+        self.summarizer.failed.connect(self._on_summarizer_failed)
         self.summary = None
         self._count = None
         # How many turns there were when it last failed, so it isn't tried again until there's another turn.
@@ -61,7 +63,7 @@ class Compactor(PySide6.QtCore.QObject):
     # Whether to compact automatically before the next turn. count is how many turns there are, and tokens is what the
     # last one took.
     def is_due(self, count: int, tokens: int) -> bool:
-        limit = COMPACT_AT * (self._choice.context or CONTEXT)
+        limit = COMPACT_AT * (self._picked_backend.context or CONTEXT)
         return self._accounts.auto_compact and count > self.covered and tokens >= limit and count != self._failed
 
     # Parts are the turns since the summary, up to count, as text.
@@ -76,11 +78,11 @@ class Compactor(PySide6.QtCore.QObject):
         count, self._count = self._count, None
         return count
 
-    def _take_summary(self, text: str):
+    def _on_summarizer_answered(self, text: str):
         self.summary = {"text": text, "turns": self._count}
         self._count = None
         self.finished.emit()
 
-    def _fail(self, error: str):
+    def _on_summarizer_failed(self, error: str):
         self._failed, self._count = self._count, None
         self.failed.emit(self._failed, error)
