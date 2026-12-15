@@ -28,6 +28,12 @@ class SoundPlayer(QObject):
         self._sink = None
         self._buffer = None
 
+    # The sink is idle once it has played everything it was given, and stopped if it couldn't play it.
+    def _on_sink_state_changed(self):
+        State = QtAudio.State
+        if self._sink is not None and self._sink.state() in (State.IdleState, State.StoppedState):
+            self._play_next()
+
     @property
     def playing(self) -> bool:
         return self._sink is not None or bool(self._waiting)
@@ -61,12 +67,6 @@ class SoundPlayer(QObject):
         # PySide can't pass the new state along, so _on_sink_state_changed asks the sink for it.
         self._sink.stateChanged.connect(lambda: self._on_sink_state_changed())
         self._sink.start(self._buffer)
-
-    # The sink is idle once it has played everything it was given, and stopped if it couldn't play it.
-    def _on_sink_state_changed(self):
-        State = QtAudio.State
-        if self._sink is not None and self._sink.state() in (State.IdleState, State.StoppedState):
-            self._play_next()
 
     def _release_sink(self):
         sink, buffer = self._sink, self._buffer

@@ -76,6 +76,26 @@ class Subagents(QObject):
         )
         self.finished.emit(step, told, False)
 
+    # Stops the subagent that a step's call started, if it's still working, without telling the agent, as when the
+    # agent's turn is dropped. What the subagent changed so far counts as the turn's changes.
+    def drop(self, step: ToolCallStep):
+        if self.find_working_on(step) is not None:
+            step.ended = True
+            key = step.subagent
+            del self._tasks[key]
+            self._merge_changes(step, self._remove(key))
+            self.changed.emit()
+
+    # Stops them all and closes their transcripts, as when the tab closes.
+    def close(self):
+        for step in self._tasks.values():
+            step.ended = True
+        self._tasks = {}
+        self._turns = {}
+        for key in list(self._subagents):
+            self._remove(key)
+        self.changed.emit()
+
     # A subagent isn't done just because its turn ended: work it left running in the background sets it going again
     # when it reports back. It's done once it has settled.
     def _end(self, step: ToolCallStep, subagent):
@@ -103,23 +123,3 @@ class Subagents(QObject):
         subagent.ended.emit()
         SUBAGENTS.pop(key, None)
         return subagent
-
-    # Stops the subagent that a step's call started, if it's still working, without telling the agent, as when the
-    # agent's turn is dropped. What the subagent changed so far counts as the turn's changes.
-    def drop(self, step: ToolCallStep):
-        if self.find_working_on(step) is not None:
-            step.ended = True
-            key = step.subagent
-            del self._tasks[key]
-            self._merge_changes(step, self._remove(key))
-            self.changed.emit()
-
-    # Stops them all and closes their transcripts, as when the tab closes.
-    def close(self):
-        for step in self._tasks.values():
-            step.ended = True
-        self._tasks = {}
-        self._turns = {}
-        for key in list(self._subagents):
-            self._remove(key)
-        self.changed.emit()

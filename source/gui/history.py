@@ -30,12 +30,6 @@ class History(QObject):
     def position(self) -> int:
         return self._position
 
-    def add(self, text: str):
-        if not self._entries or self._entries[-1] != text:
-            self._entries.append(text)
-            self.entries_changed.emit()
-        self.reset()
-
     @PySide6.QtCore.Slot()
     def reset(self):
         self._position = len(self._entries)
@@ -73,6 +67,12 @@ class History(QObject):
         draft = self._draft
         self.reset()
         return draft
+
+    def add(self, text: str):
+        if not self._entries or self._entries[-1] != text:
+            self._entries.append(text)
+            self.entries_changed.emit()
+        self.reset()
 
     def _move(self, position: int):
         self._position = position

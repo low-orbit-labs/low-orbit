@@ -38,6 +38,15 @@ class Compactor(QObject):
         # How many turns there were when it last failed, so it isn't tried again until there's another turn.
         self._failed = None
 
+    def _on_summarizer_answered(self, text: str):
+        self.summary = {"text": text, "turns": self._count}
+        self._count = None
+        self.finished.emit()
+
+    def _on_summarizer_failed(self, error: str):
+        self._failed, self._count = self._count, None
+        self.failed.emit(self._failed, error)
+
     @property
     def running(self) -> bool:
         return self._count is not None
@@ -77,12 +86,3 @@ class Compactor(QObject):
         self.summarizer.cancel()
         count, self._count = self._count, None
         return count
-
-    def _on_summarizer_answered(self, text: str):
-        self.summary = {"text": text, "turns": self._count}
-        self._count = None
-        self.finished.emit()
-
-    def _on_summarizer_failed(self, error: str):
-        self._failed, self._count = self._count, None
-        self.failed.emit(self._failed, error)

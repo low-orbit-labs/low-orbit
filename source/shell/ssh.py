@@ -249,6 +249,21 @@ class SshHost:
         remember(self.arguments)
         return PurePosixPath(parts[1])
 
+    # Runs script with sh on the machine, and returns what subprocess.run does. It never asks for a password. Status
+    # 255 means the machine couldn't be reached.
+    def run(self, script: str, *arguments: str, data: bytes = b"", timeout: float = 60) -> CompletedProcess[bytes]:
+        words = ["ssh", "-T", "-oBatchMode=yes", "-oControlMaster=no", *build_options(), *self.arguments]
+        words.append(build_remote(script, arguments, piped=False))
+        try:
+            return subprocess.run(words, check=False, input=data, capture_output=True, timeout=timeout)
+        except TimeoutExpired:
+            return CompletedProcess(words, 255, b"", b"")
+
+    # The command line that starts zsh on the machine, in folder, with the integration, for a pseudo-terminal. confine
+    # is bubblewrap's arguments, to start zsh sandboxed.
+    def build_program(self, folder: PurePath, confine: list[str] | None = None) -> list[str]:
+        return ["ssh", "-tt", *build_options(), *self.arguments, build_remote(build_bootstrap(folder, confine))]
+
     # Starts the shared login, which keeps running in the background, so it mustn't hold any of this process's pipes.
     # What ssh says goes to a file instead, which tells why a login failed.
     def _log_in(self, password: str):
@@ -279,18 +294,3 @@ class SshHost:
                 Path(secret).unlink(missing_ok=True)
         if done.returncode:
             raise OSError(why[-1] if why else f"Couldn't log in to {self.name}.")
-
-    # Runs script with sh on the machine, and returns what subprocess.run does. It never asks for a password. Status
-    # 255 means the machine couldn't be reached.
-    def run(self, script: str, *arguments: str, data: bytes = b"", timeout: float = 60) -> CompletedProcess[bytes]:
-        words = ["ssh", "-T", "-oBatchMode=yes", "-oControlMaster=no", *build_options(), *self.arguments]
-        words.append(build_remote(script, arguments, piped=False))
-        try:
-            return subprocess.run(words, check=False, input=data, capture_output=True, timeout=timeout)
-        except TimeoutExpired:
-            return CompletedProcess(words, 255, b"", b"")
-
-    # The command line that starts zsh on the machine, in folder, with the integration, for a pseudo-terminal. confine
-    # is bubblewrap's arguments, to start zsh sandboxed.
-    def build_program(self, folder: PurePath, confine: list[str] | None = None) -> list[str]:
-        return ["ssh", "-tt", *build_options(), *self.arguments, build_remote(build_bootstrap(folder, confine))]

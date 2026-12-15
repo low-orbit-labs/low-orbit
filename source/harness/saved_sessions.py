@@ -166,6 +166,17 @@ class Session:
     compaction_summary: dict | None = None
     turns: list[Turn] = dataclasses.field(default_factory=list)
 
+    # The files given with its messages, those sent while the agent worked included.
+    @property
+    def attachments(self) -> list[Attachment]:
+        attachments = []
+        for turn in self.turns:
+            attachments += [*turn.attached, *turn.included]
+            for step in turn.steps:
+                if isinstance(step, MessageStep):
+                    attachments += [*step.attached, *step.included]
+        return attachments
+
     # The session that a saved file's data holds. The file may have been changed by hand, so a turn or a file that
     # isn't as expected is left out.
     @classmethod
@@ -225,17 +236,6 @@ class Session:
     def dump(self) -> dict:
         return dataclasses.asdict(self)
 
-    # The files given with its messages, those sent while the agent worked included.
-    @property
-    def attachments(self) -> list[Attachment]:
-        attachments = []
-        for turn in self.turns:
-            attachments += [*turn.attached, *turn.included]
-            for step in turn.steps:
-                if isinstance(step, MessageStep):
-                    attachments += [*step.attached, *step.included]
-        return attachments
-
 
 # The sessions saved in one workspace, each in a folder of its own with its workspace and turns. Two workspaces whose
 # paths give their folders the same name share that folder, so a session there that the other one saved isn't among
@@ -248,19 +248,6 @@ class SavedSessions(SavedDialogues):
         self._workspace = workspace
         super().__init__(get_workspace_folder(workspace) / "sessions", settings, parent)
         self.changed.connect(self.rows_changed)
-
-    def _validate(self, data) -> bool:
-        return (
-            super()._validate(data) and data.get("workspace") == self._workspace and isinstance(data.get("turns"), list)
-        )
-
-    # The session saved at path, or None if it isn't there, can't be read or isn't valid.
-    def load_session(self, path: Path) -> Session | None:
-        data = self.load(path)
-        return Session.parse(data) if data is not None else None
-
-    def save_session(self, path: Path, session: Session, pin: bool = False):
-        self.save(path, session.dump(), pin)
 
     # The sessions as rows for a list, like the start screen's. The last row deletes all but the pinned.
     @PySide6.QtCore.Property(list, notify=rows_changed)
@@ -308,6 +295,19 @@ class SavedSessions(SavedDialogues):
         unpinned = [path for path in self.paths if not self.is_pinned(path)]
         for path in unpinned:
             self._delete_for_user(path)
+
+    # The session saved at path, or None if it isn't there, can't be read or isn't valid.
+    def load_session(self, path: Path) -> Session | None:
+        data = self.load(path)
+        return Session.parse(data) if data is not None else None
+
+    def save_session(self, path: Path, session: Session, pin: bool = False):
+        self.save(path, session.dump(), pin)
+
+    def _validate(self, data) -> bool:
+        return (
+            super()._validate(data) and data.get("workspace") == self._workspace and isinstance(data.get("turns"), list)
+        )
 
     def _delete_old(self, path: Path):
         self.delete(path)

@@ -49,13 +49,6 @@ class ModelReply:
         # Text that comes after a search starts a paragraph of its own.
         self.after_search = False
 
-    def take(self, text: str):
-        if self.after_search and self.pieces:
-            text = "\n\n" + text
-        self.after_search = False
-        self.pieces.append(text)
-        self._show(text)
-
     # The whole answer's text, with the pages it cites listed at the end.
     @property
     def content(self) -> str:
@@ -68,6 +61,13 @@ class ModelReply:
                 links.append(f"- [{title}](<{url}>)")
             text = text.rstrip() + "\n\n**Sources**\n\n" + "\n".join(links)
         return text.strip()
+
+    def take(self, text: str):
+        if self.after_search and self.pieces:
+            text = "\n\n" + text
+        self.after_search = False
+        self.pieces.append(text)
+        self._show(text)
 
 
 # A message's text and its files. Text files go into the text, each in a tag with its name. Other files, like images

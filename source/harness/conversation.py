@@ -19,6 +19,18 @@ class Conversation:
     def turn(self) -> Turn | None:
         return None if self.replying is None else self.turns[self.replying]
 
+    @property
+    def last_output(self) -> str:
+        for turn in reversed(self.turns):
+            for step in reversed(turn.steps):
+                if isinstance(step, TextStep) and step.text:
+                    return step.text
+        return ""
+
+    @property
+    def last_error(self) -> str | None:
+        return next((turn.error for turn in reversed(self.turns) if turn.error), None)
+
     def load(self, turns: list[Turn]):
         self.turns = turns
 
@@ -149,18 +161,6 @@ class Conversation:
             for path, change in turn.changes.items():
                 changes.setdefault(path, {"before": change["before"]})["after"] = change.get("after")
         return changes
-
-    @property
-    def last_output(self) -> str:
-        for turn in reversed(self.turns):
-            for step in reversed(turn.steps):
-                if isinstance(step, TextStep) and step.text:
-                    return step.text
-        return ""
-
-    @property
-    def last_error(self) -> str | None:
-        return next((turn.error for turn in reversed(self.turns) if turn.error), None)
 
     # The message of the turn at index joined with those the user sent while the agent worked, and all their files, as
     # (message, attached, included).

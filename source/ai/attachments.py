@@ -98,23 +98,6 @@ class PendingAttachments(QObject):
     def chips(self) -> list[dict]:
         return make_chips(self.items)
 
-    def add(self, name: str, data: bytes):
-        mime_type, data = prepare_file(name, data)
-        self.items.append(self._keep(name, mime_type, data))
-        self.changed.emit()
-
-    # Returns why it couldn't be attached, or None.
-    def add_file(self, path: Path) -> str | None:
-        try:
-            if path.stat().st_size > FILE_LIMIT:
-                raise AttachmentError(f"{path.name} is too big to attach.")
-            self.add(path.name, path.read_bytes())
-        except OSError as error:
-            return f"Couldn't read {path.name}: {error.strerror}"
-        except AttachmentError as error:
-            return str(error)
-        return None
-
     # Attaches files, like those dropped on the tab or picked. Any that can't be attached emits failed.
     @PySide6.QtCore.Slot(list)
     def attach(self, urls: list):
@@ -151,6 +134,23 @@ class PendingAttachments(QObject):
         if 0 <= index < len(self.items):
             del self.items[index]
             self.changed.emit()
+
+    def add(self, name: str, data: bytes):
+        mime_type, data = prepare_file(name, data)
+        self.items.append(self._keep(name, mime_type, data))
+        self.changed.emit()
+
+    # Returns why it couldn't be attached, or None.
+    def add_file(self, path: Path) -> str | None:
+        try:
+            if path.stat().st_size > FILE_LIMIT:
+                raise AttachmentError(f"{path.name} is too big to attach.")
+            self.add(path.name, path.read_bytes())
+        except OSError as error:
+            return f"Couldn't read {path.name}: {error.strerror}"
+        except AttachmentError as error:
+            return str(error)
+        return None
 
     def take(self) -> list:
         items, self.items = self.items, []

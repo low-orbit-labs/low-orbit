@@ -132,6 +132,16 @@ class BackendAccounts(QObject):
                 Thread(target=work, args=(provider, self.get_client(provider)), daemon=True).start()
         self.changed.emit()
 
+    def _on_listed(self, provider: str, client, models: list[dict] | None, problem: str):
+        if self._clients.get(provider) is not client:
+            return
+        self._listing.discard(provider)
+        if models is None:
+            self._problems[provider] = problem
+        else:
+            self.models[provider] = models
+        self.changed.emit()
+
     # A tab's model, or its assistant's, which follows the app's default until one is picked in the tab. With settings,
     # like a workspace's own, the default is read from them instead.
     def make_tab_picked_backend(self, parent: QObject, assistant: bool = False, settings=None) -> PickedBackend:
@@ -182,13 +192,3 @@ class BackendAccounts(QObject):
             ):
                 picked_backend.write(provider=provider, model=None)
         self.refresh()
-
-    def _on_listed(self, provider: str, client, models: list[dict] | None, problem: str):
-        if self._clients.get(provider) is not client:
-            return
-        self._listing.discard(provider)
-        if models is None:
-            self._problems[provider] = problem
-        else:
-            self.models[provider] = models
-        self.changed.emit()

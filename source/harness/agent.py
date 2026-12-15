@@ -42,6 +42,14 @@ class Agent(QObject):
         self._llm.truncated.connect(self.truncated)
         self._llm.spent.connect(self.spent)
 
+    def _on_llm_replied(self, reply: ModelReply):
+        message = {"role": "assistant", "content": reply.content, "calls": reply.calls, "native": reply.native}
+        self._messages.append(message)
+        if reply.calls:
+            self.called.emit(reply.calls)
+        else:
+            self.finished.emit()
+
     # The conversation so far, with its answers and the results of their calls, as answer takes it.
     @property
     def messages(self) -> list[dict]:
@@ -67,11 +75,3 @@ class Agent(QObject):
 
     def _ask(self):
         self._llm.ask(self._messages, self._instructions, self._search_is_allowed, self._tools)
-
-    def _on_llm_replied(self, reply: ModelReply):
-        message = {"role": "assistant", "content": reply.content, "calls": reply.calls, "native": reply.native}
-        self._messages.append(message)
-        if reply.calls:
-            self.called.emit(reply.calls)
-        else:
-            self.finished.emit()

@@ -15,20 +15,6 @@ class Settings:
         self._base = base
         self._document = self._read()
 
-    def _read(self) -> TOMLDocument:
-        try:
-            return tomlkit.parse(self._path.read_text(encoding="utf-8"))
-        except FileNotFoundError:
-            return tomlkit.document()
-
-    def _find_value(self, key: str):
-        value = self._document.unwrap()
-        for part in key.split("."):
-            if not isinstance(value, dict) or part not in value:
-                return None
-            value = value[part]
-        return value
-
     def get(self, key: str, default=None):
         value = self._find_value(f"{self._app}.{key}")
         if value is None:
@@ -70,3 +56,17 @@ class Settings:
         written = self._path.with_name(self._path.name + ".new")
         written.write_text(tomlkit.dumps(self._document), encoding="utf-8")
         written.replace(self._path)
+
+    def _read(self) -> TOMLDocument:
+        try:
+            return tomlkit.parse(self._path.read_text(encoding="utf-8"))
+        except FileNotFoundError:
+            return tomlkit.document()
+
+    def _find_value(self, key: str):
+        value = self._document.unwrap()
+        for part in key.split("."):
+            if not isinstance(value, dict) or part not in value:
+                return None
+            value = value[part]
+        return value

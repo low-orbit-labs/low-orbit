@@ -145,13 +145,6 @@ class MetaCommandHighlighter(QSyntaxHighlighter):
         if fonts is not None:
             fonts.changed.connect(self.rehighlight)
 
-    # The format for code: the code font, or no change without fonts.
-    @typing.final
-    def make_code_format(self) -> QTextCharFormat:
-        if self.__fonts is None:
-            return QTextCharFormat()
-        return gui.fonts.make_char_format(self.__fonts.code)
-
     @typing.final
     def highlightBlock(self, text: str):
         document = self.document().toPlainText()
@@ -175,6 +168,13 @@ class MetaCommandHighlighter(QSyntaxHighlighter):
 
     def highlight_input(self, text: str, document: str):
         pass
+
+    # The format for code: the code font, or no change without fonts.
+    @typing.final
+    def make_code_format(self) -> QTextCharFormat:
+        if self.__fonts is None:
+            return QTextCharFormat()
+        return gui.fonts.make_char_format(self.__fonts.code)
 
 
 # Completes meta-commands on Tab, and shows a single match as ghost text. Everything else, even a meta-command's

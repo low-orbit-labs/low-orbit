@@ -108,6 +108,24 @@ class CommandRunner(QObject):
         self.labeler.failed.connect(lambda error: setattr(self, "_labeling", None))
         self._labeling = None
 
+    def _on_labeler_answered(self, label: str):
+        step, self._labeling = self._labeling, None
+        if step is not None:
+            step.label = " ".join(label.split()).strip("\"'.")[:40]
+            self.changed.emit()
+        self.name_running()
+
+    def _on_shell_output(self, data: bytes):
+        if self._command is not None:
+            self._command.data += data
+            self._command.screen.feed(data)
+            self.printed.emit(self._command.step)
+
+    def _on_shell_exited(self):
+        self._shell = None
+        if self._command is not None:
+            self._end_command(1, "The shell ended.")
+
     # Commands run in the sandbox unless it can't run, or /sandbox turned it off.
     @property
     def sandboxed(self) -> bool:
@@ -172,13 +190,6 @@ class CommandRunner(QObject):
                 self.labeler.ask([{"role": "user", "content": run.step.arguments["command"]}])
                 return
 
-    def _on_labeler_answered(self, label: str):
-        step, self._labeling = self._labeling, None
-        if step is not None:
-            step.label = " ".join(label.split()).strip("\"'.")[:40]
-            self.changed.emit()
-        self.name_running()
-
     # Kills a running command by its call's id. The agent is told, and carries on. The kill is repeated until the
     # command ends, because a command that zsh hasn't started yet isn't in the foreground to be killed.
     def kill(self, call: str):
@@ -189,20 +200,6 @@ class CommandRunner(QObject):
             self._command.killed = True
             self._shell.kill()
             self._kill_timer.start()
-
-    def _kill_again(self):
-        if self._command is not None and self._command.killed and self._shell is not None:
-            self._shell.kill()
-        else:
-            self._kill_timer.stop()
-
-    # Why nothing can run in the scratchpad, or "" if it can. There's no scratchpad without the sandbox.
-    def _find_scratch_problem(self) -> str:
-        if self.problem:
-            return f"Nothing can run in the scratchpad: {self.problem}"
-        if self._policy().scratch is None:
-            return "There's no scratchpad here."
-        return ""
 
     def run(self, step: ToolCallStep, turn: Turn | None):
         command = step.arguments.get("command")
@@ -238,6 +235,81 @@ class CommandRunner(QObject):
         self.changed.emit()
         self._shell.run(command)
 
+    # Starts a command in the background, in its own shell, sandboxed as the tab is now. The call is done at once, and
+    # its line's details show what the command prints.
+    def run_background(self, step: ToolCallStep, turn: Turn | None):
+        command = step.arguments.get("command")
+        if not isinstance(command, str) or not command.strip():
+            self.finished.emit(step, "It needs a command.", True)
+            return
+        scratch = step.arguments.get("scratch") is True
+        if scratch and (problem := self._find_scratch_problem()):
+            self.finished.emit(step, problem, True)
+            return
+        name = f"bg-{len(self._background) + 1}"
+        # It writes to its own layer, applied as the turn's changes once it ends. A direct command writes straight to
+        # the workspace instead, like a server or a watcher whose writes other commands must see at once. A command in
+        # the scratchpad needs no layer, since it writes nowhere else.
+        policy = self._policy()
+        since = time.time_ns()
+        layered = None
+        if self._pending is not None and not scratch and step.arguments.get("direct") is not True:
+            open_policy = policy if self.sandboxed else harness.sandbox.unconfine(policy)
+            layered = self._pending.make_policy(open_policy, saves=False)
+        background = self._make_shell(harness.sandbox.confine_to_scratch(policy) if scratch else layered)
+        step.background = name
+        run = CommandRun(step, turn, time.monotonic(), since, layered, shell=background)
+        self._background[name] = run
+        background.output.connect(lambda data: self._take_background(run, data))
+        background.finished.connect(lambda code: self._end_background(run, code))
+        background.exited.connect(lambda: self._end_background(run, 1, "The shell ended."))
+        background.run(command)
+        self.changed.emit()
+        told = (
+            f"It's running in the background as {name}. Read what it prints with command_output, and stop it with "
+            "kill_command."
+        )
+        self.finished.emit(step, told, False)
+
+    def end_backgrounds(self):
+        for run in list(self._background.values()):
+            self._end_background(run, 137, "The tab closed.", now=True)
+        self._background = {}
+
+    # The agent looks at a command in the background, or stops it.
+    def look(self, step: ToolCallStep):
+        name = step.arguments.get("id")
+        found = self._find_background(name) if isinstance(name, str) else None
+        if found is None:
+            told = f"There's no command in the background called {name}."
+            self.finished.emit(step, told, True)
+            return
+        if step.name == "kill_command":
+            ended = found.step.code is not None
+            self._end_background(found, 137, "The agent killed it.")
+            self.finished.emit(step, "It had already ended." if ended else "Killed it.", False)
+            return
+        if found.step.code is None:
+            state = "(It's still running.)"
+        else:
+            note = found.step.note
+            state = f"(It ended with exit status {found.step.code}.{' ' + note if note else ''})"
+        self.finished.emit(step, f"{harness.transcript.make_plain(found.data)}\n\n{state}".strip(), False)
+
+    def _kill_again(self):
+        if self._command is not None and self._command.killed and self._shell is not None:
+            self._shell.kill()
+        else:
+            self._kill_timer.stop()
+
+    # Why nothing can run in the scratchpad, or "" if it can. There's no scratchpad without the sandbox.
+    def _find_scratch_problem(self) -> str:
+        if self.problem:
+            return f"Nothing can run in the scratchpad: {self.problem}"
+        if self._policy().scratch is None:
+            return "There's no scratchpad here."
+        return ""
+
     # A zsh for a command, under the given policy, like its layer's or the scratchpad's, or the tab's if None.
     def _make_shell(self, given: SandboxPolicy | None) -> Shell:
         if self._host is not None:
@@ -249,12 +321,6 @@ class CommandRunner(QObject):
             made = Shell(self._workspace, self, wrap=wrap)
         made.resize(self._lines, self._columns)
         return made
-
-    def _on_shell_output(self, data: bytes):
-        if self._command is not None:
-            self._command.data += data
-            self._command.screen.feed(data)
-            self.printed.emit(self._command.step)
 
     def _end_command(self, code: int, note: str = ""):
         run = self._command
@@ -306,47 +372,6 @@ class CommandRunner(QObject):
             self._shell.kill()
             self._end_command(1, f"It ran for {COMMAND_TIMEOUT // 60} minutes, so it was stopped.")
 
-    def _on_shell_exited(self):
-        self._shell = None
-        if self._command is not None:
-            self._end_command(1, "The shell ended.")
-
-    # Starts a command in the background, in its own shell, sandboxed as the tab is now. The call is done at once, and
-    # its line's details show what the command prints.
-    def run_background(self, step: ToolCallStep, turn: Turn | None):
-        command = step.arguments.get("command")
-        if not isinstance(command, str) or not command.strip():
-            self.finished.emit(step, "It needs a command.", True)
-            return
-        scratch = step.arguments.get("scratch") is True
-        if scratch and (problem := self._find_scratch_problem()):
-            self.finished.emit(step, problem, True)
-            return
-        name = f"bg-{len(self._background) + 1}"
-        # It writes to its own layer, applied as the turn's changes once it ends. A direct command writes straight to
-        # the workspace instead, like a server or a watcher whose writes other commands must see at once. A command in
-        # the scratchpad needs no layer, since it writes nowhere else.
-        policy = self._policy()
-        since = time.time_ns()
-        layered = None
-        if self._pending is not None and not scratch and step.arguments.get("direct") is not True:
-            open_policy = policy if self.sandboxed else harness.sandbox.unconfine(policy)
-            layered = self._pending.make_policy(open_policy, saves=False)
-        background = self._make_shell(harness.sandbox.confine_to_scratch(policy) if scratch else layered)
-        step.background = name
-        run = CommandRun(step, turn, time.monotonic(), since, layered, shell=background)
-        self._background[name] = run
-        background.output.connect(lambda data: self._take_background(run, data))
-        background.finished.connect(lambda code: self._end_background(run, code))
-        background.exited.connect(lambda: self._end_background(run, 1, "The shell ended."))
-        background.run(command)
-        self.changed.emit()
-        told = (
-            f"It's running in the background as {name}. Read what it prints with command_output, and stop it with "
-            "kill_command."
-        )
-        self.finished.emit(step, told, False)
-
     # Keeps only the last megabyte printed, since a background command can run for long.
     def _take_background(self, run: CommandRun, data: bytes):
         if run.step.code is None:
@@ -391,31 +416,6 @@ class CommandRunner(QObject):
         self.ended.emit(step)
         self.changed.emit()
 
-    def end_backgrounds(self):
-        for run in list(self._background.values()):
-            self._end_background(run, 137, "The tab closed.", now=True)
-        self._background = {}
-
     # A background command by its name, or by the id of the call that started it, which the status bar uses.
     def _find_background(self, key: str) -> CommandRun | None:
         return self._background.get(key) or next((r for r in self._background.values() if r.step.id == key), None)
-
-    # The agent looks at a command in the background, or stops it.
-    def look(self, step: ToolCallStep):
-        name = step.arguments.get("id")
-        found = self._find_background(name) if isinstance(name, str) else None
-        if found is None:
-            told = f"There's no command in the background called {name}."
-            self.finished.emit(step, told, True)
-            return
-        if step.name == "kill_command":
-            ended = found.step.code is not None
-            self._end_background(found, 137, "The agent killed it.")
-            self.finished.emit(step, "It had already ended." if ended else "Killed it.", False)
-            return
-        if found.step.code is None:
-            state = "(It's still running.)"
-        else:
-            note = found.step.note
-            state = f"(It ended with exit status {found.step.code}.{' ' + note if note else ''})"
-        self.finished.emit(step, f"{harness.transcript.make_plain(found.data)}\n\n{state}".strip(), False)

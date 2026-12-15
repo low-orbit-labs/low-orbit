@@ -42,6 +42,21 @@ class Chat:
     compaction_summary: dict | None = None
     turns: list[Turn] = dataclasses.field(default_factory=list)
 
+    @property
+    def attachments(self) -> list[Attachment]:
+        attachments = [attachment for turn in self.turns for attachment in turn.attachments]
+        return attachments
+
+    # The text the chat is searched by: its name, messages, replies and attachments' names, casefolded.
+    @property
+    def searchable_text(self) -> str:
+        texts = [self.name or ""]
+        for turn in self.turns:
+            texts += [turn.message, turn.reply]
+        texts += [attachment.name for attachment in self.attachments]
+        text = "\n".join(texts).casefold()
+        return text
+
     # The chat that a saved file's data holds. The file may have been changed by hand, so whatever in its turns isn't
     # as expected is left out.
     @classmethod
@@ -77,21 +92,6 @@ class Chat:
     def dump(self) -> dict:
         return dataclasses.asdict(self)
 
-    @property
-    def attachments(self) -> list[Attachment]:
-        attachments = [attachment for turn in self.turns for attachment in turn.attachments]
-        return attachments
-
-    # The text the chat is searched by: its name, messages, replies and attachments' names, casefolded.
-    @property
-    def searchable_text(self) -> str:
-        texts = [self.name or ""]
-        for turn in self.turns:
-            texts += [turn.message, turn.reply]
-        texts += [attachment.name for attachment in self.attachments]
-        text = "\n".join(texts).casefold()
-        return text
-
 
 # The saved chats, kept as gui.saved_dialogues keeps them: each in a folder of its own, which also holds the files
 # attached to its messages. An attachment in several chats is in each one's folder.
@@ -104,14 +104,6 @@ class SavedChats(SavedDialogues):
         super().__init__(FOLDER, settings, parent)
         self._settings = settings
         self.changed.connect(self.rows_changed)
-
-    def _validate(self, data) -> bool:
-        return super()._validate(data) and isinstance(data.get("turns"), list)
-
-    # A chat's folder goes with it. A file opened from elsewhere isn't in a chat's folder, so nothing more goes.
-    def _on_deleted(self, path: Path):
-        if path.parent.parent == self.folder:
-            shutil.rmtree(path.parent, ignore_errors=True)
 
     # Whether chats left unchanged for 30 days are deleted as the chat starts, for the Settings page.
     @PySide6.QtCore.Property(bool, notify=deletes_old_changed)
@@ -151,6 +143,14 @@ class SavedChats(SavedDialogues):
             rows.append(gui.status.make_row("item", "Delete all", "", "red", action="delete_all", confirm=confirm))
         return rows
 
+    # Deletes every chat that isn't pinned, as the last row of a list does.
+    @PySide6.QtCore.Slot()
+    def delete_all(self):
+        unpinned = [path for path in self.paths if not self.is_pinned(path)]
+        for path in unpinned:
+            self.delete(path)
+            self.deleted_by_user.emit(QUrl.fromLocalFile(str(path)).toString())
+
     # The chat saved at path, or None if it isn't there, can't be read or isn't valid.
     def load_chat(self, path: Path) -> Chat | None:
         data = self.load(path)
@@ -166,10 +166,10 @@ class SavedChats(SavedDialogues):
                 if file.name not in used:
                     file.unlink()
 
-    # Deletes every chat that isn't pinned, as the last row of a list does.
-    @PySide6.QtCore.Slot()
-    def delete_all(self):
-        unpinned = [path for path in self.paths if not self.is_pinned(path)]
-        for path in unpinned:
-            self.delete(path)
-            self.deleted_by_user.emit(QUrl.fromLocalFile(str(path)).toString())
+    def _validate(self, data) -> bool:
+        return super()._validate(data) and isinstance(data.get("turns"), list)
+
+    # A chat's folder goes with it. A file opened from elsewhere isn't in a chat's folder, so nothing more goes.
+    def _on_deleted(self, path: Path):
+        if path.parent.parent == self.folder:
+            shutil.rmtree(path.parent, ignore_errors=True)

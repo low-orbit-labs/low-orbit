@@ -56,12 +56,6 @@ class RecentWorkspaces(QObject):
         self._visited = set()
         self._sessions = {}
 
-    # The saved sessions of the workspace with key, which are read when first asked for.
-    def get_sessions(self, key: str) -> SavedSessions:
-        if key not in self._sessions:
-            self._sessions[key] = SavedSessions(key, self._settings, self)
-        return self._sessions[key]
-
     # get_sessions for the start screen, which has a workspace's target instead of its key.
     @PySide6.QtCore.Slot(QUrl, result=QObject)
     def get_sessions_at(self, target: QUrl) -> SavedSessions:
@@ -111,6 +105,12 @@ class RecentWorkspaces(QObject):
     @PySide6.QtCore.Slot(QUrl, result=str)
     def find_workspace_problem(self, folder: QUrl) -> str:
         return harness.sandbox.find_workspace_problem(folder.toLocalFile()) or ""
+
+    # The saved sessions of the workspace with key, which are read when first asked for.
+    def get_sessions(self, key: str) -> SavedSessions:
+        if key not in self._sessions:
+            self._sessions[key] = SavedSessions(key, self._settings, self)
+        return self._sessions[key]
 
     def visit(self, folder: str):
         folder = str(folder)

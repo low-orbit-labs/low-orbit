@@ -378,26 +378,6 @@ class HarnessTab(QObject):
         first = " ".join(self._conversation.turns[0].message.split())
         return first if len(first) <= 30 else first[:29].rstrip() + "…"
 
-    @property
-    def search_is_allowed(self) -> bool:
-        return self._search_is_allowed
-
-    # Whether the file tools reach files outside the workspace too, which /confine turns on or off. It's saved with the
-    # session; a new one starts without it.
-    @property
-    def outside(self) -> bool:
-        return self._files.outside
-
-    @property
-    def unsandboxed(self) -> bool:
-        return self._commands.unsandboxed
-
-    # The folders /add-dir added, which commands and the file tools reach like the workspace. They're saved with the
-    # session, and a new session starts without them.
-    @property
-    def added(self) -> list[Path]:
-        return list(self._files.policy.added)
-
     # The /btw question asked last, as {question, answer, text, asking, failed}, for its popup. text is the answer so
     # far as rich text.
     @PySide6.QtCore.Property(dict, notify=btw_changed)
@@ -408,56 +388,15 @@ class HarnessTab(QObject):
         text = gui.markdown.render(answer, self._theme, self._fonts) if answer else ""
         return self._btw | {"text": text}
 
-    def _show_btw(self, **changes):
-        self._btw.update(changes)
-        self.btw_changed.emit()
-
     # The /btw popup closed, so the answer, if it's still coming, isn't wanted.
     @PySide6.QtCore.Slot()
     def close_btw(self):
         self._btw_answerer.cancel()
 
-    # Sets the added folders, which the sandbox and the file tools then reach.
-    def _add_folders(self, folders: list[Path]):
-        self._files.policy = harness.sandbox.make_policy(
-            self._workspace, self._settings, folders, self._scratch, self._artifacts
-        )
-        self.reach_changed.emit()
-
-    # Adds a folder for the agent to work in, given relative to the workspace or with ~. Returns why it can't be added,
-    # or None.
-    def _add_folder(self, given: str) -> str | None:
-        folder = (self._workspace / Path(given).expanduser()).resolve()
-        if not folder.is_dir():
-            return f"{given} isn't a folder."
-        if problem := harness.sandbox.find_workspace_problem(folder):
-            return problem
-        if folder.is_relative_to(self._workspace) or self._workspace.is_relative_to(folder):
-            return f"{folder} is the workspace, or in it, or holds it."
-        if any(folder.is_relative_to(other) or other.is_relative_to(folder) for other in self.added):
-            return f"{folder} is added already, or in one added, or holds one."
-        if harness.saved_sessions.FOLDER.resolve().is_relative_to(folder):
-            return f"{folder} holds the app's own files, so it can't be added."
-        self._add_folders([*self.added, folder])
-        self._save()
-        return None
-
     @PySide6.QtCore.Slot(QUrl)
     def on_folder_picked(self, folder: QUrl):
         if (problem := self._add_folder(folder.toLocalFile())) is not None:
             self.show_notice(problem)
-
-    def remove_folder(self, folder: str):
-        self._add_folders([added for added in self.added if str(added) != folder])
-        self._save()
-
-    def _reach(self, outside: bool):
-        self._files.outside = outside
-        self.reach_changed.emit()
-
-    @property
-    def pinned(self) -> bool:
-        return self._pin or (self._path is not None and self._sessions.is_pinned(self._path))
 
     # The tab shows Codicons' pinned icon while the session is pinned.
     @PySide6.QtCore.Property(list, notify=badges_changed)
@@ -481,54 +420,12 @@ class HarnessTab(QObject):
     def read_only(self) -> bool:
         return self._subagent is not None
 
-    # Whether a call waits to be allowed, which the list of subagents on the parent's status bar shows.
-    @property
-    def asking(self) -> bool:
-        return self._calls.asking
-
-    # For the list of subagents: the tokens used in all, and when the last message was asked, by time.monotonic.
-    @property
-    def tokens(self) -> int:
-        return self._usage.total
-
-    @property
-    def asked(self) -> float:
-        return self._asked
-
     # A new tab opened from this one opens the same folder.
     @PySide6.QtCore.Property(QUrl, constant=True)
     def new_tab_target(self) -> QUrl:
         if self._host is not None:
             return QUrl(self.key)
         return QUrl.fromLocalFile(str(self._workspace))
-
-    @property
-    def workspace(self) -> Path:
-        return self._workspace
-
-    # The files in the workspace the session changed, for its git segment; none on another machine.
-    @property
-    def changed_files(self) -> list[str]:
-        if self._host is not None:
-            return []
-        changes = self._conversation.collect_changes()
-        return sorted(
-            path
-            for path, change in changes.items()
-            if change["before"] != change.get("after") and not os.path.isabs(path)
-        )
-
-    # What the workspace's sessions are saved under: its folder, or its shell.ssh target if it's on another machine.
-    @property
-    def key(self) -> str:
-        if self._host is not None:
-            return shell.ssh.make_target(self._host.arguments, self._workspace)
-        return str(self._workspace)
-
-    def set_permissions(self, mode: str):
-        if mode in MODES:
-            self._calls.set_mode(mode)
-            self.mode_changed.emit()
 
     @PySide6.QtCore.Slot(QQuickTextDocument)
     def highlight(self, document: QQuickTextDocument):
@@ -612,6 +509,172 @@ class HarnessTab(QObject):
         action, _, index = name.partition(":")
         if index.isdigit() and int(index) < len(self._conversation.turns):
             self._go_back(action, int(index), picked == "button")
+
+    def _on_agent_streamed(self, piece: str):
+        if (step := self._conversation.say(piece)) is not None:
+            self._view.place(step)
+            self._view.show_soon(step)
+
+    def _on_agent_searched(self, query: str, finished: bool):
+        if (step := self._conversation.search(query, finished)) is not None:
+            self._view.place(step)
+            self._view.show_soon(step)
+
+    def _on_agent_answered(self, content: str):
+        if (step := self._conversation.answer(content)) is not None:
+            self._view.show(step)
+
+    def _on_agent_called(self, calls: list[dict]):
+        steps = self._conversation.call(calls)
+        for step in steps:
+            self._view.place(step)
+        if steps:
+            self._calls.take(steps)
+
+    def _on_tool_calls_done(self, results: list[dict]):
+        if self._conversation.replying is None:
+            return
+        # Waiting messages marked to send now go with the results, as steps of the turn. Their blocks move up to follow
+        # the calls'.
+        said = []
+        for item, row in self._queue.take_sent():
+            self._view.place_message(
+                self._conversation.tell(item["text"], item["attached"], item["included"], True), row
+            )
+            files = self._read_files([*item["attached"], *item["included"]])
+            said.append(
+                {
+                    "role": "user",
+                    "content": f"{harness.prompts.SENT_WHILE_WORKING}\n\n{item['text']}",
+                    "attachments": files,
+                }
+            )
+        for note in self._notes:
+            self._view.place_message(self._conversation.tell(note["text"], [], note["included"], False), None)
+            files = self._read_files(note["included"])
+            said.append({"role": "user", "content": note["text"], "attachments": files})
+        self._notes = []
+        self._agent.give(results, said)
+
+    # A turn that already ended was saved without what a background command changed since, so it's saved again.
+    def _on_commands_applied(self, turn: Turn):
+        if any(turn is kept for kept in self._conversation.turns):
+            self._save()
+
+    # Tells the agent something from the harness: with its next calls' results if it's working, or else in a turn of
+    # its own. texts are given with it as files, each (name, text).
+    def _on_told(self, text: str, texts: list[tuple[str, str]]):
+        files = [self._keep_attachment(name, "text/plain", content.encode()) for name, content in texts]
+        if self.busy:
+            self._notes.append({"text": text, "included": files})
+            return
+        self._begin_turn(text, self._view.add(harness.conversation_view.make_block()), [], files, note=True)
+
+    def _on_namer_answered(self, title: str):
+        title = ai.llm.clean_title(title)
+        if title and self._conversation.turns and self._name is None:
+            self._name = title
+            self._save()
+
+    def _on_deleted_by_user(self, target: str):
+        if self._path is not None and target == self.target.toString():
+            self._deleted = True
+            self._stop()
+            QTimer.singleShot(0, self.ended.emit)
+
+    def _on_compactor_finished(self):
+        count = self._compactor.covered
+        self._files.seen.clear()
+        self._end_compacting(count, "", 0)
+        self._save()
+        self._go_on()
+
+    def _on_compactor_failed(self, count: int, error: str):
+        self._end_compacting(count, f"Couldn't compact the session: {error}", 1)
+        self._go_on()
+
+    @property
+    def search_is_allowed(self) -> bool:
+        return self._search_is_allowed
+
+    # Whether the file tools reach files outside the workspace too, which /confine turns on or off. It's saved with the
+    # session; a new one starts without it.
+    @property
+    def outside(self) -> bool:
+        return self._files.outside
+
+    @property
+    def unsandboxed(self) -> bool:
+        return self._commands.unsandboxed
+
+    # The folders /add-dir added, which commands and the file tools reach like the workspace. They're saved with the
+    # session, and a new session starts without them.
+    @property
+    def added(self) -> list[Path]:
+        return list(self._files.policy.added)
+
+    @property
+    def pinned(self) -> bool:
+        return self._pin or (self._path is not None and self._sessions.is_pinned(self._path))
+
+    # Whether a call waits to be allowed, which the list of subagents on the parent's status bar shows.
+    @property
+    def asking(self) -> bool:
+        return self._calls.asking
+
+    # For the list of subagents: the tokens used in all, and when the last message was asked, by time.monotonic.
+    @property
+    def tokens(self) -> int:
+        return self._usage.total
+
+    @property
+    def asked(self) -> float:
+        return self._asked
+
+    @property
+    def workspace(self) -> Path:
+        return self._workspace
+
+    # The files in the workspace the session changed, for its git segment; none on another machine.
+    @property
+    def changed_files(self) -> list[str]:
+        if self._host is not None:
+            return []
+        changes = self._conversation.collect_changes()
+        return sorted(
+            path
+            for path, change in changes.items()
+            if change["before"] != change.get("after") and not os.path.isabs(path)
+        )
+
+    # What the workspace's sessions are saved under: its folder, or its shell.ssh target if it's on another machine.
+    @property
+    def key(self) -> str:
+        if self._host is not None:
+            return shell.ssh.make_target(self._host.arguments, self._workspace)
+        return str(self._workspace)
+
+    @property
+    def last_output(self) -> str:
+        return self._conversation.last_output
+
+    # Whether all its work is done, including what it left running in the background, which reports back.
+    @property
+    def settled(self) -> bool:
+        return not (self.busy or self._notes or self._is_working_in_background())
+
+    @property
+    def last_error(self) -> str | None:
+        return self._conversation.last_error
+
+    def remove_folder(self, folder: str):
+        self._add_folders([added for added in self.added if str(added) != folder])
+        self._save()
+
+    def set_permissions(self, mode: str):
+        if mode in MODES:
+            self._calls.set_mode(mode)
+            self.mode_changed.emit()
 
     def run_command(self, name: str, argument: str) -> bool:
         if name in ("retry", "rewind", "fork") and not self._conversation.turns:
@@ -721,10 +784,6 @@ class HarnessTab(QObject):
     def show_notice(self, text: str):
         self._view.show_notice(text)
 
-    @property
-    def last_output(self) -> str:
-        return self._conversation.last_output
-
     def rename(self, name: str):
         self._name = name
         self._save()
@@ -734,6 +793,43 @@ class HarnessTab(QObject):
         self._commands.close()
         self._subagents.close()
         self._review.close()
+
+    # The files it changed, as {path: {before, after}}.
+    def collect_changes(self) -> dict[str, dict]:
+        return self._conversation.collect_changes()
+
+    def _show_btw(self, **changes):
+        self._btw.update(changes)
+        self.btw_changed.emit()
+
+    # Sets the added folders, which the sandbox and the file tools then reach.
+    def _add_folders(self, folders: list[Path]):
+        self._files.policy = harness.sandbox.make_policy(
+            self._workspace, self._settings, folders, self._scratch, self._artifacts
+        )
+        self.reach_changed.emit()
+
+    # Adds a folder for the agent to work in, given relative to the workspace or with ~. Returns why it can't be added,
+    # or None.
+    def _add_folder(self, given: str) -> str | None:
+        folder = (self._workspace / Path(given).expanduser()).resolve()
+        if not folder.is_dir():
+            return f"{given} isn't a folder."
+        if problem := harness.sandbox.find_workspace_problem(folder):
+            return problem
+        if folder.is_relative_to(self._workspace) or self._workspace.is_relative_to(folder):
+            return f"{folder} is the workspace, or in it, or holds it."
+        if any(folder.is_relative_to(other) or other.is_relative_to(folder) for other in self.added):
+            return f"{folder} is added already, or in one added, or holds one."
+        if harness.saved_sessions.FOLDER.resolve().is_relative_to(folder):
+            return f"{folder} holds the app's own files, so it can't be added."
+        self._add_folders([*self.added, folder])
+        self._save()
+        return None
+
+    def _reach(self, outside: bool):
+        self._files.outside = outside
+        self.reach_changed.emit()
 
     def _open_session(self, path: Path | None):
         saved = self._sessions.load_session(path) if path is not None else None
@@ -875,27 +971,6 @@ class HarnessTab(QObject):
     def _read_files(self, attachments: list[Attachment]) -> list[dict]:
         return gui.saved_dialogues.read_files([self._folder], attachments)
 
-    def _on_agent_streamed(self, piece: str):
-        if (step := self._conversation.say(piece)) is not None:
-            self._view.place(step)
-            self._view.show_soon(step)
-
-    def _on_agent_searched(self, query: str, finished: bool):
-        if (step := self._conversation.search(query, finished)) is not None:
-            self._view.place(step)
-            self._view.show_soon(step)
-
-    def _on_agent_answered(self, content: str):
-        if (step := self._conversation.answer(content)) is not None:
-            self._view.show(step)
-
-    def _on_agent_called(self, calls: list[dict]):
-        steps = self._conversation.call(calls)
-        for step in steps:
-            self._view.place(step)
-        if steps:
-            self._calls.take(steps)
-
     # The model that checks commands in Auto mode: the tab's assistant, unless the AI page picks the main model. A
     # subagent uses its parent's.
     def _get_checker(self) -> PickedBackend:
@@ -961,46 +1036,8 @@ class HarnessTab(QObject):
         subagent.needs_you.connect(self.needs_you)
         return subagent
 
-    # Whether all its work is done, including what it left running in the background, which reports back.
-    @property
-    def settled(self) -> bool:
-        return not (self.busy or self._notes or self._is_working_in_background())
-
-    @property
-    def last_error(self) -> str | None:
-        return self._conversation.last_error
-
-    # The files it changed, as {path: {before, after}}.
-    def collect_changes(self) -> dict[str, dict]:
-        return self._conversation.collect_changes()
-
     def _is_working_in_background(self) -> bool:
         return self._commands.working or self._subagents.busy
-
-    def _on_tool_calls_done(self, results: list[dict]):
-        if self._conversation.replying is None:
-            return
-        # Waiting messages marked to send now go with the results, as steps of the turn. Their blocks move up to follow
-        # the calls'.
-        said = []
-        for item, row in self._queue.take_sent():
-            self._view.place_message(
-                self._conversation.tell(item["text"], item["attached"], item["included"], True), row
-            )
-            files = self._read_files([*item["attached"], *item["included"]])
-            said.append(
-                {
-                    "role": "user",
-                    "content": f"{harness.prompts.SENT_WHILE_WORKING}\n\n{item['text']}",
-                    "attachments": files,
-                }
-            )
-        for note in self._notes:
-            self._view.place_message(self._conversation.tell(note["text"], [], note["included"], False), None)
-            files = self._read_files(note["included"])
-            said.append({"role": "user", "content": note["text"], "attachments": files})
-        self._notes = []
-        self._agent.give(results, said)
 
     def _run(self, step: ToolCallStep):
         step.state = "running"
@@ -1049,20 +1086,6 @@ class HarnessTab(QObject):
         if "diff" in result:
             step.diff = result["diff"]
         self._calls.finish(step, result["content"])
-
-    # A turn that already ended was saved without what a background command changed since, so it's saved again.
-    def _on_commands_applied(self, turn: Turn):
-        if any(turn is kept for kept in self._conversation.turns):
-            self._save()
-
-    # Tells the agent something from the harness: with its next calls' results if it's working, or else in a turn of
-    # its own. texts are given with it as files, each (name, text).
-    def _on_told(self, text: str, texts: list[tuple[str, str]]):
-        files = [self._keep_attachment(name, "text/plain", content.encode()) for name, content in texts]
-        if self.busy:
-            self._notes.append({"text": text, "included": files})
-            return
-        self._begin_turn(text, self._view.add(harness.conversation_view.make_block()), [], files, note=True)
 
     # Ends the turn being worked on, with an error if it failed. Calls that didn't run, as when the turn was stopped,
     # get a result saying so, so the conversation can go on from their answer.
@@ -1238,12 +1261,6 @@ class HarnessTab(QObject):
         del self._conversation.turns[count:]
         self._view.drop_turns(count)
 
-    def _on_namer_answered(self, title: str):
-        title = ai.llm.clean_title(title)
-        if title and self._conversation.turns and self._name is None:
-            self._name = title
-            self._save()
-
     def _save(self):
         self.name_changed.emit()
         if self._deleted or self._subagent:
@@ -1263,12 +1280,6 @@ class HarnessTab(QObject):
         except OSError as error:
             self.show_notice(f"Couldn't save the session: {error.strerror}")
             return
-
-    def _on_deleted_by_user(self, target: str):
-        if self._path is not None and target == self.target.toString():
-            self._deleted = True
-            self._stop()
-            QTimer.singleShot(0, self.ended.emit)
 
     # The session as it's saved, with only the given turns.
     def _build_session(self, turns: list[Turn]) -> Session:
@@ -1323,17 +1334,6 @@ class HarnessTab(QObject):
         self._view.show_compacting(count, asked)
         self._compactor.start(count, parts)
         self.busy_changed.emit()
-
-    def _on_compactor_finished(self):
-        count = self._compactor.covered
-        self._files.seen.clear()
-        self._end_compacting(count, "", 0)
-        self._save()
-        self._go_on()
-
-    def _on_compactor_failed(self, count: int, error: str):
-        self._end_compacting(count, f"Couldn't compact the session: {error}", 1)
-        self._go_on()
 
     # Goes on with the message that waited for the compacting, or else the first waiting message, or else the harness's
     # notes.

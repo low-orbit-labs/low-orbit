@@ -33,10 +33,6 @@ class Hosts(QObject):
     def problem(self) -> str:
         return self._problem
 
-    def _show(self, connecting: bool, problem: str):
-        self._connecting, self._problem = connecting, problem
-        self.changed.emit()
-
     # Rows for the login box: each machine logged in to, with its user and server, then one for a new connection.
     @PySide6.QtCore.Slot(result=list)
     def list_connections(self) -> list[dict]:
@@ -95,3 +91,7 @@ class Hosts(QObject):
         self._show(False, problem)
         if target:
             self.opened.emit(target)
+
+    def _show(self, connecting: bool, problem: str):
+        self._connecting, self._problem = connecting, problem
+        self.changed.emit()

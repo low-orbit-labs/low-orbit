@@ -57,36 +57,6 @@ class CommandCompleter(QObject):
         self._timeout = QTimer(self, singleShot=True, interval=3000)
         self._timeout.timeout.connect(self._interrupt)
 
-    def _start_shell(self):
-        self._ready = False
-        self._unread = b""
-        # The integration sources the completion script after the user's startup files. Typed in, it would go into
-        # their history.
-        command, environment = shell.shell.build_startup(self._program)
-        environment["LOW_ORBIT_COMPLETION"] = str(terminal.shells.get_completion(self._program))
-        passed = ()
-        if self._piped and sys.platform == "win32":
-            self._server = QTcpServer(self)
-            self._server.newConnection.connect(self._on_server_connected)
-            self._server.listen(QHostAddress(QHostAddress.SpecialAddress.LocalHost))
-            self._token = secrets.token_hex(16)
-            environment["LOW_ORBIT_PORT"] = str(self._server.serverPort())
-            environment["LOW_ORBIT_TOKEN"] = self._token
-        elif self._piped:
-            reading, self._requests = os.pipe()
-            os.set_inheritable(reading, True)
-            environment["LOW_ORBIT_REQUESTS"] = str(reading)
-            passed = (reading,)
-        try:
-            self._process = Process.spawn(
-                command, cwd=self._directory, env=environment, dimensions=(24, 1000), pass_fds=passed
-            )
-        finally:
-            for descriptor in passed:
-                os.close(descriptor)
-        self._notifier = QSocketNotifier(self._process.fd, QSocketNotifier.Type.Read, self)
-        self._notifier.activated.connect(self._on_notifier_activated)
-
     @PySide6.QtCore.Property(str, notify=ghost_changed)
     def ghost(self) -> str:
         return self._ghost
@@ -94,18 +64,6 @@ class CommandCompleter(QObject):
     @PySide6.QtCore.Property(list, notify=options_changed)
     def options(self) -> list[dict]:
         return self._options
-
-    def set_enabled(self, enabled: bool):
-        self._enabled = enabled
-        if not enabled:
-            self._pause.stop()
-            self._typed = None
-            self._show_ghost("", None)
-            self._list([], None)
-
-    def move(self, directory: str):
-        self._directory = directory
-        self._typed = None
 
     @PySide6.QtCore.Slot(str, int)
     def on_input_changed(self, text: str, cursor: int):
@@ -139,6 +97,34 @@ class CommandCompleter(QObject):
     def dismiss(self):
         self._list([], None)
 
+    # Only the first to connect is heard, and only once it gives the token.
+    def _on_server_connected(self):
+        connection = self._server.nextPendingConnection()
+        self._server.close()
+        self._connection = connection
+        connection.readyRead.connect(lambda: self._take(bytes(connection.readAll().data())))
+
+    def _on_notifier_activated(self):
+        try:
+            data = self._process.read(65536)
+        except EOFError:
+            self.close()
+            return
+        if self._server is None:
+            self._take(data)
+
+    def set_enabled(self, enabled: bool):
+        self._enabled = enabled
+        if not enabled:
+            self._pause.stop()
+            self._typed = None
+            self._show_ghost("", None)
+            self._list([], None)
+
+    def move(self, directory: str):
+        self._directory = directory
+        self._typed = None
+
     def close(self):
         self._ready = False
         self._notifier.setEnabled(False)
@@ -151,6 +137,36 @@ class CommandCompleter(QObject):
                 made.close()
                 made.deleteLater()
         self._connection = self._server = None
+
+    def _start_shell(self):
+        self._ready = False
+        self._unread = b""
+        # The integration sources the completion script after the user's startup files. Typed in, it would go into
+        # their history.
+        command, environment = shell.shell.build_startup(self._program)
+        environment["LOW_ORBIT_COMPLETION"] = str(terminal.shells.get_completion(self._program))
+        passed = ()
+        if self._piped and sys.platform == "win32":
+            self._server = QTcpServer(self)
+            self._server.newConnection.connect(self._on_server_connected)
+            self._server.listen(QHostAddress(QHostAddress.SpecialAddress.LocalHost))
+            self._token = secrets.token_hex(16)
+            environment["LOW_ORBIT_PORT"] = str(self._server.serverPort())
+            environment["LOW_ORBIT_TOKEN"] = self._token
+        elif self._piped:
+            reading, self._requests = os.pipe()
+            os.set_inheritable(reading, True)
+            environment["LOW_ORBIT_REQUESTS"] = str(reading)
+            passed = (reading,)
+        try:
+            self._process = Process.spawn(
+                command, cwd=self._directory, env=environment, dimensions=(24, 1000), pass_fds=passed
+            )
+        finally:
+            for descriptor in passed:
+                os.close(descriptor)
+        self._notifier = QSocketNotifier(self._process.fd, QSocketNotifier.Type.Read, self)
+        self._notifier.activated.connect(self._on_notifier_activated)
 
     # Shell commands are completed while the completer is enabled. The arguments of the meta-commands in ARGUMENTS
     # always are, and other meta-commands never are.
@@ -205,22 +221,6 @@ class CommandCompleter(QObject):
             self._process.write(b"\x03")
         self._sent = None
         self._send_request()
-
-    # Only the first to connect is heard, and only once it gives the token.
-    def _on_server_connected(self):
-        connection = self._server.nextPendingConnection()
-        self._server.close()
-        self._connection = connection
-        connection.readyRead.connect(lambda: self._take(bytes(connection.readAll().data())))
-
-    def _on_notifier_activated(self):
-        try:
-            data = self._process.read(65536)
-        except EOFError:
-            self.close()
-            return
-        if self._server is None:
-            self._take(data)
 
     def _take(self, data: bytes):
         def handle(answer: str):
