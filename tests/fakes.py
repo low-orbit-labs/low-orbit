@@ -12,12 +12,12 @@ import harness.tool_calls
 class Theme(QObject):
     changed = PySide6.QtCore.Signal()
 
-    def get_color(self, name):
-        return QColor("#808080")
-
     @property
     def ansi(self):
         return [QColor("#808080")] * 8
+
+    def get_color(self, name):
+        return QColor("#808080")
 
 
 class Fonts(QObject):
@@ -53,9 +53,6 @@ class PickedBackend(QObject):
         self.summary = "scripted"
         self.picked = PickedModel()
 
-    def restore(self, picked):
-        self.picked = picked
-
     @property
     def effort_used(self):
         return ""
@@ -67,6 +64,9 @@ class PickedBackend(QObject):
     @property
     def context(self):
         return None
+
+    def restore(self, picked):
+        self.picked = picked
 
     # Requests go to the scripted backend, registered below, with this object as the client.
     def prepare_request(self, thinking=True):

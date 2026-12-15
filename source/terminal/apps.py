@@ -100,11 +100,6 @@ class Apps(QObject):
         harness = str(self._settings.get("harness_app", ""))
         return "" if harness == "low-orbit" else resolve_program(harness)
 
-    @property
-    def harness_name(self) -> str:
-        name = Path(self.harness).name
-        return HARNESSES.get(name.lower(), name) if self.harness else "Low-Orbit"
-
     @PySide6.QtCore.Property(list, notify=changed)
     def harnesses(self) -> list[dict]:
         found = [(name, shutil.which(command)) for command, name in HARNESSES.items()]
@@ -124,6 +119,11 @@ class Apps(QObject):
     @PySide6.QtCore.Slot(QUrl, result=str)
     def get_path(self, url: QUrl) -> str:
         return url.toLocalFile()
+
+    @property
+    def harness_name(self) -> str:
+        name = Path(self.harness).name
+        return HARNESSES.get(name.lower(), name) if self.harness else "Low-Orbit"
 
     def open_editor(self, path: Path) -> bool:
         # A file that isn't there yet is made when the editor saves it.

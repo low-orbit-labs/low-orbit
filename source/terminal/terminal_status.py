@@ -167,12 +167,6 @@ class TerminalStatus(QObject):
             self.entries_changed.emit()
             self.changes_changed.emit()
 
-    # On another machine the status shows only the machine and the folder there, since the rest would be read from this
-    # machine. An empty host means the shell is back on this one.
-    def show_remote(self, host: str, folder: Path | None = None, home: Path | None = None):
-        self._remote = (host, folder, home) if host else None
-        self.refresh()
-
     @PySide6.QtCore.Slot()
     def refresh(self):
         def find_repository(folder: Path) -> Path | None:
@@ -292,6 +286,12 @@ class TerminalStatus(QObject):
         for name, entry, where, command in self._found:
             ask_version(name, entry, where, command)
         self._publish()
+
+    # On another machine the status shows only the machine and the folder there, since the rest would be read from this
+    # machine. An empty host means the shell is back on this one.
+    def show_remote(self, host: str, folder: Path | None = None, home: Path | None = None):
+        self._remote = (host, folder, home) if host else None
+        self.refresh()
 
     def _publish(self):
         def format_directory(folder: Path, root: Path | None, home: Path) -> str:

@@ -91,6 +91,88 @@ class WorkspaceFiles:
         # Whether files outside the workspace can be reached too, which outside mode allows.
         self.outside = False
 
+    # What the file at path holds, or None if it doesn't exist.
+    def read_data(self, path: str) -> bytes | None:
+        try:
+            descriptor = self.open(path, os.O_RDONLY)
+        except Missing:
+            return None
+        with os.fdopen(descriptor, "rb") as file:
+            if not stat.S_ISREG(os.fstat(file.fileno()).st_mode):
+                raise ToolError(f"{path} isn't a file.")
+            return file.read()
+
+    # Writes given to path: text, bytes, or the form that read_contents returns. Makes the folders the path is in, each
+    # opened beneath the one before.
+    def write(self, path: str, given: str | bytes | dict):
+        relative = self.check_writable(path)
+        # An absolute path's folders are made starting from the added folder or the agent's own folder that it's in,
+        # or from the root in outside mode.
+        folder, parts = ".", relative.parent.parts
+        if relative.is_absolute():
+            root = self.find_own(relative) or PurePath("/")
+            base = next((added for added in self.policy.added if relative.is_relative_to(added)), root)
+            folder, parts = str(base), relative.parent.relative_to(base).parts
+        for part in parts:
+            folder = os.path.join(folder, part)
+            descriptor = self.open(os.path.dirname(folder) or ".", os.O_PATH | os.O_DIRECTORY)
+            try:
+                os.mkdir(part, dir_fd=descriptor)
+            except FileExistsError:
+                pass
+            except OSError as error:
+                raise ToolError(f"Couldn't make {folder}: {error.strerror}.") from None
+            finally:
+                os.close(descriptor)
+        if isinstance(given, dict):
+            given = base64.b64decode(given["data"])
+        # The file is emptied only after open has checked it.
+        descriptor = self.open(str(relative), os.O_WRONLY | os.O_CREAT)
+        with os.fdopen(descriptor, "wb") as file:
+            file.truncate(0)
+            file.write(encode_text(given) if isinstance(given, str) else given)
+
+    # Deletes the file at path, as undoing a change does to a file the agent made.
+    def delete(self, path: str):
+        relative = self.make_relative(path)
+        folder = self.open(os.path.dirname(relative) or ".", os.O_PATH | os.O_DIRECTORY)
+        try:
+            os.unlink(os.path.basename(relative), dir_fd=folder)
+        except FileNotFoundError:
+            pass
+        except OSError as error:
+            raise ToolError(f"Couldn't delete {path}: {error.strerror}.") from None
+        finally:
+            os.close(folder)
+
+    # The workspace's files under folder, as paths relative to the workspace. Each folder's files come before its
+    # subfolders'. Links aren't followed and the SKIPPED folders aren't entered.
+    def walk(self, folder: str = ".") -> Iterator[str]:
+        relative = self.make_relative(folder)
+        descriptor = self.open(relative, os.O_RDONLY | os.O_DIRECTORY)
+        try:
+            for top, folders, files, top_descriptor in os.fwalk(".", dir_fd=descriptor):
+                folders[:] = sorted(name for name in folders if name not in harness.sandbox.SKIPPED)
+                for name in sorted(files):
+                    path = os.path.normpath(os.path.join(relative, top, name))
+                    real = self.policy.workspace / path
+                    if not harness.sandbox.is_hidden(self.policy, real) and not harness.sandbox.is_secret_file(real):
+                        mode = os.stat(name, dir_fd=top_descriptor, follow_symlinks=False).st_mode
+                        if stat.S_ISREG(mode):
+                            yield path
+        finally:
+            os.close(descriptor)
+
+    # What's at path, as ("file", its size in bytes) or ("folder", 0). Raises Missing if nothing is, or ToolError if it
+    # can't be opened.
+    def get_kind(self, path: str) -> tuple[str, int]:
+        descriptor = self.open(path, os.O_RDONLY)
+        try:
+            found = os.fstat(descriptor)
+        finally:
+            os.close(descriptor)
+        return ("folder", 0) if stat.S_ISDIR(found.st_mode) else ("file", found.st_size)
+
     # A path the model gave, made relative to the workspace if it's inside it. A path elsewhere stays absolute, and
     # raises ToolError unless it's in an added folder or one of the agent's own, or outside mode is on.
     @typing.final
@@ -184,17 +266,6 @@ class WorkspaceFiles:
             raise
         return descriptor
 
-    # What the file at path holds, or None if it doesn't exist.
-    def read_data(self, path: str) -> bytes | None:
-        try:
-            descriptor = self.open(path, os.O_RDONLY)
-        except Missing:
-            return None
-        with os.fdopen(descriptor, "rb") as file:
-            if not stat.S_ISREG(os.fstat(file.fileno()).st_mode):
-                raise ToolError(f"{path} isn't a file.")
-            return file.read()
-
     # The text of the file at path, or None if it doesn't exist.
     @typing.final
     def read_text(self, path: str) -> str | None:
@@ -239,118 +310,10 @@ class WorkspaceFiles:
         if seen != digest(held):
             raise ToolError(f"{path} changed since you read it. Read it again before you change it.")
 
-    # Writes given to path: text, bytes, or the form that read_contents returns. Makes the folders the path is in, each
-    # opened beneath the one before.
-    def write(self, path: str, given: str | bytes | dict):
-        relative = self.check_writable(path)
-        # An absolute path's folders are made starting from the added folder or the agent's own folder that it's in,
-        # or from the root in outside mode.
-        folder, parts = ".", relative.parent.parts
-        if relative.is_absolute():
-            root = self.find_own(relative) or PurePath("/")
-            base = next((added for added in self.policy.added if relative.is_relative_to(added)), root)
-            folder, parts = str(base), relative.parent.relative_to(base).parts
-        for part in parts:
-            folder = os.path.join(folder, part)
-            descriptor = self.open(os.path.dirname(folder) or ".", os.O_PATH | os.O_DIRECTORY)
-            try:
-                os.mkdir(part, dir_fd=descriptor)
-            except FileExistsError:
-                pass
-            except OSError as error:
-                raise ToolError(f"Couldn't make {folder}: {error.strerror}.") from None
-            finally:
-                os.close(descriptor)
-        if isinstance(given, dict):
-            given = base64.b64decode(given["data"])
-        # The file is emptied only after open has checked it.
-        descriptor = self.open(str(relative), os.O_WRONLY | os.O_CREAT)
-        with os.fdopen(descriptor, "wb") as file:
-            file.truncate(0)
-            file.write(encode_text(given) if isinstance(given, str) else given)
-
-    # Deletes the file at path, as undoing a change does to a file the agent made.
-    def delete(self, path: str):
-        relative = self.make_relative(path)
-        folder = self.open(os.path.dirname(relative) or ".", os.O_PATH | os.O_DIRECTORY)
-        try:
-            os.unlink(os.path.basename(relative), dir_fd=folder)
-        except FileNotFoundError:
-            pass
-        except OSError as error:
-            raise ToolError(f"Couldn't delete {path}: {error.strerror}.") from None
-        finally:
-            os.close(folder)
-
-    # The workspace's files under folder, as paths relative to the workspace. Each folder's files come before its
-    # subfolders'. Links aren't followed and the SKIPPED folders aren't entered.
-    def walk(self, folder: str = ".") -> Iterator[str]:
-        relative = self.make_relative(folder)
-        descriptor = self.open(relative, os.O_RDONLY | os.O_DIRECTORY)
-        try:
-            for top, folders, files, top_descriptor in os.fwalk(".", dir_fd=descriptor):
-                folders[:] = sorted(name for name in folders if name not in harness.sandbox.SKIPPED)
-                for name in sorted(files):
-                    path = os.path.normpath(os.path.join(relative, top, name))
-                    real = self.policy.workspace / path
-                    if not harness.sandbox.is_hidden(self.policy, real) and not harness.sandbox.is_secret_file(real):
-                        mode = os.stat(name, dir_fd=top_descriptor, follow_symlinks=False).st_mode
-                        if stat.S_ISREG(mode):
-                            yield path
-        finally:
-            os.close(descriptor)
-
-    # What's at path, as ("file", its size in bytes) or ("folder", 0). Raises Missing if nothing is, or ToolError if it
-    # can't be opened.
-    def get_kind(self, path: str) -> tuple[str, int]:
-        descriptor = self.open(path, os.O_RDONLY)
-        try:
-            found = os.fstat(descriptor)
-        finally:
-            os.close(descriptor)
-        return ("folder", 0) if stat.S_ISDIR(found.st_mode) else ("file", found.st_size)
-
 
 # A workspace's files where the kernel can't resolve a path beneath a folder, like on Windows. Each path is resolved
 # and checked, as WorkspaceFiles.open checks one, before it's used, so a link swapped in between isn't caught.
 class PathFiles(WorkspaceFiles):
-    # The real path that path leads to, and whether it's there.
-    def _resolve(self, path: str, writing: bool = False) -> tuple[Path, bool]:
-        relative = self.make_relative(path)
-        given = self.policy.workspace / relative
-        real = Path(os.path.realpath(given))
-        # A path in an added folder or one of the agent's own must stay in that folder, like one in the workspace. A
-        # path outside them all, which outside mode allows, may lead anywhere.
-        base = self.policy.workspace
-        if os.path.isabs(relative):
-            base = next((folder for folder in self.policy.added if given.is_relative_to(folder)), self.find_own(given))
-        if base is not None and not real.is_relative_to(os.path.realpath(base)):
-            raise ToolError(f"{path} leads outside the workspace.")
-        if writing and (given.is_symlink() or given.is_junction()):
-            raise ToolError(f"{path} is a link. Change the file it leads to instead.")
-        try:
-            found = os.stat(real)
-        except FileNotFoundError:
-            found = None
-        except OSError as error:
-            raise ToolError(f"Couldn't open {path}: {error.strerror}.") from None
-        # A missing file is checked only when it's about to be made.
-        if found is None and not writing:
-            return real, False
-        if harness.sandbox.is_hidden(self.policy, real) or harness.sandbox.is_secret_file(real):
-            raise ToolError(f"{path} holds secrets, which are never shown.")
-        if writing and harness.sandbox.is_protected(self.policy, real):
-            raise ToolError(
-                f"{path} is kept read-only: it's git's, which the user does, or it would run commands outside the sandbox."
-            )
-        if found is None:
-            return real, False
-        if not (stat.S_ISREG(found.st_mode) or stat.S_ISDIR(found.st_mode)):
-            raise ToolError(f"{path} isn't a file or a folder.")
-        if writing and found.st_nlink > 1:
-            raise ToolError(f"{path} has other names, as hard links, which changing it would change too.")
-        return real, True
-
     def get_kind(self, path: str) -> tuple[str, int]:
         real, there = self._resolve(path)
         if not there:
@@ -405,6 +368,43 @@ class PathFiles(WorkspaceFiles):
                 if not secret and stat.S_ISREG(os.lstat(os.path.join(top, name)).st_mode):
                     yield path
 
+    # The real path that path leads to, and whether it's there.
+    def _resolve(self, path: str, writing: bool = False) -> tuple[Path, bool]:
+        relative = self.make_relative(path)
+        given = self.policy.workspace / relative
+        real = Path(os.path.realpath(given))
+        # A path in an added folder or one of the agent's own must stay in that folder, like one in the workspace. A
+        # path outside them all, which outside mode allows, may lead anywhere.
+        base = self.policy.workspace
+        if os.path.isabs(relative):
+            base = next((folder for folder in self.policy.added if given.is_relative_to(folder)), self.find_own(given))
+        if base is not None and not real.is_relative_to(os.path.realpath(base)):
+            raise ToolError(f"{path} leads outside the workspace.")
+        if writing and (given.is_symlink() or given.is_junction()):
+            raise ToolError(f"{path} is a link. Change the file it leads to instead.")
+        try:
+            found = os.stat(real)
+        except FileNotFoundError:
+            found = None
+        except OSError as error:
+            raise ToolError(f"Couldn't open {path}: {error.strerror}.") from None
+        # A missing file is checked only when it's about to be made.
+        if found is None and not writing:
+            return real, False
+        if harness.sandbox.is_hidden(self.policy, real) or harness.sandbox.is_secret_file(real):
+            raise ToolError(f"{path} holds secrets, which are never shown.")
+        if writing and harness.sandbox.is_protected(self.policy, real):
+            raise ToolError(
+                f"{path} is kept read-only: it's git's, which the user does, or it would run commands outside the sandbox."
+            )
+        if found is None:
+            return real, False
+        if not (stat.S_ISREG(found.st_mode) or stat.S_ISDIR(found.st_mode)):
+            raise ToolError(f"{path} isn't a file or a folder.")
+        if writing and found.st_nlink > 1:
+            raise ToolError(f"{path} has other names, as hard links, which changing it would change too.")
+        return real, True
+
 
 # The files of a workspace on this machine.
 def make_local(policy: SandboxPolicy) -> WorkspaceFiles:
@@ -452,37 +452,6 @@ class RemoteFiles(WorkspaceFiles):
         self.host: Final = host
         # What get_kind found at each path, as {path from the workspace: (when, what get_kind returned or raised)}.
         self._known = {}
-
-    def _run_script(self, *arguments: str, data: bytes = b"") -> CompletedProcess[bytes]:
-        skipped = " -o ".join(f"-name {shlex.quote(name)}" for name in sorted(harness.sandbox.SKIPPED))
-        done = self.host.run(REMOTE_FILES.replace("SKIPPED", skipped), *arguments, data=data)
-        if done.returncode == 255:
-            raise ToolError(f"Couldn't reach {self.host.name}.")
-        return done
-
-    # The real path that path leads to on the other machine, checked as WorkspaceFiles.open checks one, and whether it's
-    # there.
-    def _resolve(self, path: str, writing: bool = False) -> tuple[Path, bool]:
-        relative = self.make_relative(path)
-        given = relative if os.path.isabs(relative) else os.path.join(".", relative)
-        done = self._run_script("resolve", given, str(self.policy.workspace))
-        parts = os.fsdecode(done.stdout).split("\0")
-        if done.returncode or len(parts) != 4:
-            raise ToolError(f"Couldn't find {path} on {self.host.name}.")
-        found, rest, link, names = parts
-        real = Path(found, rest)
-        workspace = self.policy.workspace
-        if not self.outside and real != workspace and not real.is_relative_to(workspace):
-            raise ToolError(f"{path} leads outside the workspace.")
-        if harness.sandbox.is_hidden(self.policy, real) or harness.sandbox.is_secret_file(real):
-            raise ToolError(f"{path} holds secrets, which are never shown.")
-        if writing and harness.sandbox.is_protected(self.policy, real):
-            raise ToolError(f"{path} is kept read-only: it's git's, which the user does.")
-        if writing and link == "1":
-            raise ToolError(f"{path} is a link. Change the file it leads to instead.")
-        if writing and names == "2":
-            raise ToolError(f"{path} has other names, as hard links, which changing it would change too.")
-        return real, not rest
 
     def get_kind(self, path: str) -> tuple[str, int]:
         key = os.path.normpath(self.make_relative(path))
@@ -551,3 +520,34 @@ class RemoteFiles(WorkspaceFiles):
             whole = self.policy.workspace / path
             if not harness.sandbox.is_hidden(self.policy, whole) and not harness.sandbox.is_secret_file(whole):
                 yield str(path)
+
+    def _run_script(self, *arguments: str, data: bytes = b"") -> CompletedProcess[bytes]:
+        skipped = " -o ".join(f"-name {shlex.quote(name)}" for name in sorted(harness.sandbox.SKIPPED))
+        done = self.host.run(REMOTE_FILES.replace("SKIPPED", skipped), *arguments, data=data)
+        if done.returncode == 255:
+            raise ToolError(f"Couldn't reach {self.host.name}.")
+        return done
+
+    # The real path that path leads to on the other machine, checked as WorkspaceFiles.open checks one, and whether it's
+    # there.
+    def _resolve(self, path: str, writing: bool = False) -> tuple[Path, bool]:
+        relative = self.make_relative(path)
+        given = relative if os.path.isabs(relative) else os.path.join(".", relative)
+        done = self._run_script("resolve", given, str(self.policy.workspace))
+        parts = os.fsdecode(done.stdout).split("\0")
+        if done.returncode or len(parts) != 4:
+            raise ToolError(f"Couldn't find {path} on {self.host.name}.")
+        found, rest, link, names = parts
+        real = Path(found, rest)
+        workspace = self.policy.workspace
+        if not self.outside and real != workspace and not real.is_relative_to(workspace):
+            raise ToolError(f"{path} leads outside the workspace.")
+        if harness.sandbox.is_hidden(self.policy, real) or harness.sandbox.is_secret_file(real):
+            raise ToolError(f"{path} holds secrets, which are never shown.")
+        if writing and harness.sandbox.is_protected(self.policy, real):
+            raise ToolError(f"{path} is kept read-only: it's git's, which the user does.")
+        if writing and link == "1":
+            raise ToolError(f"{path} is a link. Change the file it leads to instead.")
+        if writing and names == "2":
+            raise ToolError(f"{path} has other names, as hard links, which changing it would change too.")
+        return real, not rest

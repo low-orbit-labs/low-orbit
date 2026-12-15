@@ -89,43 +89,10 @@ class PickedBackend(QObject):
     def set_effort(self, effort: str):
         self.write(effort=effort)
 
-    # Picks the model whose id or name is words, the current provider's first, or else the only model with every
-    # word in it. /model uses this. Returns whether it found one.
-    def pick_model(self, words: str) -> bool:
-        wanted = words.casefold()
-        models = [
-            (provider["id"], model["id"], model["name"])
-            for provider in self._accounts.listing
-            for model in provider["models"]
-        ]
-        models.sort(key=lambda model: model[0] != self.provider)
-        found = [model for model in models if wanted in (model[1].casefold(), model[2].casefold())][:1]
-        if not found:
-            found = [
-                model for model in models if all(word in f"{model[1]} {model[2]}".casefold() for word in wanted.split())
-            ]
-        if len(found) != 1:
-            return False
-        self.pick(found[0][0], found[0][1])
-        return True
-
     # What was picked in the tab, for a chat to save and restore.
     @property
     def picked(self) -> PickedModel:
         return self._picked
-
-    def restore(self, picked: PickedModel):
-        self._picked = picked
-        self.changed.emit()
-
-    # Sets provider, model or effort. None clears one, so it falls back to the default.
-    def write(self, **values: str | None):
-        if self._base is not None:
-            self._picked = dataclasses.replace(self._picked, **values)
-        else:
-            for name, value in values.items():
-                self._accounts.settings.set(f"{self._key}.{name}", value, own=True)
-        self.changed.emit()
 
     @property
     def effort_used(self) -> str:
@@ -147,6 +114,45 @@ class PickedBackend(QObject):
         info = self._info
         return info.get("context") if info else None
 
+    @property
+    def _info(self) -> dict | None:
+        return next(
+            (entry for entry in self._accounts.models.get(self.provider, []) if entry["id"] == self.model), None
+        )
+
+    # Picks the model whose id or name is words, the current provider's first, or else the only model with every
+    # word in it. /model uses this. Returns whether it found one.
+    def pick_model(self, words: str) -> bool:
+        wanted = words.casefold()
+        models = [
+            (provider["id"], model["id"], model["name"])
+            for provider in self._accounts.listing
+            for model in provider["models"]
+        ]
+        models.sort(key=lambda model: model[0] != self.provider)
+        found = [model for model in models if wanted in (model[1].casefold(), model[2].casefold())][:1]
+        if not found:
+            found = [
+                model for model in models if all(word in f"{model[1]} {model[2]}".casefold() for word in wanted.split())
+            ]
+        if len(found) != 1:
+            return False
+        self.pick(found[0][0], found[0][1])
+        return True
+
+    def restore(self, picked: PickedModel):
+        self._picked = picked
+        self.changed.emit()
+
+    # Sets provider, model or effort. None clears one, so it falls back to the default.
+    def write(self, **values: str | None):
+        if self._base is not None:
+            self._picked = dataclasses.replace(self._picked, **values)
+        else:
+            for name, value in values.items():
+                self._accounts.settings.set(f"{self._key}.{name}", value, own=True)
+        self.changed.emit()
+
     def prepare_request(self, thinking: bool = True) -> ModelRequest:
         accounts = self._accounts
         provider = self.provider
@@ -166,9 +172,3 @@ class PickedBackend(QObject):
         if self._base is not None:
             return getattr(self._picked, name) or self._base._read(name, self._settings)
         return (settings or self._accounts.settings).get(f"{self._key}.{name}")
-
-    @property
-    def _info(self) -> dict | None:
-        return next(
-            (entry for entry in self._accounts.models.get(self.provider, []) if entry["id"] == self.model), None
-        )

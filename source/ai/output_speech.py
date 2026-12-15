@@ -182,6 +182,18 @@ class OutputSpeech(QObject):
         self._settings.set(f"speech.voices.{self.picked}", voice)
         self.voices_changed.emit()
 
+    def _on_said(self, count: int, sound: tuple[bytes, int] | None, error: str):
+        if count != self._count:
+            return
+        self._saying = False
+        if error:
+            owner = self._owner
+            self.stop()
+            self.failed.emit(owner, error)
+            return
+        self._player.play(*sound)
+        self._say_next()
+
     # Whether it's reading for the session and, if key is given, that part of it.
     def is_reading(self, owner: QObject, key: int | None = None) -> bool:
         return self._owner is owner and (key is None or self._key == key)
@@ -320,18 +332,6 @@ class OutputSpeech(QObject):
                 self._said.emit(count, None, f"Couldn't read it aloud: {error}")
 
         Thread(target=work, daemon=True).start()
-
-    def _on_said(self, count: int, sound: tuple[bytes, int] | None, error: str):
-        if count != self._count:
-            return
-        self._saying = False
-        if error:
-            owner = self._owner
-            self.stop()
-            self.failed.emit(owner, error)
-            return
-        self._player.play(*sound)
-        self._say_next()
 
     def _end_if_done(self):
         State = QTextToSpeech.State

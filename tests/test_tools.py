@@ -409,12 +409,12 @@ class PickedBackend:
     def __init__(self, request):
         self._request = request
 
-    def prepare_request(self, thinking=True):
-        return self._request
-
     @property
     def can_search(self):
         return False
+
+    def prepare_request(self, thinking=True):
+        return self._request
 
 
 def test_llm_hands_over_the_whole_reply(qtbot):

@@ -161,10 +161,6 @@ class TerminalTab(QObject):
         name = "~" if self._folder == home else self._folder.name or str(self._folder)
         return f"{self._remote.partition('@')[2]}:{name}" if self._remote else name
 
-    def rename(self, name: str):
-        self._name = name
-        self.name_changed.emit()
-
     # What a new tab opened from this one opens: the shell's folder, or the other machine with the same login arguments.
     @PySide6.QtCore.Property(QUrl, notify=name_changed)
     def new_tab_target(self) -> QUrl:
@@ -173,40 +169,6 @@ class TerminalTab(QObject):
         if self._ssh is None:
             return QUrl()
         return QUrl("ssh:" + urllib.parse.quote(shlex.join(self._ssh), safe=""))
-
-    # The status, colors and completion look in folders on this machine, so they don't follow one on another machine.
-    def _move(self, folder: str | Path):
-        folder = Path(folder)
-        if self._remote:
-            # zsh starts in the home folder there.
-            if self._remote_home is None:
-                self._remote_home = folder
-            self._status.show_remote(self._remote, folder, self._remote_home)
-        else:
-            self._status.move(str(folder))
-            self._highlighter.move(str(folder))
-            self._completer.move(str(folder))
-        if folder != self._folder:
-            self._folder = folder
-            self.name_changed.emit()
-
-    def _attach(self, attached: Shell):
-        attached.started.connect(self._on_shell_started)
-        attached.output.connect(self._on_shell_output)
-        attached.finished.connect(self._finish_block)
-        attached.moved.connect(self._move)
-        attached.remote_changed.connect(self._go_remote)
-        attached.exited.connect(self._on_shell_exited)
-
-    def _go_remote(self, remote: str):
-        self._remote = remote
-        self._remote_home = None
-        self._forget_password()
-        if remote and self._ssh is not None:
-            shell.ssh.remember(self._ssh)
-        self._status.show_remote(remote)
-        self._on_mode_changed()
-        self.name_changed.emit()
 
     @PySide6.QtCore.Property(QObject, constant=True)
     def blocks(self) -> ResponseBlocks:
@@ -247,13 +209,6 @@ class TerminalTab(QObject):
     def completion(self) -> CommandCompleter:
         return self._completer
 
-    def _on_mode_changed(self):
-        # Only commands for this machine are colored and completed: AI requests are English, and another machine's
-        # commands can't be checked from here.
-        command = self._mode in ("", "Staged") and not self._remote
-        self._highlighter.set_enabled(command)
-        self._completer.set_enabled(command)
-
     # Runs a command whatever the mode, like the cd that the file explorer sends.
     @PySide6.QtCore.Slot(str)
     def run(self, command: str):
@@ -262,22 +217,123 @@ class TerminalTab(QObject):
         self._queued.append(self._blocks.rowCount() - 1)
         self._shell.run(command)
 
-    # Logs in with ssh's arguments and makes its shell the tab's once it's in. A tab goes only one machine away.
-    def start_login(self, arguments: list[str], password: str = "", shown: bool = False) -> bool:
-        if self._shell is not self._local or self._pending is not None or not arguments:
-            return False
-        try:
-            program, self._password = shell.ssh.build_login(arguments, password)
-        except OSError:
-            return False
-        self._ssh = arguments
-        pending = Shell(Path.home(), self, wrap=lambda zsh: program)
-        pending.resize(self._rows, self._columns)
-        pending.remote_changed.connect(self._on_logged_in)
-        pending.exited.connect(self._on_login_failed)
-        self._pending, self._pending_started, self._pending_shown = pending, time.monotonic(), shown
+    @PySide6.QtCore.Slot()
+    def cancel_login(self):
+        if self._pending is not None:
+            self._pending.close()
+            self._on_login_failed(stopped=True)
+
+    @PySide6.QtCore.Property(bool, notify=login_changed)
+    def connecting(self) -> bool:
+        return self._pending is not None
+
+    @PySide6.QtCore.Property(str, notify=login_changed)
+    def login_problem(self) -> str:
+        return self._login_problem
+
+    @PySide6.QtCore.Slot()
+    def forget_problem(self):
         self._show_login("")
+
+    # The rows of /ssh's popup: the machines still logged in to, each with the arguments that reach it without a
+    # password, then "New connection", which opens the login box.
+    @PySide6.QtCore.Slot(result=list)
+    def list_connections(self) -> list[dict]:
+        # Font Awesome's globe, and Codicons' add.
+        rows = [
+            gui.status.make_row("item", shell.ssh.describe_host(arguments), "\uf0ac", "yellow", arguments=arguments)
+            for arguments in shell.ssh.list_connections()
+        ]
+        return [*rows, gui.status.make_row("item", "New connection", "\uea60", "muted", new=True)]
+
+    @PySide6.QtCore.Slot(list)
+    def go_to(self, arguments: list[str]):
+        self.start_login(arguments, shown=True)
+
+    # Logs in from the login box. The server may end with :port, and the password is empty to log in with keys. A user
+    # or server that can't be used, like an empty server, shows why instead.
+    @PySide6.QtCore.Slot(str, str, str)
+    def log_in(self, user: str, server: str, password: str):
+        try:
+            arguments = shell.ssh.build_arguments(user, server)
+        except ValueError as error:
+            self._show_login(str(error))
+            return
+        self.start_login(arguments, password, shown=True)
+
+    @PySide6.QtCore.Slot(str)
+    def submit(self, text: str):
+        text = text.strip()
+        if not text:
+            return
+        elif self._mode == "Thinking":
+            self.fill.emit(text)
+        elif self._mode in ("AI", "Failed"):
+            self._requests.add(text)
+            self._original = text
+            self._mode = "Thinking"
+            self.mode_changed.emit()
+            self.fill.emit(text)
+            request = f"{text}\n\nThe command runs on {self._remote}, over SSH." if self._remote else text
+            self._llm.ask([{"role": "user", "content": request}])
+        elif self._mode == "Staged":
+            self._mode = "AI"
+            self.mode_changed.emit()
+            self.run(text)
+        else:
+            self.run(text)
+
+    @PySide6.QtCore.Slot()
+    def escape(self):
+        if self._mode not in ("Thinking", "Staged"):
+            return
+        self._llm.cancel()
+        self._mode = "AI"
+        self.mode_changed.emit()
+        self.fill.emit(self._original)
+
+    @PySide6.QtCore.Slot(int, int)
+    def resize(self, columns: int, rows: int):
+        if columns < 1 or rows < 1 or (columns, rows) == (self._columns, self._rows):
+            return
+        self._columns = columns
+        self._rows = rows
+        for each in {self._local, self._shell, self._pending} - {None}:
+            each.resize(rows, columns)
+        if self._output is not None:
+            self._output.resize(rows, columns)
+
+    @PySide6.QtCore.Property(bool, notify=running_changed)
+    def running(self) -> bool:
+        return self._running is not None
+
+    @PySide6.QtCore.Property(bool, notify=busy_changed)
+    def busy(self) -> bool:
+        return self._busy
+
+    @PySide6.QtCore.Property(bool, notify=interactive_changed)
+    def interactive(self) -> bool:
+        return self._interactive
+
+    @PySide6.QtCore.Slot(int, int, str)
+    def press_key(self, key: int, modifiers: int, text: str):
+        if self._output is not None:
+            self._shell.write(terminal.keys.encode_key(key, modifiers, text, self._output.application_keys))
+
+    # Interrupts the running command, and returns whether one was running.
+    @PySide6.QtCore.Slot(result=bool)
+    def kill(self) -> bool:
+        if self._running is None:
+            return False
+        self._shell.kill()
         return True
+
+    def _on_mode_changed(self):
+        # Only commands for this machine are colored and completed: AI requests are English, and another machine's
+        # commands can't be checked from here.
+        command = self._mode in ("", "Staged") and not self._remote
+        self._highlighter.set_enabled(command)
+        self._completer.set_enabled(command)
 
     # The login's shell reached its prompt on the other machine, so it becomes the tab's shell, and a block says so.
     def _on_logged_in(self, remote: str):
@@ -311,54 +367,6 @@ class TerminalTab(QObject):
         if not stopped and not self._pending_shown:
             self._blocks.append(make_block(f"/ssh {shell.ssh.describe_host(self._ssh)}", html.escape(said), 255))
 
-    @PySide6.QtCore.Slot()
-    def cancel_login(self):
-        if self._pending is not None:
-            self._pending.close()
-            self._on_login_failed(stopped=True)
-
-    @PySide6.QtCore.Property(bool, notify=login_changed)
-    def connecting(self) -> bool:
-        return self._pending is not None
-
-    @PySide6.QtCore.Property(str, notify=login_changed)
-    def login_problem(self) -> str:
-        return self._login_problem
-
-    def _show_login(self, problem: str):
-        self._login_problem = problem
-        self.login_changed.emit()
-
-    @PySide6.QtCore.Slot()
-    def forget_problem(self):
-        self._show_login("")
-
-    # The rows of /ssh's popup: the machines still logged in to, each with the arguments that reach it without a
-    # password, then "New connection", which opens the login box.
-    @PySide6.QtCore.Slot(result=list)
-    def list_connections(self) -> list[dict]:
-        # Font Awesome's globe, and Codicons' add.
-        rows = [
-            gui.status.make_row("item", shell.ssh.describe_host(arguments), "\uf0ac", "yellow", arguments=arguments)
-            for arguments in shell.ssh.list_connections()
-        ]
-        return [*rows, gui.status.make_row("item", "New connection", "\uea60", "muted", new=True)]
-
-    @PySide6.QtCore.Slot(list)
-    def go_to(self, arguments: list[str]):
-        self.start_login(arguments, shown=True)
-
-    # Logs in from the login box. The server may end with :port, and the password is empty to log in with keys. A user
-    # or server that can't be used, like an empty server, shows why instead.
-    @PySide6.QtCore.Slot(str, str, str)
-    def log_in(self, user: str, server: str, password: str):
-        try:
-            arguments = shell.ssh.build_arguments(user, server)
-        except ValueError as error:
-            self._show_login(str(error))
-            return
-        self.start_login(arguments, password, shown=True)
-
     # The tab's shell ended. If it was this machine's, the tab closes. If it was another machine's, after a logout or a
     # dropped connection, the tab goes back to this machine's shell, in the folder it was in.
     def _on_shell_exited(self):
@@ -377,49 +385,50 @@ class TerminalTab(QObject):
         self._go_remote("")
         self._move(str(self._local_folder))
 
-    def _forget_password(self):
-        if self._password is not None:
-            Path(self._password).unlink(missing_ok=True)
-            self._password = None
+    # The palette is updated in place, since the running command's output holds it too. Shown output keeps its colors.
+    def _on_theme_changed(self):
+        self._colors.update(shell.output.make_palette(self._theme))
 
-    @PySide6.QtCore.Slot(str)
-    def submit(self, text: str):
-        text = text.strip()
-        if not text:
-            return
-        elif self._mode == "Thinking":
-            self.fill.emit(text)
-        elif self._mode in ("AI", "Failed"):
-            self._requests.add(text)
-            self._original = text
-            self._mode = "Thinking"
-            self.mode_changed.emit()
-            self.fill.emit(text)
-            request = f"{text}\n\nThe command runs on {self._remote}, over SSH." if self._remote else text
-            self._llm.ask([{"role": "user", "content": request}])
-        elif self._mode == "Staged":
-            self._mode = "AI"
-            self.mode_changed.emit()
-            self.run(text)
-        else:
-            self.run(text)
+    def _on_llm_answered(self, suggestion: str):
+        command = ai.llm.strip_fences(suggestion)
+        # Only this machine's commands can be checked, so an answer for another machine is always staged.
+        staged = bool(self._remote) or self._highlighter.is_command(command)
+        self._mode = "Staged" if staged else "Failed"
+        self.mode_changed.emit()
+        self.fill.emit(command if staged else self._original)
+        if not staged:
+            self._failed_timer.start()
 
-    @PySide6.QtCore.Slot()
-    def escape(self):
-        if self._mode not in ("Thinking", "Staged"):
-            return
-        self._llm.cancel()
+    def _on_llm_failed(self, message: str):
         self._mode = "AI"
         self.mode_changed.emit()
         self.fill.emit(self._original)
+        # Shown as a failed command's output is.
+        self._blocks.append(make_block(output=html.escape(message), status=1))
 
-    # The running command's block and the queued ones stay, since their output is still to come.
-    def clear(self):
-        rows = ([] if self._running is None else [self._running]) + list(self._queued)
-        self._blocks.keep(rows)
+    def _on_shell_started(self):
+        self._running = self._queued.popleft() if self._queued else None
         if self._running is not None:
-            self._running = 0
-        self._queued = collections.deque(range(len(rows) - len(self._queued), len(rows)))
+            self._blocks.update(self._running, "status", -1)
+        self._started = time.monotonic()
+        self._output = Output(self._columns, self._rows, self._colors, self._shell.write)
+        self._unshown = False
+        # The first check comes at once, so an interactive program hides the input before the user sees it change.
+        self._busy_timer.start(20)
+        self._clock_timer.start()
+        self.running_changed.emit()
+
+    def _on_shell_output(self, data: bytes):
+        if self._running is not None:
+            self._output.feed(data)
+            # A program that takes over the screen, like vim, is noticed at once rather than at the next check.
+            if self._output.alternate and not self._interactive:
+                self._check_busy()
+            # A change shows at once, so typing feels immediate, unless another was just shown.
+            if self._show_timer.isActive():
+                self._unshown = True
+            else:
+                self._show_screen()
 
     # The newest output as plain text, or "" if no block has any.
     @property
@@ -430,6 +439,35 @@ class TerminalTab(QObject):
                 document.setHtml(output)
                 return document.toPlainText()
         return ""
+
+    def rename(self, name: str):
+        self._name = name
+        self.name_changed.emit()
+
+    # Logs in with ssh's arguments and makes its shell the tab's once it's in. A tab goes only one machine away.
+    def start_login(self, arguments: list[str], password: str = "", shown: bool = False) -> bool:
+        if self._shell is not self._local or self._pending is not None or not arguments:
+            return False
+        try:
+            program, self._password = shell.ssh.build_login(arguments, password)
+        except OSError:
+            return False
+        self._ssh = arguments
+        pending = Shell(Path.home(), self, wrap=lambda zsh: program)
+        pending.resize(self._rows, self._columns)
+        pending.remote_changed.connect(self._on_logged_in)
+        pending.exited.connect(self._on_login_failed)
+        self._pending, self._pending_started, self._pending_shown = pending, time.monotonic(), shown
+        self._show_login("")
+        return True
+
+    # The running command's block and the queued ones stay, since their output is still to come.
+    def clear(self):
+        rows = ([] if self._running is None else [self._running]) + list(self._queued)
+        self._blocks.keep(rows)
+        if self._running is not None:
+            self._running = 0
+        self._queued = collections.deque(range(len(rows) - len(self._queued), len(rows)))
 
     # /cat shows a file as output, colored by its language. /harness and /editor open the shell's folder, or a path.
     # On another machine only /harness works, and only with Low-Orbit's own harness.
@@ -512,35 +550,6 @@ class TerminalTab(QObject):
         except OSError, ValueError, RuntimeError:
             return False
 
-    def _show_usage(self):
-        self._status.right.show(gui.status.build_usage(self._picked_backend, self._usage.total))
-
-    # The palette is updated in place, since the running command's output holds it too. Shown output keeps its colors.
-    def _on_theme_changed(self):
-        self._colors.update(shell.output.make_palette(self._theme))
-
-    def _on_llm_answered(self, suggestion: str):
-        command = ai.llm.strip_fences(suggestion)
-        # Only this machine's commands can be checked, so an answer for another machine is always staged.
-        staged = bool(self._remote) or self._highlighter.is_command(command)
-        self._mode = "Staged" if staged else "Failed"
-        self.mode_changed.emit()
-        self.fill.emit(command if staged else self._original)
-        if not staged:
-            self._failed_timer.start()
-
-    def _end_failed(self):
-        if self._mode == "Failed":
-            self._mode = "AI"
-            self.mode_changed.emit()
-
-    def _on_llm_failed(self, message: str):
-        self._mode = "AI"
-        self.mode_changed.emit()
-        self.fill.emit(self._original)
-        # Shown as a failed command's output is.
-        self._blocks.append(make_block(output=html.escape(message), status=1))
-
     def close(self):
         self._llm.cancel()
         self.cancel_login()
@@ -550,53 +559,56 @@ class TerminalTab(QObject):
         self._completer.close()
         self._forget_password()
 
-    @PySide6.QtCore.Slot(int, int)
-    def resize(self, columns: int, rows: int):
-        if columns < 1 or rows < 1 or (columns, rows) == (self._columns, self._rows):
-            return
-        self._columns = columns
-        self._rows = rows
-        for each in {self._local, self._shell, self._pending} - {None}:
-            each.resize(rows, columns)
-        if self._output is not None:
-            self._output.resize(rows, columns)
+    # The status, colors and completion look in folders on this machine, so they don't follow one on another machine.
+    def _move(self, folder: str | Path):
+        folder = Path(folder)
+        if self._remote:
+            # zsh starts in the home folder there.
+            if self._remote_home is None:
+                self._remote_home = folder
+            self._status.show_remote(self._remote, folder, self._remote_home)
+        else:
+            self._status.move(str(folder))
+            self._highlighter.move(str(folder))
+            self._completer.move(str(folder))
+        if folder != self._folder:
+            self._folder = folder
+            self.name_changed.emit()
 
-    @PySide6.QtCore.Property(bool, notify=running_changed)
-    def running(self) -> bool:
-        return self._running is not None
+    def _attach(self, attached: Shell):
+        attached.started.connect(self._on_shell_started)
+        attached.output.connect(self._on_shell_output)
+        attached.finished.connect(self._finish_block)
+        attached.moved.connect(self._move)
+        attached.remote_changed.connect(self._go_remote)
+        attached.exited.connect(self._on_shell_exited)
 
-    @PySide6.QtCore.Property(bool, notify=busy_changed)
-    def busy(self) -> bool:
-        return self._busy
+    def _go_remote(self, remote: str):
+        self._remote = remote
+        self._remote_home = None
+        self._forget_password()
+        if remote and self._ssh is not None:
+            shell.ssh.remember(self._ssh)
+        self._status.show_remote(remote)
+        self._on_mode_changed()
+        self.name_changed.emit()
 
-    @PySide6.QtCore.Property(bool, notify=interactive_changed)
-    def interactive(self) -> bool:
-        return self._interactive
+    def _show_login(self, problem: str):
+        self._login_problem = problem
+        self.login_changed.emit()
 
-    @PySide6.QtCore.Slot(int, int, str)
-    def press_key(self, key: int, modifiers: int, text: str):
-        if self._output is not None:
-            self._shell.write(terminal.keys.encode_key(key, modifiers, text, self._output.application_keys))
+    def _forget_password(self):
+        if self._password is not None:
+            Path(self._password).unlink(missing_ok=True)
+            self._password = None
 
-    # Interrupts the running command, and returns whether one was running.
-    @PySide6.QtCore.Slot(result=bool)
-    def kill(self) -> bool:
-        if self._running is None:
-            return False
-        self._shell.kill()
-        return True
+    def _show_usage(self):
+        self._status.right.show(gui.status.build_usage(self._picked_backend, self._usage.total))
 
-    def _on_shell_started(self):
-        self._running = self._queued.popleft() if self._queued else None
-        if self._running is not None:
-            self._blocks.update(self._running, "status", -1)
-        self._started = time.monotonic()
-        self._output = Output(self._columns, self._rows, self._colors, self._shell.write)
-        self._unshown = False
-        # The first check comes at once, so an interactive program hides the input before the user sees it change.
-        self._busy_timer.start(20)
-        self._clock_timer.start()
-        self.running_changed.emit()
+    def _end_failed(self):
+        if self._mode == "Failed":
+            self._mode = "AI"
+            self.mode_changed.emit()
 
     def _check_busy(self):
         def is_session(name: str, arguments: list[str]) -> bool:
@@ -635,18 +647,6 @@ class TerminalTab(QObject):
         if self._running is not None:
             took = gui.response_blocks.format_duration(time.monotonic() - self._started)
             self._blocks.update(self._running, "duration", took)
-
-    def _on_shell_output(self, data: bytes):
-        if self._running is not None:
-            self._output.feed(data)
-            # A program that takes over the screen, like vim, is noticed at once rather than at the next check.
-            if self._output.alternate and not self._interactive:
-                self._check_busy()
-            # A change shows at once, so typing feels immediate, unless another was just shown.
-            if self._show_timer.isActive():
-                self._unshown = True
-            else:
-                self._show_screen()
 
     def _show_unshown(self):
         if self._unshown:

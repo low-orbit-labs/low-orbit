@@ -81,6 +81,28 @@ class LLM(QObject):
         self._spent.connect(self.spent)
         self._searched.connect(self._on_searched)
 
+    @PySide6.QtCore.Slot(int, str)
+    def _on_streamed(self, number: int, piece: str):
+        if number == self._current:
+            self.streamed.emit(piece)
+
+    @PySide6.QtCore.Slot(int, str, bool)
+    def _on_searched(self, number: int, query: str, finished: bool):
+        if number == self._current:
+            self.searched.emit(query, finished)
+
+    @PySide6.QtCore.Slot(int, object, bool)
+    def _on_finished(self, number: int, reply, succeeded: bool):
+        if number != self._current:
+            return
+        if succeeded:
+            if reply.truncated:
+                self.truncated.emit()
+            self.answered.emit(reply.content)
+            self.replied.emit(reply)
+        else:
+            self.failed.emit(reply)
+
     # Messages and tools are as ai.backends.exchange.ModelRequest has them. Instructions, if given, replace the LLM's
     # own.
     def ask(
@@ -120,25 +142,3 @@ class LLM(QObject):
 
     def cancel(self):
         self._current += 1
-
-    @PySide6.QtCore.Slot(int, str)
-    def _on_streamed(self, number: int, piece: str):
-        if number == self._current:
-            self.streamed.emit(piece)
-
-    @PySide6.QtCore.Slot(int, str, bool)
-    def _on_searched(self, number: int, query: str, finished: bool):
-        if number == self._current:
-            self.searched.emit(query, finished)
-
-    @PySide6.QtCore.Slot(int, object, bool)
-    def _on_finished(self, number: int, reply, succeeded: bool):
-        if number != self._current:
-            return
-        if succeeded:
-            if reply.truncated:
-                self.truncated.emit()
-            self.answered.emit(reply.content)
-            self.replied.emit(reply)
-        else:
-            self.failed.emit(reply)

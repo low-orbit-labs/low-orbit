@@ -102,29 +102,85 @@ class Shell(QObject):
         self._notifier = QSocketNotifier(self._process.fd, QSocketNotifier.Type.Read, self)
         self._notifier.activated.connect(self._on_notifier_activated)
 
+    def _on_notifier_activated(self):
+        def pass_on(chunk: bytes):
+            if self._running and chunk:
+                self.output.emit(chunk)
+            elif not self._prompted:
+                self.before = (self.before + chunk)[-16384:]
+
+        try:
+            data = self._unread + self._process.read(65536)
+        except EOFError:
+            self.close()
+            self.exited.emit()
+            return
+        # A mark can be split between reads, so keep what may be the start of one for the next read.
+        cut = data.rfind(b"\x1b", max(0, len(data) - 16384 + 1))
+        partial = cut != -1 and any(
+            start.startswith(data[cut : cut + len(start)]) for start in (b"\x1b]133;", b"\x1b]7;")
+        )
+        if partial and b"\x07" not in data[cut:]:
+            data, self._unread = data[:cut], data[cut:]
+        else:
+            self._unread = b""
+
+        position = 0
+        marks = rb"\x1b\]133;(?:C|D;(\d+)(?:;aid=([^\x07]*))?)\x07|\x1b\]7;file://[^/\x07]*([^\x07]*)\x07"
+        for mark in re.finditer(marks, data):
+            pass_on(data[position : mark.start()])
+            position = mark.end()
+            if mark[3] is not None:
+                if mark[3]:
+                    folder = os.fsdecode(urllib.parse.unquote_to_bytes(mark[3]))
+                    # On Windows, a drive comes after the slash, like /C:/Users.
+                    if sys.platform == "win32" and re.match(r"/[A-Za-z]:", folder):
+                        folder = folder[1:]
+                    self.moved.emit(folder)
+            elif mark[1] is None:
+                if not self._running:
+                    self._running = True
+                    self.started.emit()
+            else:
+                # The shell is at its prompt. It also sends this mark once when it starts. The mark names the machine
+                # only when it's another one, and the first mark from there ends /ssh's command with status 0.
+                status = int(mark[1])
+                remote = os.fsdecode(mark[2] or b"")
+                if remote != self._remote:
+                    status = 0 if remote else status
+                    self._remote = remote
+                    self.remote_changed.emit(remote)
+                # A command with nothing to run, like one that's all comments or can't be parsed, ends without
+                # having started, so it's started here. The shell then repeats the previous command's status, unless
+                # this one couldn't be parsed, so a blank or all-comments command gets 0.
+                if self._sent is not None and not self._running:
+                    self._running = True
+                    self.started.emit()
+                    if not self._sent.strip() or self._sent.lstrip().startswith("#"):
+                        status = 0
+                self._sent = None
+                if self._running:
+                    self._running = False
+                    self.finished.emit(status)
+                self._at_prompt = True
+                self._prompted = True
+                if not self._remote and sys.platform != "win32":
+                    with contextlib.suppress(OSError):
+                        self._group = os.tcgetpgrp(self._process.fd)
+                self._send_command()
+        pass_on(data[position:])
+
+    # How the process ended, once it has: its exit status, or None if a signal ended it.
+    @property
+    def status(self) -> int | None:
+        return self._process.exitstatus
+
     def run(self, command: str):
         self._commands.append(command)
         self._send_command()
 
-    def _send_command(self):
-        if self._at_prompt and self._commands:
-            self._at_prompt = False
-            self._sent = self._commands.popleft()
-            # Sent as a paste, so the shell takes a command of several lines as one.
-            self.write(f"\x1b[200~{self._sent}\x1b[201~\r")
-
     def write(self, text: str):
         self._process.write(text.encode())
-
-    # On Windows, the processes the shell started. Git's bash.exe only starts the real bash, which isn't counted.
-    def _list_started(self) -> list:
-        try:
-            first = psutil.Process(self._process.pid)
-            children = first.children()
-            real = children[0] if len(children) == 1 and children[0].name() == first.name() else first
-            return real.children(recursive=True)
-        except psutil.Error:
-            return []
 
     def resize(self, rows: int, columns: int):
         self._process.setwinsize(rows, columns)
@@ -195,79 +251,23 @@ class Shell(QObject):
                 programs.append((name, [os.fsdecode(part) for part in command_line.removesuffix(b"\0").split(b"\0")]))
         return programs
 
-    # How the process ended, once it has: its exit status, or None if a signal ended it.
-    @property
-    def status(self) -> int | None:
-        return self._process.exitstatus
-
     def close(self):
         self._notifier.setEnabled(False)
         self._process.close()
 
-    def _on_notifier_activated(self):
-        def pass_on(chunk: bytes):
-            if self._running and chunk:
-                self.output.emit(chunk)
-            elif not self._prompted:
-                self.before = (self.before + chunk)[-16384:]
+    def _send_command(self):
+        if self._at_prompt and self._commands:
+            self._at_prompt = False
+            self._sent = self._commands.popleft()
+            # Sent as a paste, so the shell takes a command of several lines as one.
+            self.write(f"\x1b[200~{self._sent}\x1b[201~\r")
 
+    # On Windows, the processes the shell started. Git's bash.exe only starts the real bash, which isn't counted.
+    def _list_started(self) -> list:
         try:
-            data = self._unread + self._process.read(65536)
-        except EOFError:
-            self.close()
-            self.exited.emit()
-            return
-        # A mark can be split between reads, so keep what may be the start of one for the next read.
-        cut = data.rfind(b"\x1b", max(0, len(data) - 16384 + 1))
-        partial = cut != -1 and any(
-            start.startswith(data[cut : cut + len(start)]) for start in (b"\x1b]133;", b"\x1b]7;")
-        )
-        if partial and b"\x07" not in data[cut:]:
-            data, self._unread = data[:cut], data[cut:]
-        else:
-            self._unread = b""
-
-        position = 0
-        marks = rb"\x1b\]133;(?:C|D;(\d+)(?:;aid=([^\x07]*))?)\x07|\x1b\]7;file://[^/\x07]*([^\x07]*)\x07"
-        for mark in re.finditer(marks, data):
-            pass_on(data[position : mark.start()])
-            position = mark.end()
-            if mark[3] is not None:
-                if mark[3]:
-                    folder = os.fsdecode(urllib.parse.unquote_to_bytes(mark[3]))
-                    # On Windows, a drive comes after the slash, like /C:/Users.
-                    if sys.platform == "win32" and re.match(r"/[A-Za-z]:", folder):
-                        folder = folder[1:]
-                    self.moved.emit(folder)
-            elif mark[1] is None:
-                if not self._running:
-                    self._running = True
-                    self.started.emit()
-            else:
-                # The shell is at its prompt. It also sends this mark once when it starts. The mark names the machine
-                # only when it's another one, and the first mark from there ends /ssh's command with status 0.
-                status = int(mark[1])
-                remote = os.fsdecode(mark[2] or b"")
-                if remote != self._remote:
-                    status = 0 if remote else status
-                    self._remote = remote
-                    self.remote_changed.emit(remote)
-                # A command with nothing to run, like one that's all comments or can't be parsed, ends without
-                # having started, so it's started here. The shell then repeats the previous command's status, unless
-                # this one couldn't be parsed, so a blank or all-comments command gets 0.
-                if self._sent is not None and not self._running:
-                    self._running = True
-                    self.started.emit()
-                    if not self._sent.strip() or self._sent.lstrip().startswith("#"):
-                        status = 0
-                self._sent = None
-                if self._running:
-                    self._running = False
-                    self.finished.emit(status)
-                self._at_prompt = True
-                self._prompted = True
-                if not self._remote and sys.platform != "win32":
-                    with contextlib.suppress(OSError):
-                        self._group = os.tcgetpgrp(self._process.fd)
-                self._send_command()
-        pass_on(data[position:])
+            first = psutil.Process(self._process.pid)
+            children = first.children()
+            real = children[0] if len(children) == 1 and children[0].name() == first.name() else first
+            return real.children(recursive=True)
+        except psutil.Error:
+            return []

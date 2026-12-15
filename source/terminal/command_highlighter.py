@@ -303,6 +303,15 @@ class CommandHighlighter(MetaCommandHighlighter):
         self._process.finished.connect(self._on_process_finished)
         self._process.start(program, ["-i", "-c", terminal.shells.get_kind(program).listing])
 
+    def _on_process_finished(self):
+        output = bytes(self._process.readAllStandardOutput().data()).decode(errors="replace")
+        self._names = set(output.splitlines()) or None
+        # On Windows a program also runs by its name without .exe.
+        if sys.platform == "win32" and self._names:
+            self._names |= {name[:-4] for name in self._names if name.lower().endswith(".exe")}
+        self._text = None
+        self.rehighlight()
+
     def set_enabled(self, enabled: bool):
         if enabled != self._enabled:
             self._enabled = enabled
@@ -312,14 +321,6 @@ class CommandHighlighter(MetaCommandHighlighter):
         self.directory = Path(directory)
         self._text = None
         self.rehighlight()
-
-    def _get_command_style(self, word: str) -> str | None:
-        if "/" in word:
-            path = self.directory / os.path.expanduser(word)
-            return "arg0" if path.is_file() and os.access(path, os.X_OK) else "unknown-token"
-        if self._names is None:
-            return None
-        return "arg0" if word in self._names else "unknown-token"
 
     # Whether text, like the AI's answer, is a shell command rather than prose: none of its commands is unknown. Quotes
     # are stripped first, so the I'm of "I'm sorry" is checked too. A command that starts with an expansion, like
@@ -357,11 +358,10 @@ class CommandHighlighter(MetaCommandHighlighter):
             if start < end:
                 self.setFormat(start - first, end - start, STYLES[style])
 
-    def _on_process_finished(self):
-        output = bytes(self._process.readAllStandardOutput().data()).decode(errors="replace")
-        self._names = set(output.splitlines()) or None
-        # On Windows a program also runs by its name without .exe.
-        if sys.platform == "win32" and self._names:
-            self._names |= {name[:-4] for name in self._names if name.lower().endswith(".exe")}
-        self._text = None
-        self.rehighlight()
+    def _get_command_style(self, word: str) -> str | None:
+        if "/" in word:
+            path = self.directory / os.path.expanduser(word)
+            return "arg0" if path.is_file() and os.access(path, os.X_OK) else "unknown-token"
+        if self._names is None:
+            return None
+        return "arg0" if word in self._names else "unknown-token"

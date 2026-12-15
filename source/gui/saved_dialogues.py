@@ -126,15 +126,29 @@ class SavedDialogues(QObject):
                 continue
             self._names[path] = data["name"]
 
-    def _validate(self, data) -> bool:
-        return isinstance(data, dict) and isinstance(data.get("name"), str)
+    # Handles a button clicked in a list, given the button's name and its dialogue's target.
+    @PySide6.QtCore.Slot(str, str)
+    def act(self, name: str, target: str):
+        path = Path(QUrl(target).toLocalFile())
+        if name in ("pin", "unpin") and (data := self.load(path)) is not None:
+            if name == "pin":
+                self._pinned.add(path)
+            else:
+                self._pinned.discard(path)
+            # Pinning doesn't count as a change, so the file keeps its modified time and its place in the list.
+            changed = path.stat().st_mtime
+            self.__write(path, data)
+            os.utime(path, (changed, changed))
+            self.changed.emit()
+        elif name == "delete":
+            self.delete(path)
+            self.deleted_by_user.emit(target)
 
-    def _on_deleted(self, path: Path):
-        pass
-
-    # Deletes a dialogue left unchanged for KEEP_DAYS, as it's read, before any tab can be showing it.
-    def _delete_old(self, path: Path):
-        self.delete(path)
+    # The dialogues' paths: the pinned first, then the rest, each group with the last changed first.
+    @typing.final
+    @property
+    def paths(self) -> list[Path]:
+        return sorted(self._names, key=lambda path: path not in self._pinned)
 
     # Where a new dialogue is saved: in a folder of its own, named for when it started, plus a few random characters in
     # case two start in the same second.
@@ -173,12 +187,6 @@ class SavedDialogues(QObject):
     def is_pinned(self, path: Path) -> bool:
         return path in self._pinned
 
-    # The dialogues' paths: the pinned first, then the rest, each group with the last changed first.
-    @typing.final
-    @property
-    def paths(self) -> list[Path]:
-        return sorted(self._names, key=lambda path: path not in self._pinned)
-
     @typing.final
     def get_name(self, path: Path) -> str:
         return self._names[path]
@@ -198,23 +206,15 @@ class SavedDialogues(QObject):
             "item", name, icon, style, target=target, buttons=buttons, icon_button=unpin, **extra
         )
 
-    # Handles a button clicked in a list, given the button's name and its dialogue's target.
-    @PySide6.QtCore.Slot(str, str)
-    def act(self, name: str, target: str):
-        path = Path(QUrl(target).toLocalFile())
-        if name in ("pin", "unpin") and (data := self.load(path)) is not None:
-            if name == "pin":
-                self._pinned.add(path)
-            else:
-                self._pinned.discard(path)
-            # Pinning doesn't count as a change, so the file keeps its modified time and its place in the list.
-            changed = path.stat().st_mtime
-            self.__write(path, data)
-            os.utime(path, (changed, changed))
-            self.changed.emit()
-        elif name == "delete":
-            self.delete(path)
-            self.deleted_by_user.emit(target)
+    def _validate(self, data) -> bool:
+        return isinstance(data, dict) and isinstance(data.get("name"), str)
+
+    def _on_deleted(self, path: Path):
+        pass
+
+    # Deletes a dialogue left unchanged for KEEP_DAYS, as it's read, before any tab can be showing it.
+    def _delete_old(self, path: Path):
+        self.delete(path)
 
     def __write(self, path: Path, data: dict):
         path.parent.mkdir(parents=True, exist_ok=True)

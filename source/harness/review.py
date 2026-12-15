@@ -206,6 +206,14 @@ class Review(QObject):
         self._follower.start()
         return worktree
 
+    # Stops following and staging. The worktree stays in the session's folder until the session is deleted.
+    def close(self):
+        self._timer.stop()
+        self._follower.stop()
+        if paths := self._watcher.directories():
+            self._watcher.removePaths(paths)
+        self._folder = None
+
     # Stages in the repository what was staged in the worktree since last time, file by file, so what was staged
     # elsewhere stays. A file staged in the repository from outside since then is left for _follow, because the
     # repository's staging wins. If the index is busy, it tries again soon.
@@ -275,11 +283,3 @@ class Review(QObject):
             except OSError, ToolError:
                 continue
             self._held[inner] = (here, there, carried)
-
-    # Stops following and staging. The worktree stays in the session's folder until the session is deleted.
-    def close(self):
-        self._timer.stop()
-        self._follower.stop()
-        if paths := self._watcher.directories():
-            self._watcher.removePaths(paths)
-        self._folder = None

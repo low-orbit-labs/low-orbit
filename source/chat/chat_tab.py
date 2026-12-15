@@ -272,11 +272,6 @@ class ChatTab(QObject):
     def voice(self) -> bool:
         return self._voice
 
-    @property
-    def pinned(self) -> bool:
-        saved = self._path is not None and self._chats.is_pinned(self._path)
-        return not self._incognito and (self._pin or saved)
-
     # The icons on its tab: eye-closed while it's incognito, or Codicons' pinned while its chat is pinned.
     @PySide6.QtCore.Property(list, notify=badges_changed)
     def badges(self) -> list[dict]:
@@ -294,17 +289,6 @@ class ChatTab(QObject):
     def click(self, name: str):
         if name == "incognito":
             self.toggle_incognito()
-
-    # Turns incognito on, which only a tab with no chat can do, or off, which saves the chat it has.
-    def toggle_incognito(self):
-        if self._turns and not self._incognito:
-            return
-        # A chat rewound to nothing would be saved again to the same file, so the tab starts a new one.
-        if self._path is not None:
-            self._open_chat(None)
-        self._incognito = not self._incognito
-        self.incognito_changed.emit()
-        self._save()
 
     @PySide6.QtCore.Slot(QQuickTextDocument)
     def highlight(self, document: QQuickTextDocument):
@@ -353,6 +337,94 @@ class ChatTab(QObject):
             self._rewind(index - 1)
         elif name in ("fork", "read") and (error := self._fork(index) if name == "fork" else self._read_aloud(index)):
             self.show_notice(error)
+
+    def _on_llm_streamed(self, piece: str):
+        self._reply += piece
+        self._feed_speaker()
+        self._show_soon()
+
+    # An answer's tokens come just before it does.
+    def _on_llm_spent(self, count: int):
+        if self._replying is not None:
+            self._turns[self._replying].num_tokens += count
+
+    # Records a search at the place in the reply where it was made, so it shows there during the search and after.
+    def _on_llm_searched(self, query: str, finished: bool):
+        if self._replying is None:
+            return
+        web_searches = self._turns[self._replying].web_searches
+        if not finished:
+            web_searches.append(WebSearch(query, len(self._reply)))
+        elif web_searches and query:
+            web_searches[-1].query = query
+        self._searching = not finished
+        self._show_soon()
+
+    # Comes just before the end of a reply that stopped at its length limit, so the reply can show that.
+    def _on_llm_truncated(self):
+        if self._replying is not None:
+            self._turns[self._replying].truncated = True
+
+    def _on_compactor_finished(self):
+        self._divider_row = None
+        self._end_compacting("", 0)
+        self._save()
+        if self._queue:
+            self._ask_next()
+
+    def _on_compactor_failed(self, count: int, error: str):
+        self._end_compacting(f"Couldn't compact the chat: {error}", 1)
+        if self._queue:
+            self._ask_next()
+
+    def _on_namer_answered(self, title: str):
+        title = ai.llm.clean_title(title)
+        if title and self._turns and self._name is None:
+            self._name = title
+            self._save()
+
+    # A model picked in the tab, or an assistant's, is saved with the chat.
+    def _on_picked_backend_changed(self):
+        self._show_usage()
+        picked = (self._picked_backend.picked, self._picked_assistant_backend.picked)
+        if self._saved_picked_models is not None and picked != self._saved_picked_models:
+            self._saved_picked_models = picked
+            self._save()
+
+    def _on_deleted_by_user(self, target: str):
+        if self._path is not None and target == self.target.toString():
+            self._deleted = True
+            self._stop()
+            # Later, so the tab isn't closed while the click that deleted its chat is still being handled.
+            QTimer.singleShot(0, self.ended.emit)
+
+    @property
+    def pinned(self) -> bool:
+        saved = self._path is not None and self._chats.is_pinned(self._path)
+        return not self._incognito and (self._pin or saved)
+
+    # Where the chat's attachments may be: its own folder if it's saved, then the temporary one.
+    @property
+    def _folders(self) -> list[Path]:
+        saved = [self._path.parent] if self._path is not None else []
+        temporary = [Path(self._temporary.name)] if self._temporary is not None else []
+        return [*saved, *temporary]
+
+    # The last reply's Markdown, or "" if none has come.
+    @property
+    def last_output(self) -> str:
+        return next((turn.reply for turn in reversed(self._turns) if not turn.error), "")
+
+    # Turns incognito on, which only a tab with no chat can do, or off, which saves the chat it has.
+    def toggle_incognito(self):
+        if self._turns and not self._incognito:
+            return
+        # A chat rewound to nothing would be saved again to the same file, so the tab starts a new one.
+        if self._path is not None:
+            self._open_chat(None)
+        self._incognito = not self._incognito
+        self.incognito_changed.emit()
+        self._save()
 
     # Runs a chat meta-command, which acts at the chat's end like its last reply's buttons. Returns whether it could.
     def run_command(self, name: str, argument: str) -> bool:
@@ -441,6 +513,15 @@ class ChatTab(QObject):
     def show_notice(self, text: str):
         self._append_block("", gui.response_blocks.format_notice(text), 1)
 
+    def rename(self, name: str):
+        self._name = name
+        self._save()
+
+    def close(self):
+        self._stop()
+        if self._temporary is not None:
+            self._temporary.cleanup()
+
     # Adds a block that isn't a turn's, like a notice, or a message waiting to be sent, with its attachments.
     def _append_block(
         self,
@@ -472,33 +553,12 @@ class ChatTab(QObject):
             self._temporary = TemporaryDirectory(prefix="low-orbit-")
         return Path(self._temporary.name)
 
-    # Where the chat's attachments may be: its own folder if it's saved, then the temporary one.
-    @property
-    def _folders(self) -> list[Path]:
-        saved = [self._path.parent] if self._path is not None else []
-        temporary = [Path(self._temporary.name)] if self._temporary is not None else []
-        return [*saved, *temporary]
-
     # Puts attachments back for the next message. Their files are copied to the temporary folder, so they outlast
     # those in the chat's folder being deleted.
     def _take_back(self, attachments: list[Attachment]):
         if self._path is not None and attachments:
             gui.saved_dialogues.copy_attachments(self._path.parent, self._get_temporary_folder(), attachments)
         self._pending.put_back(attachments)
-
-    # The last reply's Markdown, or "" if none has come.
-    @property
-    def last_output(self) -> str:
-        return next((turn.reply for turn in reversed(self._turns) if not turn.error), "")
-
-    def rename(self, name: str):
-        self._name = name
-        self._save()
-
-    def close(self):
-        self._stop()
-        if self._temporary is not None:
-            self._temporary.cleanup()
 
     # Shows the chat saved at path, or a new one if there's none or it can't be read.
     def _open_chat(self, path: Path | None):
@@ -602,11 +662,6 @@ class ChatTab(QObject):
                 messages += [build_user_message(asked), {"role": "assistant", "content": asked.reply}]
         self._llm.ask([*messages, build_user_message(turn)], instructions, self._search_is_allowed)
 
-    def _on_llm_streamed(self, piece: str):
-        self._reply += piece
-        self._feed_speaker()
-        self._show_soon()
-
     # Shows the coming reply now, or soon if it was just shown.
     def _show_soon(self):
         if self._show_timer.isActive():
@@ -627,28 +682,6 @@ class ChatTab(QObject):
             self._unshown = False
             # Converting takes longer as the reply grows, so the next showing waits five times as long as this one took.
             self._show_timer.start(max(50, round((time.perf_counter() - start) * 5000)))
-
-    # An answer's tokens come just before it does.
-    def _on_llm_spent(self, count: int):
-        if self._replying is not None:
-            self._turns[self._replying].num_tokens += count
-
-    # Records a search at the place in the reply where it was made, so it shows there during the search and after.
-    def _on_llm_searched(self, query: str, finished: bool):
-        if self._replying is None:
-            return
-        web_searches = self._turns[self._replying].web_searches
-        if not finished:
-            web_searches.append(WebSearch(query, len(self._reply)))
-        elif web_searches and query:
-            web_searches[-1].query = query
-        self._searching = not finished
-        self._show_soon()
-
-    # Comes just before the end of a reply that stopped at its length limit, so the reply can show that.
-    def _on_llm_truncated(self):
-        if self._replying is not None:
-            self._turns[self._replying].truncated = True
 
     def _make_note(self, turn: Turn) -> str:
         return gui.status.format_count(turn.num_tokens) if turn.num_tokens else ""
@@ -752,18 +785,6 @@ class ChatTab(QObject):
         self._compactor.start(len(self._turns), parts)
         self.busy_changed.emit()
 
-    def _on_compactor_finished(self):
-        self._divider_row = None
-        self._end_compacting("", 0)
-        self._save()
-        if self._queue:
-            self._ask_next()
-
-    def _on_compactor_failed(self, count: int, error: str):
-        self._end_compacting(f"Couldn't compact the chat: {error}", 1)
-        if self._queue:
-            self._ask_next()
-
     # Shows how compacting ended. The block of the /compact that asked becomes the divider, or shows why it failed.
     # Compacting that started by itself shows only a failure, since the waiting message shows the divider.
     def _end_compacting(self, text: str, status: int):
@@ -793,20 +814,6 @@ class ChatTab(QObject):
     # The first turn after the summary shows the divider, unless a /compact's block shows it already.
     def _get_divider(self, index: int) -> str:
         return DIVIDER if 0 < index == self._compactor.covered and self._divider_row is None else ""
-
-    def _on_namer_answered(self, title: str):
-        title = ai.llm.clean_title(title)
-        if title and self._turns and self._name is None:
-            self._name = title
-            self._save()
-
-    # A model picked in the tab, or an assistant's, is saved with the chat.
-    def _on_picked_backend_changed(self):
-        self._show_usage()
-        picked = (self._picked_backend.picked, self._picked_assistant_backend.picked)
-        if self._saved_picked_models is not None and picked != self._saved_picked_models:
-            self._saved_picked_models = picked
-            self._save()
 
     # Puts messages back in the input, like those that were waiting, to send again or change.
     def _refill_input(self, messages: list[str]):
@@ -905,13 +912,6 @@ class ChatTab(QObject):
             self._chats.save_chat(self._path, built, pin)
         except OSError as error:
             self.show_notice(f"Couldn't save the chat: {error.strerror}")
-
-    def _on_deleted_by_user(self, target: str):
-        if self._path is not None and target == self.target.toString():
-            self._deleted = True
-            self._stop()
-            # Later, so the tab isn't closed while the click that deleted its chat is still being handled.
-            QTimer.singleShot(0, self.ended.emit)
 
     def _build_buttons(self, index: int) -> list[dict]:
         if index == self._replying:
