@@ -1,9 +1,11 @@
+from types import SimpleNamespace
+from shell.shell import Shell
+from terminal.command_completer import CommandCompleter
+
 import shutil
-import types
 
 import pytest
 
-import shell.shell
 import terminal.command_completer
 
 SHELLS = [
@@ -40,7 +42,7 @@ def run(qtbot, running, command):
 
 @pytest.mark.parametrize("name", SHELLS)
 def test_commands_are_marked_with_their_status_and_folder(qtbot, home, name):
-    running = shell.shell.Shell(home, program=shutil.which(name))
+    running = Shell(home, program=shutil.which(name))
     folders = []
     running.moved.connect(folders.append)
     try:
@@ -55,7 +57,7 @@ def test_commands_are_marked_with_their_status_and_folder(qtbot, home, name):
 
 @pytest.mark.parametrize("name", SHELLS)
 def test_a_killed_command_stops_its_line(qtbot, home, name):
-    running = shell.shell.Shell(home, program=shutil.which(name))
+    running = Shell(home, program=shutil.which(name))
     output = []
     running.output.connect(output.append)
     try:
@@ -82,7 +84,7 @@ def test_a_killed_command_stops_its_line(qtbot, home, name):
     ],
 )
 def test_tab_completes_files(qtbot, home, name, typed, completed):
-    completer = terminal.command_completer.CommandCompleter(home / "project", shutil.which(name), None)
+    completer = CommandCompleter(home / "project", shutil.which(name), None)
     try:
         completer.on_input_changed(typed, len(typed))
         with qtbot.waitSignal(completer.replace, timeout=10000) as replaced:
@@ -95,8 +97,8 @@ def test_tab_completes_files(qtbot, home, name, typed, completed):
 # On Windows the completer asks bash over a connection. That works anywhere, so the test fakes the platform.
 @pytest.mark.skipif(not shutil.which("bash"), reason="bash isn't installed")
 def test_bash_completes_over_a_connection(qtbot, home, monkeypatch):
-    monkeypatch.setattr(terminal.command_completer, "sys", types.SimpleNamespace(platform="win32"))
-    completer = terminal.command_completer.CommandCompleter(home / "project", shutil.which("bash"), None)
+    monkeypatch.setattr(terminal.command_completer, "sys", SimpleNamespace(platform="win32"))
+    completer = CommandCompleter(home / "project", shutil.which("bash"), None)
     try:
         completer.on_input_changed("ls sr", 5)
         with qtbot.waitSignal(completer.replace, timeout=10000) as replaced:
@@ -112,7 +114,7 @@ def test_bash_completes_over_a_connection(qtbot, home, monkeypatch):
 
 @pytest.mark.parametrize("name", SHELLS)
 def test_tab_lists_the_options_and_picks_one(qtbot, home, name):
-    completer = terminal.command_completer.CommandCompleter(home / "project", shutil.which(name), None)
+    completer = CommandCompleter(home / "project", shutil.which(name), None)
     try:
         completer.on_input_changed("ls src/fo", 9)
         with qtbot.waitSignal(completer.options_changed, timeout=10000):
@@ -127,7 +129,7 @@ def test_tab_lists_the_options_and_picks_one(qtbot, home, name):
 
 @pytest.mark.parametrize("name", ["zsh", *SHELLS])
 def test_comments_are_ignored_and_a_command_of_only_them_ends(qtbot, home, name):
-    running = shell.shell.Shell(home, program=shutil.which(name))
+    running = Shell(home, program=shutil.which(name))
     try:
         output, status = run(qtbot, running, "echo one # two")
         assert output.replace("\r", "").splitlines()[-1] == "one" and status == 0

@@ -1,17 +1,20 @@
+from PySide6.QtCore import QObject, QTimer
+from PySide6.QtGui import QGuiApplication, QSyntaxHighlighter, QTextCharFormat
+from gui.fonts import Fonts
+from gui.sounds import Sounds
+from gui.tabs import Tabs
+from gui.theme import Theme
+
 import os
 import re
+import typing
 
 import PySide6.QtCore
-import PySide6.QtGui
 
 import gui.fonts
-import gui.sounds
-import gui.tabs
-import gui.theme
 
-# Each meta-command as (usage, what it does), in the order they're listed. An app adds its own when it starts.
+# Each meta-command as (usage, what it does). An app adds its own when it starts. They're listed by name.
 COMMANDS = {
-    "clear": ("/clear", "Clear the tab"),
     "close": ("/close", "Close the tab"),
     "rename": ("/rename <name>", "Rename the tab"),
     "copy": ("/copy", "Copy the last output"),
@@ -38,18 +41,29 @@ def find_command_name(text: str) -> tuple[tuple[int, int], str] | None:
     return match.span(1), match.group(2)
 
 
-# Meta-commands work the same in every app's tabs. They act through the tab's session, which provides clear,
-# last_output, rename, kill, choice, popup, run_command and history.
-class MetaCommands(PySide6.QtCore.QObject):
-    def __init__(self, tabs: gui.tabs.Tabs, sounds: gui.sounds.Sounds, parent: PySide6.QtCore.QObject | None = None):
+# Raised by a session's run_command when it can't do a meta-command, to say why, like "No changes". The command still
+# goes through, and a popup shows the reason. Returning False instead fails it without one, and it stays in the input
+# to fix.
+class MetaCommandError(Exception):
+    pass
+
+
+# Meta-commands work the same in every app's tabs. They act through the tab's session, which provides last_output,
+# rename, kill, picked_backend, popup, run_command and history.
+class MetaCommands(QObject):
+    # A session said why it couldn't do a meta-command: the session and the reason, which its tab shows in a popup.
+    refused = PySide6.QtCore.Signal(QObject, str)
+
+    def __init__(self, tabs: Tabs, sounds: Sounds, parent: QObject | None = None):
         super().__init__(parent)
         self._tabs = tabs
         self._sounds = sounds
 
     # Runs text if it's a meta-command, which prints nothing and only acts. Returns "done", or "other" if text isn't
     # one. Returns "failed" if it couldn't be done, like /rename with no name, or if the app has no such meta-command,
-    # like /voice outside the chat. The tab keeps failed text in the input to fix.
-    @PySide6.QtCore.Slot(PySide6.QtCore.QObject, str, result=str)
+    # like /voice outside the chat. The tab keeps failed text in the input to fix. Returns "refused" if its session
+    # said why it couldn't be done, which refused carries.
+    @PySide6.QtCore.Slot(QObject, str, result=str)
     def run(self, session, text: str) -> str:
         text = text.strip()
         if find_name_span(text) is None:
@@ -57,9 +71,10 @@ class MetaCommands(PySide6.QtCore.QObject):
         session.history.add(text)
         return self._run(session, text)
 
-    # Runs the meta-command bound to a key, as if typed but kept out of the history. A failure does nothing. One that
-    # needs an argument, like /rename, isn't run: its text is returned for the user to finish in the input box.
-    @PySide6.QtCore.Slot(PySide6.QtCore.QObject, str, result=str)
+    # Runs the meta-command bound to a key, as if typed but kept out of the history. A failure does nothing, unless its
+    # session says why. One that needs an argument, like /rename, isn't run: its text is returned for the user to
+    # finish in the input box.
+    @PySide6.QtCore.Slot(QObject, str, result=str)
     def press(self, session, name: str) -> str:
         if "<" in COMMANDS[name][0]:
             return f"/{name} "
@@ -67,27 +82,33 @@ class MetaCommands(PySide6.QtCore.QObject):
         return ""
 
     def _run(self, session, text: str) -> str:
+        def refuse(reason: str) -> str:
+            self.refused.emit(session, reason)
+            return "refused"
+
         name, *arguments = text[1:].split()
-        if name == "clear":
-            session.clear()
-        elif name == "close":
+        if name == "close":
             self._sounds.play("closed")
             # Later, so the tab isn't removed while the key that submitted this is still being handled.
-            PySide6.QtCore.QTimer.singleShot(0, lambda: self._tabs.close(self._tabs.sessions.index(session)))
+            QTimer.singleShot(0, lambda: self._tabs.close(self._tabs.sessions.index(session)))
         elif name == "rename" and arguments:
             session.rename(" ".join(arguments))
-        elif name == "copy" and (output := session.last_output):
-            PySide6.QtGui.QGuiApplication.clipboard().setText(output)
+        elif name == "rename":
+            return "failed"
+        elif name == "copy":
+            if not (output := session.last_output):
+                return refuse("There's nothing to copy yet.")
+            QGuiApplication.clipboard().setText(output)
         elif name == "stop":
             if not session.kill():
-                return "failed"
+                return refuse("Nothing is running.")
         elif name == "model" and arguments:
-            if not session.choice.pick_model(" ".join(arguments)):
+            if not session.picked_backend.pick_model(" ".join(arguments)):
                 return "failed"
         elif name == "effort" and arguments:
-            if arguments[0] not in session.choice.efforts:
+            if arguments[0] not in session.picked_backend.efforts:
                 return "failed"
-            session.choice.set_effort(arguments[0])
+            session.picked_backend.set_effort(arguments[0])
         # With no argument, both open the status bar's model picker, which has the efforts too.
         elif name in ("model", "effort"):
             session.popup.emit("model", "")
@@ -97,35 +118,41 @@ class MetaCommands(PySide6.QtCore.QObject):
             self._sounds.play("done")
         # Anything else is the app's own, like the chat's /retry. The session runs it with the text after the name and
         # returns whether it could.
-        elif name in ("rename", "copy") or not session.run_command(name, text[1 + len(name) :].strip()):
-            return "failed"
+        else:
+            try:
+                if not session.run_command(name, text[1 + len(name) :].strip()):
+                    return "failed"
+            except MetaCommandError as error:
+                return refuse(str(error))
         return "done"
 
 
 # Colors a meta-command's name green in the input. A name no meta-command has turns red once none starts with it, so
 # not while one is still being typed. A subclass colors any other input in highlight_input, which gets the line's text
 # and the whole input's.
-class MetaCommandHighlighter(PySide6.QtGui.QSyntaxHighlighter):
+class MetaCommandHighlighter(QSyntaxHighlighter):
     # Pass fonts for an input box in the prose font, so meta-commands and code show in the code font.
     def __init__(
         self,
-        theme: gui.theme.Theme,
-        parent: PySide6.QtCore.QObject | None = None,
-        fonts: gui.fonts.Fonts | None = None,
+        theme: Theme,
+        parent: QObject | None = None,
+        fonts: Fonts | None = None,
     ):
         super().__init__(parent)
         self._theme = theme
-        self._fonts = fonts
+        self.__fonts = fonts
         theme.changed.connect(self.rehighlight)
         if fonts is not None:
             fonts.changed.connect(self.rehighlight)
 
     # The format for code: the code font, or no change without fonts.
-    def make_code_format(self) -> PySide6.QtGui.QTextCharFormat:
-        if self._fonts is None:
-            return PySide6.QtGui.QTextCharFormat()
-        return gui.fonts.make_char_format(self._fonts.code)
+    @typing.final
+    def make_code_format(self) -> QTextCharFormat:
+        if self.__fonts is None:
+            return QTextCharFormat()
+        return gui.fonts.make_char_format(self.__fonts.code)
 
+    @typing.final
     def highlightBlock(self, text: str):
         document = self.document().toPlainText()
         span = find_name_span(document)
@@ -152,13 +179,13 @@ class MetaCommandHighlighter(PySide6.QtGui.QSyntaxHighlighter):
 
 # Completes meta-commands on Tab, and shows a single match as ghost text. Everything else, even a meta-command's
 # arguments, is left to the session's own completion.
-class MetaCommandCompletion(PySide6.QtCore.QObject):
+class MetaCommandCompletion(QObject):
     ghost_changed = PySide6.QtCore.Signal()
     options_changed = PySide6.QtCore.Signal()
     # Asks the input box to show this text, with its cursor at this position.
     replace = PySide6.QtCore.Signal(str, int)
 
-    def __init__(self, parent: PySide6.QtCore.QObject | None = None):
+    def __init__(self, parent: QObject | None = None):
         super().__init__(parent)
         self._session = None
         # The input box's text and cursor.
@@ -184,7 +211,7 @@ class MetaCommandCompletion(PySide6.QtCore.QObject):
         self.ghost_changed.emit()
         self.options_changed.emit()
 
-    session = PySide6.QtCore.Property(PySide6.QtCore.QObject, _get_session, _set_session)
+    session = PySide6.QtCore.Property(QObject, _get_session, _set_session)
 
     @PySide6.QtCore.Property(str, notify=ghost_changed)
     def ghost(self) -> str:
@@ -251,7 +278,7 @@ class MetaCommandCompletion(PySide6.QtCore.QObject):
     def _find_matches(self) -> tuple[int, list[str]] | None:
         typing = re.fullmatch(r"\s*/(\S*)", self._text)
         if typing and self._cursor == len(self._text):
-            names = [name for name in COMMANDS if name.startswith(typing.group(1))]
+            names = sorted(name for name in COMMANDS if name.startswith(typing.group(1)))
             if names:
                 return typing.start(1), names
         return None

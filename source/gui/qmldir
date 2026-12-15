@@ -16,6 +16,7 @@ SpeechPicker SpeechPicker.qml
 PopupBox PopupBox.qml
 StatusPopup StatusPopup.qml
 CenteredPopup CenteredPopup.qml
+ErrorReasonPopup ErrorReasonPopup.qml
 RowList RowList.qml
 FindBar FindBar.qml
 StartButton StartButton.qml

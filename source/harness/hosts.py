@@ -1,4 +1,6 @@
-import threading
+from threading import Thread
+from PySide6.QtCore import QObject
+from shell.ssh import SshHost
 
 import PySide6.QtCore
 
@@ -9,19 +11,19 @@ import shell.ssh
 # Opens a folder on another machine for the start page. It lists the machines already logged in to, and logs in on a
 # background thread so the page can show that it's connecting. After the login, opened carries the folder as a tab's
 # target.
-class Hosts(PySide6.QtCore.QObject):
+class Hosts(QObject):
     changed = PySide6.QtCore.Signal()
     opened = PySide6.QtCore.Signal(str)
     # Emitted from a login's thread when it ends: the attempt's number, its target or "", and why it failed or "".
     _ended = PySide6.QtCore.Signal(int, str, str)
 
-    def __init__(self, parent: PySide6.QtCore.QObject | None = None):
+    def __init__(self, parent: QObject | None = None):
         super().__init__(parent)
         self._connecting = False
         self._problem = ""
         # The latest login's number. A login that was cancelled or followed by another is ignored when it ends.
         self._attempt = 0
-        self._ended.connect(self._end)
+        self._ended.connect(self._on_ended)
 
     @PySide6.QtCore.Property(bool, notify=changed)
     def connecting(self) -> bool:
@@ -70,12 +72,12 @@ class Hosts(PySide6.QtCore.QObject):
 
         def log_in():
             try:
-                real = shell.ssh.SshHost(arguments).connect(folder.strip() or "~", password)
+                real = SshHost(arguments).connect(folder.strip() or "~", password)
                 self._ended.emit(attempt, shell.ssh.make_target(arguments, real), "")
             except OSError as error:
                 self._ended.emit(attempt, "", str(error))
 
-        threading.Thread(target=log_in, daemon=True).start()
+        Thread(target=log_in, daemon=True).start()
         return True
 
     @PySide6.QtCore.Slot()
@@ -87,7 +89,7 @@ class Hosts(PySide6.QtCore.QObject):
     def forget_problem(self):
         self._show(self._connecting, "")
 
-    def _end(self, attempt: int, target: str, problem: str):
+    def _on_ended(self, attempt: int, target: str, problem: str):
         if attempt != self._attempt:
             return
         self._show(False, problem)

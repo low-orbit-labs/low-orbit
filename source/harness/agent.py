@@ -1,12 +1,14 @@
-import PySide6.QtCore
+from PySide6.QtCore import QObject
+from ai.backends.exchange import ModelReply
+from ai.llm import LLM
+from ai.picked_backend import PickedBackend
 
-import ai.backend_choice
-import ai.llm
+import PySide6.QtCore
 
 
 # A model in a tool loop: it answers, and while an answer calls tools, it's given their results and asked again. Its
 # owner runs the tools when called is emitted, and passes their results to give.
-class Agent(PySide6.QtCore.QObject):
+class Agent(QObject):
     streamed = PySide6.QtCore.Signal(str)
     # Each answer's text. It's emitted before called.
     answered = PySide6.QtCore.Signal(str)
@@ -21,17 +23,20 @@ class Agent(PySide6.QtCore.QObject):
 
     # Tools are those it may call, as answer in ai.backends.router takes them.
     def __init__(
-        self, choice: ai.backend_choice.BackendChoice, tools: list[dict], parent: PySide6.QtCore.QObject | None = None
+        self,
+        picked_backend: PickedBackend,
+        tools: list[dict],
+        parent: QObject | None = None,
     ):
         super().__init__(parent)
-        self._llm = ai.llm.LLM(choice, "", self, cache=True)
+        self._llm = LLM(picked_backend, "", self, cache=True)
         self._tools = list(tools)
         self._messages = []
         self._instructions = ""
         self._search_is_allowed = False
         self._llm.streamed.connect(self.streamed)
         self._llm.answered.connect(self.answered)
-        self._llm.replied.connect(self._take)
+        self._llm.replied.connect(self._on_llm_replied)
         self._llm.failed.connect(self.failed)
         self._llm.searched.connect(self.searched)
         self._llm.truncated.connect(self.truncated)
@@ -63,10 +68,10 @@ class Agent(PySide6.QtCore.QObject):
     def _ask(self):
         self._llm.ask(self._messages, self._instructions, self._search_is_allowed, self._tools)
 
-    def _take(self, reply: dict):
-        message = {"role": "assistant", "content": reply["content"], "calls": reply["calls"], "native": reply["native"]}
+    def _on_llm_replied(self, reply: ModelReply):
+        message = {"role": "assistant", "content": reply.content, "calls": reply.calls, "native": reply.native}
         self._messages.append(message)
-        if reply["calls"]:
-            self.called.emit(reply["calls"])
+        if reply.calls:
+            self.called.emit(reply.calls)
         else:
             self.finished.emit()

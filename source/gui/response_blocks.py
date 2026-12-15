@@ -1,7 +1,7 @@
-import collections.abc
-import html
+from collections.abc import Iterable
+from PySide6.QtCore import QAbstractListModel, QModelIndex, QObject, QPersistentModelIndex, Qt
 
-import PySide6.QtCore
+import html
 
 
 def format_duration(seconds: float) -> str:
@@ -22,10 +22,10 @@ def format_notice(text: str) -> str:
     return f'<div style="white-space: pre-wrap">{lines}</div>'
 
 
-class ResponseBlocks(PySide6.QtCore.QAbstractListModel):
-    FIRST_ROLE = int(PySide6.QtCore.Qt.ItemDataRole.UserRole)
+class ResponseBlocks(QAbstractListModel):
+    FIRST_ROLE = int(Qt.ItemDataRole.UserRole)
 
-    def __init__(self, fields: tuple[str, ...], parent: PySide6.QtCore.QObject | None = None):
+    def __init__(self, fields: tuple[str, ...], parent: QObject | None = None):
         super().__init__(parent)
         self._fields = fields
         self._content = []
@@ -33,13 +33,13 @@ class ResponseBlocks(PySide6.QtCore.QAbstractListModel):
     def roleNames(self):
         return {self.FIRST_ROLE + i: field.encode() for i, field in enumerate(self._fields)}
 
-    def rowCount(self, parent: PySide6.QtCore.QModelIndex | PySide6.QtCore.QPersistentModelIndex | None = None) -> int:
+    def rowCount(self, parent: QModelIndex | QPersistentModelIndex | None = None) -> int:
         return len(self._content)
 
     def data(
         self,
-        index: PySide6.QtCore.QModelIndex | PySide6.QtCore.QPersistentModelIndex,
-        role: int = PySide6.QtCore.Qt.ItemDataRole.DisplayRole,
+        index: QModelIndex | QPersistentModelIndex,
+        role: int = Qt.ItemDataRole.DisplayRole,
     ):
         field = self.roleNames().get(role)
         if field is None:
@@ -48,13 +48,13 @@ class ResponseBlocks(PySide6.QtCore.QAbstractListModel):
 
     def append(self, block: dict):
         row = len(self._content)
-        self.beginInsertRows(PySide6.QtCore.QModelIndex(), row, row)
+        self.beginInsertRows(QModelIndex(), row, row)
         self._content.append(block)
         self.endInsertRows()
 
     # Adds a block before the one at row, like a reply above the messages still waiting to be sent.
     def insert(self, row: int, block: dict):
-        self.beginInsertRows(PySide6.QtCore.QModelIndex(), row, row)
+        self.beginInsertRows(QModelIndex(), row, row)
         self._content.insert(row, block)
         self.endInsertRows()
 
@@ -62,7 +62,7 @@ class ResponseBlocks(PySide6.QtCore.QAbstractListModel):
     def move(self, row: int, destination: int):
         if destination in (row, row + 1):
             return
-        self.beginMoveRows(PySide6.QtCore.QModelIndex(), row, row, PySide6.QtCore.QModelIndex(), destination)
+        self.beginMoveRows(QModelIndex(), row, row, QModelIndex(), destination)
         self._content.insert(destination - (destination > row), self._content.pop(row))
         self.endMoveRows()
 
@@ -70,7 +70,7 @@ class ResponseBlocks(PySide6.QtCore.QAbstractListModel):
         return self._content[row][field]
 
     # Removes every block but those at rows, which keep their order.
-    def keep(self, rows: collections.abc.Iterable[int]):
+    def keep(self, rows: Iterable[int]):
         self.beginResetModel()
         self._content = [self._content[row] for row in rows]
         self.endResetModel()

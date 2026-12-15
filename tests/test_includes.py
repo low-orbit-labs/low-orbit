@@ -1,12 +1,16 @@
-import base64
+from PySide6.QtCore import QObject
+from PySide6.QtGui import QColor, QTextDocument
+from harness.includes import IncludeCompleter, IncludeHighlighter
+from harness.sandbox import SandboxPolicy
+from harness.workspace_files import WorkspaceFiles
+
+import functools
 
 import PySide6.QtCore
-import PySide6.QtGui
 import pytest
 
+import gui.saved_dialogues
 import harness.includes
-import harness.sandbox
-import harness.workspace_files
 
 
 @pytest.fixture
@@ -17,7 +21,7 @@ def files(tmp_path):
     (workspace / "notes file.md").write_text("Notes.")
     (workspace / ".ssh").mkdir()
     (workspace / ".ssh" / "key").write_text("secret")
-    policy = harness.sandbox.SandboxPolicy(
+    policy = SandboxPolicy(
         workspace=workspace,
         home=workspace,
         system=[],
@@ -27,28 +31,36 @@ def files(tmp_path):
         protected=[],
         unset=[],
     )
-    return harness.workspace_files.WorkspaceFiles(policy)
+    return WorkspaceFiles(policy)
 
 
-def test_collect_reads_files_and_folders(files):
-    included, problems = harness.includes.collect_included(files, "See @[src/main.py], @[src] and @[notes file.md].")
+def test_collect_reads_files_and_folders(files, tmp_path):
+    keep = functools.partial(gui.saved_dialogues.keep_attachment, tmp_path)
+    text = "See @[src/main.py], @[src] and @[notes file.md]."
+    included, problems = harness.includes.collect_included(files, text, keep)
     assert problems == []
-    assert [(item.name, item.type) for item in included] == [
+    assert [(item.name, item.mime_type) for item in included] == [
         ("src/main.py", "text/plain"),
         ("src/", "text/plain"),
         ("notes file.md", "text/plain"),
     ]
-    assert base64.b64decode(included[1].data) == b"src/main.py"
+    assert gui.saved_dialogues.read_files([tmp_path], [included[1]])[0]["data"] == b"src/main.py"
 
 
 def test_collect_says_why_it_cant(files):
-    included, problems = harness.includes.collect_included(files, "@[missing.txt] @[.ssh/key] @[../outside]")
+    included, problems = harness.includes.collect_included(files, "@[missing.txt] @[.ssh/key] @[../outside]", None)
     assert included == []
     assert len(problems) == 3 and "secrets" in problems[1]
 
 
+def test_collect_keeps_the_name_of_what_it_cant_send(files):
+    (files.policy.workspace / "attached.bin").write_bytes(b"\0\1")
+    _, problems = harness.includes.collect_included(files, "@[attached.bin]", None)
+    assert problems == ["attached.bin isn't a text file, an image or a PDF."]
+
+
 def complete(files, typed):
-    completer = harness.includes.IncludeCompleter(files)
+    completer = IncludeCompleter(files)
     replaced = []
     completer.replace.connect(lambda text, cursor: replaced.append(text))
     completer.on_input_changed(typed, len(typed))
@@ -78,14 +90,14 @@ def test_an_email_isnt_completed(files):
 
 
 def test_includes_are_colored(qtbot, files):
-    class Theme(PySide6.QtCore.QObject):
+    class Theme(QObject):
         changed = PySide6.QtCore.Signal()
 
         def get_color(self, name):
-            return PySide6.QtGui.QColor({"green": "#00ff00", "red": "#ff0000"}.get(name, "#808080"))
+            return QColor({"green": "#00ff00", "red": "#ff0000"}.get(name, "#808080"))
 
-    document = PySide6.QtGui.QTextDocument("Read @[src/main.py] and @[nope]")
-    highlighter = harness.includes.IncludeHighlighter(Theme(), files)
+    document = QTextDocument("Read @[src/main.py] and @[nope]")
+    highlighter = IncludeHighlighter(Theme(), files)
     highlighter.setDocument(document)
     highlighter.rehighlight()
     colors = {

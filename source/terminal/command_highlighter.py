@@ -1,24 +1,25 @@
-import collections.abc
+from collections.abc import Callable
+from pathlib import Path
+from typing import Final
+from PySide6.QtCore import QObject, QProcess
+from PySide6.QtGui import QColor, QFont, QTextCharFormat
+from gui.meta_commands import MetaCommandHighlighter
+from gui.theme import Theme
+
 import itertools
 import os
-import pathlib
 import re
 import sys
 
-import PySide6.QtCore
-import PySide6.QtGui
-
-import gui.meta_commands
-import gui.theme
 import terminal.shells
 
 
-def _make_style(color: str | None = None, bold: bool = False, underline: bool = False) -> PySide6.QtGui.QTextCharFormat:
-    style = PySide6.QtGui.QTextCharFormat()
+def _make_style(color: str | None = None, bold: bool = False, underline: bool = False) -> QTextCharFormat:
+    style = QTextCharFormat()
     if color:
-        style.setForeground(PySide6.QtGui.QColor(color))
+        style.setForeground(QColor(color))
     if bold:
-        style.setFontWeight(PySide6.QtGui.QFont.Weight.Bold)
+        style.setFontWeight(QFont.Weight.Bold)
     if underline:
         style.setFontUnderline(True)
     return style
@@ -55,8 +56,8 @@ HISTORY = re.compile(r"!(?:[!$^*]|-?\d+)")
 
 def find_spans(
     text: str,
-    command_style: collections.abc.Callable[[str, bool], str | None],
-    is_path: collections.abc.Callable[[str], bool],
+    command_style: Callable[[str, bool], str | None],
+    is_path: Callable[[str], bool],
     fish: bool,
 ) -> list[tuple[int, int, str]]:
     scanner = _Scanner(text, command_style, is_path, fish)
@@ -68,14 +69,14 @@ class _Scanner:
     def __init__(
         self,
         text: str,
-        command_style: collections.abc.Callable[[str, bool], str | None],
-        is_path: collections.abc.Callable[[str], bool],
+        command_style: Callable[[str, bool], str | None],
+        is_path: Callable[[str], bool],
         fish: bool,
     ):
         self.text = text
-        self.command_style = command_style
-        self.is_path = is_path
-        self.fish = fish
+        self.command_style: Final = command_style
+        self.is_path: Final = is_path
+        self.fish: Final = fish
         self.spans = []
 
     def add(self, start: int, end: int, style: str):
@@ -287,19 +288,19 @@ class _Scanner:
         return i
 
 
-class CommandHighlighter(gui.meta_commands.MetaCommandHighlighter):
-    def __init__(self, directory: pathlib.Path, theme: gui.theme.Theme, program: str, parent: PySide6.QtCore.QObject):
+class CommandHighlighter(MetaCommandHighlighter):
+    def __init__(self, directory: Path, theme: Theme, program: str, parent: QObject):
         super().__init__(theme, parent)
         self._enabled = True
         # The shell's working directory, for telling which words are files.
-        self.directory = pathlib.Path(directory)
+        self.directory = Path(directory)
         self._names = None  # Of the shell's aliases, functions, builtins and commands, once it has listed them.
         self._fish = terminal.shells.get_kind(program).fish
         self._text = None
         self._spans = []
-        self._process = PySide6.QtCore.QProcess(self)
-        self._process.setStandardInputFile(PySide6.QtCore.QProcess.nullDevice())
-        self._process.finished.connect(self._load_names)
+        self._process = QProcess(self)
+        self._process.setStandardInputFile(QProcess.nullDevice())
+        self._process.finished.connect(self._on_process_finished)
         self._process.start(program, ["-i", "-c", terminal.shells.get_kind(program).listing])
 
     def set_enabled(self, enabled: bool):
@@ -308,7 +309,7 @@ class CommandHighlighter(gui.meta_commands.MetaCommandHighlighter):
             self.rehighlight()
 
     def move(self, directory: str):
-        self.directory = pathlib.Path(directory)
+        self.directory = Path(directory)
         self._text = None
         self.rehighlight()
 
@@ -356,7 +357,7 @@ class CommandHighlighter(gui.meta_commands.MetaCommandHighlighter):
             if start < end:
                 self.setFormat(start - first, end - start, STYLES[style])
 
-    def _load_names(self):
+    def _on_process_finished(self):
         output = bytes(self._process.readAllStandardOutput().data()).decode(errors="replace")
         self._names = set(output.splitlines()) or None
         # On Windows a program also runs by its name without .exe.

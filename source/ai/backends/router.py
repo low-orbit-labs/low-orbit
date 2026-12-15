@@ -1,18 +1,17 @@
-import collections.abc
+from collections.abc import Callable
+from httpx2 import TransportError
+from ai.backends.exchange import AIError, ModelReply, ModelRequest
 
 import anthropic
 import google.genai.errors
-import httpx2
 import openai
 
 import ai.backends.anthropic
 import ai.backends.completions
-import ai.backends.exchange
 import ai.backends.gemini
 import ai.backends.openaispeech
 import ai.backends.responses
 import ai.backends.xai
-import ai.llm
 
 PROVIDERS = {"anthropic": "Anthropic", "openai": "OpenAI", "gemini": "Gemini", "grok": "Grok", "custom": "Custom"}
 # The backend that asks each provider's models. OpenAI and xAI use the Responses API, and a custom server uses Chat
@@ -38,32 +37,32 @@ SOURCES = {"anthropic": "Anthropic", "openai": "OpenAI", "gemini": "Google", "gr
 
 
 # Runs a function that calls a provider, and turns what goes wrong into an AIError that names the provider.
-def call(provider: str, function: collections.abc.Callable):
+def call(provider: str, function: Callable):
     source = SOURCES[provider]
     starting = source[:1].upper() + source[1:]
     try:
         return function()
     except anthropic.AuthenticationError, openai.AuthenticationError:
-        raise ai.llm.AIError(f"{starting} rejected the API key.") from None
+        raise AIError(f"{starting} rejected the API key.") from None
     except anthropic.RateLimitError, openai.RateLimitError:
-        raise ai.llm.AIError(f"{starting}'s rate limit was reached. Try again shortly.") from None
+        raise AIError(f"{starting}'s rate limit was reached. Try again shortly.") from None
     except (anthropic.APIStatusError, openai.APIStatusError) as error:
         # An error partway through a streamed answer comes with the answer's status, 200.
         status = f" ({error.status_code})" if error.status_code != 200 else ""
-        raise ai.llm.AIError(f"{starting} returned an error{status}: {error.message}") from None
+        raise AIError(f"{starting} returned an error{status}: {error.message}") from None
     except anthropic.APIConnectionError, openai.APIConnectionError:
-        raise ai.llm.AIError(f"Couldn't reach {source}. Check the internet connection.") from None
+        raise AIError(f"Couldn't reach {source}. Check the internet connection.") from None
     # OpenAI's errors partway through a streamed answer have no status at all.
     except (anthropic.APIError, openai.APIError) as error:
-        raise ai.llm.AIError(f"{starting} returned an error: {error.message}") from None
+        raise AIError(f"{starting} returned an error: {error.message}") from None
     # Google answers a wrong key with a 400, like any request it can't take, so the error shows Google's own message.
     except google.genai.errors.APIError as error:
         if error.code == 429:
-            raise ai.llm.AIError(f"{starting}'s rate limit was reached. Try again shortly.") from None
-        raise ai.llm.AIError(f"{starting} returned an error ({error.code}): {error.message or error.status}") from None
+            raise AIError(f"{starting}'s rate limit was reached. Try again shortly.") from None
+        raise AIError(f"{starting} returned an error ({error.code}): {error.message or error.status}") from None
     # Google's library doesn't wrap connection errors.
-    except httpx2.TransportError:
-        raise ai.llm.AIError(f"Couldn't reach {source}. Check the internet connection.") from None
+    except TransportError:
+        raise AIError(f"Couldn't reach {source}. Check the internet connection.") from None
 
 
 # A provider's client, made with its key. url is a custom server's address.
@@ -86,19 +85,18 @@ def say(provider: str, client, key: str, model: str, voice: str, text: str) -> t
     return call(provider, lambda: SPEECH[provider].say(client, key, model, voice, text))
 
 
-# Sends request, an ai.backends.exchange.ModelRequest, to its provider's model, and returns the answer as {content,
-# calls, native, truncated}, as in ai.backends.exchange.ModelReply. The answer streams in, and each piece is passed to
+# Sends request to its provider's model, and returns the answer. The answer streams in, and each piece is passed to
 # show as it comes.
-def answer(request: ai.backends.exchange.ModelRequest, show: collections.abc.Callable[[str], None]) -> dict:
+def answer(request: ModelRequest, show: Callable[[str], None]) -> ModelReply:
     info = request.info
     # Only Anthropic's models say whether they can read images and PDFs.
-    kinds = {file["type"] for message in request.messages for file in message.get("attachments") or []}
-    if info and not info.get("images", True) and any(kind.startswith("image/") for kind in kinds):
-        raise ai.llm.AIError("The model picked can't read images. Pick another from the model in the status bar.")
-    if info and not info.get("pdfs", True) and "application/pdf" in kinds:
-        raise ai.llm.AIError("The model picked can't read PDFs. Pick another from the model in the status bar.")
-    reply = ai.backends.exchange.ModelReply(show)
-    text = call(request.provider, lambda: BACKENDS[request.provider].ask(request, reply)).strip()
-    if not text and not reply.calls:
-        raise ai.llm.AIError("The answer was empty.")
-    return {"content": text, "calls": reply.calls, "native": reply.native, "truncated": reply.truncated}
+    mime_types = {file["mime_type"] for message in request.messages for file in message.get("attachments") or []}
+    if info and not info.get("images", True) and any(mime_type.startswith("image/") for mime_type in mime_types):
+        raise AIError("The model picked can't read images. Pick another from the model in the status bar.")
+    if info and not info.get("pdfs", True) and "application/pdf" in mime_types:
+        raise AIError("The model picked can't read PDFs. Pick another from the model in the status bar.")
+    reply = ModelReply(show)
+    call(request.provider, lambda: BACKENDS[request.provider].ask(request, reply))
+    if not reply.content and not reply.calls:
+        raise AIError("The answer was empty.")
+    return reply

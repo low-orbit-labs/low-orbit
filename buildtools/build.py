@@ -1,7 +1,11 @@
-import argparse
+from argparse import ArgumentParser
+from pathlib import Path
+from PySide6.QtCore import QBuffer, QByteArray, QIODevice
+from PySide6.QtGui import QImage, QPainter
+from PySide6.QtSvg import QSvgRenderer
+
 import importlib.metadata
 import os
-import pathlib
 import re
 import shutil
 import struct
@@ -13,9 +17,6 @@ import textwrap
 import xml.etree.ElementTree
 
 import fetch
-import PySide6.QtCore
-import PySide6.QtGui
-import PySide6.QtSvg
 
 # Each app's title, command, own data files and own data folders, both as {path in source: path in the app}, and the
 # license texts in licenses for what it includes from others.
@@ -72,12 +73,12 @@ QT = {"pyside6", "pyside6-addons", "pyside6-essentials", "pyside6-pdf", "pyside6
 # Builds an installer in build for the app named on the command line: a self-extracting script, or on Windows a
 # program made with Inno Setup.
 def main():
-    parser = argparse.ArgumentParser()
+    parser = ArgumentParser()
     parser.add_argument("app", choices=APPS)
     app = parser.parse_args().app
     title, command, own_data, own_folders, own_notices = APPS[app]
     name = f"low-orbit-{app}"
-    project = pathlib.Path(__file__).parent.parent
+    project = Path(__file__).parent.parent
     source = project / "source"
     licenses = project / "licenses"
     report = project / "build" / f"{app}-report.xml"
@@ -90,7 +91,7 @@ def main():
                 str(path)
                 for variable, inside in (("ProgramFiles(x86)", ""), ("ProgramFiles", ""), ("LOCALAPPDATA", "Programs"))
                 if variable in os.environ
-                for path in sorted(pathlib.Path(os.environ[variable], inside).glob("Inno Setup */ISCC.exe"))[::-1]
+                for path in sorted(Path(os.environ[variable], inside).glob("Inno Setup */ISCC.exe"))[::-1]
             ),
             None,
         )
@@ -100,18 +101,18 @@ def main():
             )
 
         # The .ico for the exe and the installer, drawn from the app's SVG at the sizes Windows uses.
-        renderer = PySide6.QtSvg.QSvgRenderer(str(project / "assets" / app / "icon.svg"))
+        renderer = QSvgRenderer(str(project / "assets" / app / "icon.svg"))
         images = []
         for size in (16, 24, 32, 48, 64, 256):
-            image = PySide6.QtGui.QImage(size, size, PySide6.QtGui.QImage.Format.Format_ARGB32)
+            image = QImage(size, size, QImage.Format.Format_ARGB32)
             image.fill(0)
-            painter = PySide6.QtGui.QPainter(image)
-            painter.setRenderHint(PySide6.QtGui.QPainter.RenderHint.Antialiasing)
+            painter = QPainter(image)
+            painter.setRenderHint(QPainter.RenderHint.Antialiasing)
             renderer.render(painter)
             painter.end()
-            png = PySide6.QtCore.QByteArray()
-            buffer = PySide6.QtCore.QBuffer(png)
-            buffer.open(PySide6.QtCore.QIODevice.OpenModeFlag.WriteOnly)
+            png = QByteArray()
+            buffer = QBuffer(png)
+            buffer.open(QIODevice.OpenModeFlag.WriteOnly)
             image.save(buffer, "PNG")
             images.append((size, png.data()))
         entries = []
@@ -179,7 +180,7 @@ def main():
             return f"{rule}\n{heading}\n{rule}\n\n" + "\n\n".join(text.strip("\n") for text in texts) + "\n"
 
         # The system package a library came from.
-        def find_system_package(path: pathlib.Path) -> str:
+        def find_system_package(path: Path) -> str:
             candidates = []
             for candidate in (str(path), str(path.resolve())):
                 candidates += [candidate, candidate[4:] if candidate.startswith("/usr/") else f"/usr{candidate}"]
@@ -197,16 +198,16 @@ def main():
             "${sys.real_prefix}": sys.base_prefix,
             "${sys.prefix}": sys.prefix,
             "${cwd}": str(project),
-            "~": str(pathlib.Path.home()),
+            "~": str(Path.home()),
         }
         owners = {}
         for distribution in importlib.metadata.distributions():
             for file in distribution.files or []:
-                owners[pathlib.Path(str(distribution.locate_file(file))).resolve()] = normalize(distribution.name)
-        python = [pathlib.Path(sysconfig.get_path(name)).resolve() for name in ("stdlib", "platstdlib")]
+                owners[Path(str(distribution.locate_file(file))).resolve()] = normalize(distribution.name)
+        python = [Path(sysconfig.get_path(name)).resolve() for name in ("stdlib", "platstdlib")]
         # On Windows, Python's own libraries are beside python.exe, and Microsoft's are there or in the Windows folder.
         if sys.platform == "win32":
-            python += [pathlib.Path(sys.base_prefix).resolve(), pathlib.Path(os.environ["SystemRoot"]).resolve()]
+            python += [Path(sys.base_prefix).resolve(), Path(os.environ["SystemRoot"]).resolve()]
         packages = {
             normalize(n) for module in root.iter("module") for n in module.get("distribution", "").split(",") if n
         }
@@ -219,7 +220,7 @@ def main():
                 continue
             reported = element.get("source_path") or element.get("source", "")
             place = re.split(r"[/\\]", reported, maxsplit=1)[0]
-            path = pathlib.Path(places[place] + reported[len(place) :] if place in places else reported)
+            path = Path(places[place] + reported[len(place) :] if place in places else reported)
             real = path.resolve()
             if real in owners:
                 packages.add(owners[real])
@@ -253,9 +254,9 @@ def main():
             120,
         )
         # Python's license is in its standard library's folder, or on Windows in Python's own folder.
-        python_license = pathlib.Path(sysconfig.get_path("stdlib")) / "LICENSE.txt"
+        python_license = Path(sysconfig.get_path("stdlib")) / "LICENSE.txt"
         if not python_license.exists():
-            python_license = pathlib.Path(sys.base_prefix) / "LICENSE.txt"
+            python_license = Path(sys.base_prefix) / "LICENSE.txt"
         parts = [
             header,
             make_section(
@@ -286,7 +287,7 @@ def main():
             # A package's license texts are in its dist-info folder or, for some like onnxruntime, at the top of its
             # own folder.
             texts = [
-                pathlib.Path(str(distribution.locate_file(file))).read_text(encoding="utf-8", errors="replace")
+                Path(str(distribution.locate_file(file))).read_text(encoding="utf-8", errors="replace")
                 for file in sorted(distribution.files or [], key=str)
                 if (file.parts[0].endswith(".dist-info") or len(file.parts) == 2)
                 and re.match(r"(LICEN[CS]E|COPYING|NOTICE|AUTHORS|ThirdPartyNotices)", file.name, re.IGNORECASE)
@@ -303,19 +304,17 @@ def main():
             version = subprocess.run(
                 ["dpkg-query", "--show", "--showformat=${Version}", package], capture_output=True, text=True, check=True
             )
-            text = (pathlib.Path("/usr/share/doc") / package / "copyright").read_text(errors="replace")
+            text = (Path("/usr/share/doc") / package / "copyright").read_text(errors="replace")
             common |= set(re.findall(r"/usr/share/common-licenses/([\w.+-]*\w)", text))
             parts.append(make_section(f"{package} {version.stdout}, from the system", [text]))
         for named in sorted(common):
-            path = pathlib.Path("/usr/share/common-licenses") / named
+            path = Path("/usr/share/common-licenses") / named
             if path.is_file():
                 parts.append(
                     make_section(f"The {named} license, which the copyright files above refer to", [path.read_text()])
                 )
         for path in own_notices + [path for group in groups for path in FETCHED_NOTICES[group]]:
-            parts.append(
-                make_section(pathlib.Path(path).stem.split("-")[0], [(licenses / path).read_text(encoding="utf-8")])
-            )
+            parts.append(make_section(Path(path).stem.split("-")[0], [(licenses / path).read_text(encoding="utf-8")]))
         return "\n\n".join(parts)
 
     (project / "build" / f"{app}.dist" / "THIRD-PARTY-NOTICES.txt").write_text(build_notices(), encoding="utf-8")

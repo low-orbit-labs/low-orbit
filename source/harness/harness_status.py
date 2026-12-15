@@ -1,3 +1,11 @@
+from PySide6.QtCore import QObject, QProcess, QUrl
+from gui.meta_commands import MetaCommandError
+from gui.status import Segments
+from harness.command_runner import CommandRunner
+from harness.saved_sessions import SavedSessions
+from harness.subagents import Subagents
+
+import contextlib
 import time
 
 import PySide6.QtCore
@@ -5,10 +13,9 @@ import shiboken6
 
 import gui.response_blocks
 import gui.status
-import harness.command_runner
 import harness.saved_sessions
 import harness.subagents
-import harness.transcript
+import harness.tools
 
 # Codicons' unlock, on the status bar while outside mode is on.
 OUTSIDE_ICON = "\ueb74"
@@ -24,7 +31,7 @@ WARNING_ICON = ""
 
 
 # The harness's status bar: the session's state on the left, and the model on the right.
-class HarnessStatus(PySide6.QtCore.QObject):
+class HarnessStatus(QObject):
     sessions_changed = PySide6.QtCore.Signal()
     left_changed = PySide6.QtCore.Signal()
     changes_changed = PySide6.QtCore.Signal()
@@ -34,22 +41,22 @@ class HarnessStatus(PySide6.QtCore.QObject):
     def __init__(
         self,
         session,
-        sessions: harness.saved_sessions.SavedSessions,
-        commands: harness.command_runner.CommandRunner,
-        subagents: harness.subagents.Subagents,
-        parent: PySide6.QtCore.QObject | None = None,
+        sessions: SavedSessions,
+        commands: CommandRunner,
+        subagents: Subagents,
+        parent: QObject | None = None,
     ):
         super().__init__(parent)
         self._session = session
         self._sessions = sessions
         self._commands = commands
         self._subagents = subagents
-        self._left = gui.status.Segments(self)
-        self._right = gui.status.Segments(self)
+        self._left = Segments(self)
+        self._right = Segments(self)
         commands.changed.connect(self._show_left)
         subagents.changed.connect(self._show_left)
         session.reach_changed.connect(self._show_left)
-        session.choice.changed.connect(self._show_left)
+        session.picked_backend.changed.connect(self._show_left)
         sessions.changed.connect(self.sessions_changed)
         session.target_changed.connect(self.sessions_changed)
         # Git's status of the files the session changed, like the terminal's git segment but for those files only, and
@@ -63,7 +70,7 @@ class HarnessStatus(PySide6.QtCore.QObject):
         segments = [gui.status.make_segment("", "Sessions", "muted", "sessions")]
         # Codicons' globe while the agent can search the web, muted while the model picked can't.
         if self._session.search_is_allowed:
-            style = "blue" if self._session.choice.can_search else "muted"
+            style = "blue" if self._session.picked_backend.can_search else "muted"
             segments.append(gui.status.make_segment("\ueb01", "", style))
         if self._session.outside:
             segments.append(gui.status.make_segment(OUTSIDE_ICON, "", "yellow"))
@@ -80,26 +87,26 @@ class HarnessStatus(PySide6.QtCore.QObject):
         if running := self._commands.running:
             segments.append(
                 gui.status.make_segment(
-                    harness.transcript.TERMINAL_ICON, str(len(running)) if len(running) > 1 else "", "green", "commands"
+                    harness.tools.TERMINAL_ICON, str(len(running)) if len(running) > 1 else "", "green", "commands"
                 )
             )
         # The same for working subagents, in yellow while one waits for the user to allow a call.
         if working := self._subagents.working:
             count = str(len(working)) if len(working) > 1 else ""
-            style = "yellow" if any(subagent.waiting for subagent in working) else "cyan"
-            segments.append(gui.status.make_segment(harness.transcript.SUBAGENT_ICON, count, style, "subagents"))
+            style = "yellow" if any(subagent.asking for subagent in working) else "cyan"
+            segments.append(gui.status.make_segment(harness.tools.SUBAGENT_ICON, count, style, "subagents"))
         if self._git:
             segments.append(gui.status.make_segment(GIT_ICON, self._git, "purple", "git"))
         self._left.show(segments)
         self.left_changed.emit()
         self.running_changed.emit()
 
-    @PySide6.QtCore.Property(PySide6.QtCore.QObject, constant=True)
-    def left(self) -> gui.status.Segments:
+    @PySide6.QtCore.Property(QObject, constant=True)
+    def left(self) -> Segments:
         return self._left
 
-    @PySide6.QtCore.Property(PySide6.QtCore.QObject, constant=True)
-    def right(self) -> gui.status.Segments:
+    @PySide6.QtCore.Property(QObject, constant=True)
+    def right(self) -> Segments:
         return self._right
 
     # The status bar calls this every second, which keeps the times in the lists of what's running current.
@@ -149,27 +156,27 @@ class HarnessStatus(PySide6.QtCore.QObject):
         if not paths:
             take(None)
             return
-        process = PySide6.QtCore.QProcess(self)
+        process = QProcess(self)
         process.setWorkingDirectory(str(self._session.workspace))
 
-        # Neither finish nor fail does anything once the tab has closed, which deletes the process with the status bar.
-        def finish(code: int, status: PySide6.QtCore.QProcess.ExitStatus):
+        # Neither does anything once the tab has closed, which deletes the process with the status bar.
+        def on_process_finished(code: int, status: QProcess.ExitStatus):
             if not shiboken6.isValid(process) or not shiboken6.isValid(self):
                 return
             self._git_running = False
             output = process.readAllStandardOutput().data().decode(errors="replace")
             process.deleteLater()
-            take(output if status == PySide6.QtCore.QProcess.ExitStatus.NormalExit and code == 0 else None)
+            take(output if status == QProcess.ExitStatus.NormalExit and code == 0 else None)
 
-        def fail(error: PySide6.QtCore.QProcess.ProcessError):
+        def on_process_failed(error: QProcess.ProcessError):
             valid = shiboken6.isValid(process) and shiboken6.isValid(self)
-            if valid and error == PySide6.QtCore.QProcess.ProcessError.FailedToStart:
+            if valid and error == QProcess.ProcessError.FailedToStart:
                 self._git_running = False
                 process.deleteLater()
                 take(None)
 
-        process.finished.connect(finish)
-        process.errorOccurred.connect(fail)
+        process.finished.connect(on_process_finished)
+        process.errorOccurred.connect(on_process_failed)
         self._git_running = True
         safe = ["-c", "safe.bareRepository=explicit", "-c", "core.fsmonitor=false", "--no-optional-locks"]
         safe.append("--literal-pathspecs")
@@ -194,10 +201,11 @@ class HarnessStatus(PySide6.QtCore.QObject):
         # The first row does what /git does.
         return [row("item", "Review and stage", REVIEW_ICON, "purple", review=True), *rows]
 
-    # Opens the session's changes to review and stage, as /git does.
+    # Opens the session's changes to review and stage, as /git does. If it can't, nothing happens.
     @PySide6.QtCore.Slot()
     def review_changes(self):
-        self._session.run_command("git", "")
+        with contextlib.suppress(MetaCommandError):
+            self._session.run_command("git", "")
 
     @PySide6.QtCore.Property(list, notify=left_changed)
     def sandbox(self) -> list[dict]:
@@ -238,11 +246,11 @@ class HarnessStatus(PySide6.QtCore.QObject):
         rows = []
         for run in running:
             step = run.step
-            typed = " ".join(step["arguments"]["command"].split())
-            name = step.get("label") or (typed if len(typed) <= 60 else typed[:59] + "…")
+            typed = " ".join(step.arguments["command"].split())
+            name = step.label or (typed if len(typed) <= 60 else typed[:59] + "…")
             took = gui.response_blocks.format_duration(time.monotonic() - run.started)
             row = gui.status.make_row(
-                "item", name, harness.transcript.TERMINAL_ICON, "green", target=step["id"], buttons=[kill], detail=took
+                "item", name, harness.tools.TERMINAL_ICON, "green", target=step.id, buttons=[kill], detail=took
             )
             rows.append(row)
         return rows
@@ -257,13 +265,13 @@ class HarnessStatus(PySide6.QtCore.QObject):
         stop = {"name": "stop_subagent", "icon": "\uead7", "tip": "Stop"}
         rows = []
         for subagent in working:
-            text = f"{subagent.name} (waiting for you)" if subagent.waiting else subagent.name
-            style = "yellow" if subagent.waiting else "cyan"
+            text = f"{subagent.name} (waiting for you)" if subagent.asking else subagent.name
+            style = "yellow" if subagent.asking else "cyan"
             target = subagent.target.toString()
             took = gui.response_blocks.format_duration(time.monotonic() - subagent.asked)
             detail = f"{took} · {gui.status.format_count(subagent.tokens)} tokens"
             row = gui.status.make_row(
-                "item", text, harness.transcript.SUBAGENT_ICON, style, target=target, buttons=[stop], detail=detail
+                "item", text, harness.tools.SUBAGENT_ICON, style, target=target, buttons=[stop], detail=detail
             )
             rows.append(row)
         return rows
@@ -279,7 +287,11 @@ class HarnessStatus(PySide6.QtCore.QObject):
 
     @PySide6.QtCore.Slot(str, result=list)
     def find_sessions(self, query: str) -> list[dict]:
-        return self._sessions.find_sessions(self._session.key, query, self._session.target.toString())
+        return self._sessions.find_sessions(query, self._session.target.toString())
+
+    @PySide6.QtCore.Slot()
+    def delete_all_sessions(self):
+        self._sessions.delete_all()
 
     @PySide6.QtCore.Slot(str, str)
     def act(self, name: str, target: str):
@@ -288,7 +300,7 @@ class HarnessStatus(PySide6.QtCore.QObject):
         elif name == "kill":
             self._commands.kill(target)
         elif name == "stop_subagent":
-            subagent = harness.subagents.SUBAGENTS.get(PySide6.QtCore.QUrl(target).path())
+            subagent = harness.subagents.SUBAGENTS.get(QUrl(target).path())
             if subagent is not None:
                 subagent.kill()
         else:

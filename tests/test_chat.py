@@ -1,11 +1,17 @@
+from pathlib import Path
+from ai.backends.kokoro import Kokoro
+from ai.output_speech import OutputSpeech
+from chat.chat_tab import ChatTab
+from chat.saved_chats import SavedChats
+from fakes import BackendAccounts, Fonts, Theme
+from gui.meta_commands import MetaCommandError, MetaCommands
+from gui.sounds import SoundPlayer, Sounds
+
 import json
-import pathlib
 
 import fakes
 import pytest
 
-import ai.backends.kokoro
-import ai.output_speech
 import chat.chat_tab
 import chat.saved_chats
 import gui.meta_commands
@@ -16,13 +22,13 @@ import gui.sounds
 @pytest.fixture
 def chats(tmp_path, monkeypatch):
     monkeypatch.setattr(chat.saved_chats, "FOLDER", tmp_path / "chats")
-    return chat.saved_chats.SavedChats()
+    return SavedChats(fakes.Settings({}))
 
 
 def start_session(qtbot, chats, answers):
-    accounts = fakes.BackendAccounts(answers)
-    speaker = ai.output_speech.OutputSpeech(fakes.Settings({}), accounts, gui.sounds.Player())
-    session = chat.chat_tab.ChatTab(chats, speaker, None, fakes.Theme(), fakes.Fonts(), accounts)
+    accounts = BackendAccounts(answers)
+    speaker = OutputSpeech(fakes.Settings({}), accounts, SoundPlayer())
+    session = ChatTab(chats, speaker, None, Theme(), Fonts(), accounts)
     return session, accounts
 
 
@@ -35,8 +41,8 @@ def said(monkeypatch):
         texts.append(text)
         return b"\0\0", 24000
 
-    monkeypatch.setattr(ai.backends.kokoro.Kokoro, "synthesize", lambda kokoro, voice, text: say(text))
-    monkeypatch.setattr(gui.sounds.Player, "play", lambda player, pcm, rate: player.finished.emit())
+    monkeypatch.setattr(Kokoro, "synthesize", lambda kokoro, voice, text: say(text))
+    monkeypatch.setattr(SoundPlayer, "play", lambda player, pcm, rate: player.finished.emit())
     return texts
 
 
@@ -49,10 +55,10 @@ def test_a_chat_is_named_counted_and_saved(qtbot, chats):
     session, _ = start_session(qtbot, chats, [fakes.make_reply("Hello.", tokens=7)])
     send(qtbot, session, "Hi")
     qtbot.waitUntil(lambda: session.name == "A title", timeout=5000)
-    saved = json.loads(next(chat.saved_chats.FOLDER.glob("*.json")).read_text())
+    saved = json.loads(next(chat.saved_chats.FOLDER.glob("*/dialogue.json")).read_text())
     assert saved["turns"][0]["reply"] == "Hello."
     # The reply's tokens plus the title's.
-    assert saved["tokens"] == 8
+    assert saved["num_tokens"] == 8
 
 
 # A fork is saved as a chat of its own, even an incognito chat's, which itself stays unsaved.
@@ -60,13 +66,23 @@ def test_a_fork_is_saved_under_its_own_name(qtbot, chats):
     session, _ = start_session(qtbot, chats, [fakes.make_reply("Hello.")])
     session.toggle_incognito()
     send(qtbot, session, "Hi")
-    assert not list(chat.saved_chats.FOLDER.glob("*.json"))
+    assert not list(chat.saved_chats.FOLDER.glob("*/dialogue.json"))
     with qtbot.waitSignal(session.open) as opened:
         assert session.run_command("fork", "")
-    fork = chats.load_chat(pathlib.Path(opened.args[0].toLocalFile()))
+    fork = chats.load_chat(Path(opened.args[0].toLocalFile()))
     assert fork.name.endswith(" (Fork)")
     assert [(turn.message, turn.reply) for turn in fork.turns] == [("Hi", "Hello.")]
-    assert len(list(chat.saved_chats.FOLDER.glob("*.json"))) == 1
+    assert len(list(chat.saved_chats.FOLDER.glob("*/dialogue.json"))) == 1
+
+
+# /incognito in a tab with a chat leaves that chat as it is, and opens the incognito chat in a new tab.
+def test_incognito_beside_a_chat_opens_a_new_tab(qtbot, chats):
+    session, _ = start_session(qtbot, chats, [fakes.make_reply("Hello.")])
+    send(qtbot, session, "Hi")
+    with qtbot.waitSignal(session.open) as opened:
+        assert session.run_command("incognito", "")
+    assert opened.args[0].scheme() == "incognito" and not session.incognito
+    assert [turn.message for turn in session._turns] == ["Hi"]
 
 
 def test_compacting_by_command_and_by_itself(qtbot, chats):
@@ -76,14 +92,15 @@ def test_compacting_by_command_and_by_itself(qtbot, chats):
     send(qtbot, session, "First")
     assert session.run_command("compact", "")
     qtbot.waitUntil(lambda: session._compactor.summary == {"text": "A title", "turns": 1}, timeout=5000)
-    assert not session.run_command("compact", "")
+    with pytest.raises(MetaCommandError, match="nothing new to compact"):
+        session.run_command("compact", "")
     send(qtbot, session, "Second")
-    assert "compacted to this summary:\n\nA title" in accounts.choice.instructions[-1]
-    assert [message["content"] for message in accounts.choice.asked[-1]] == ["Second"]
-    accounts.choice.answers.append(fakes.make_reply("Three."))
+    assert "compacted to this summary:\n\nA title" in accounts.picked_backend.instructions[-1]
+    assert [message["content"] for message in accounts.picked_backend.asked[-1]] == ["Second"]
+    accounts.picked_backend.answers.append(fakes.make_reply("Three."))
     send(qtbot, session, "Third")
     assert session._compactor.summary["turns"] == 2
-    assert [message["content"] for message in accounts.choice.asked[-1]] == ["Third"]
+    assert [message["content"] for message in accounts.picked_backend.asked[-1]] == ["Third"]
 
 
 def test_attachments_go_with_the_next_message(qtbot, chats, tmp_path):
@@ -97,7 +114,40 @@ def test_attachments_go_with_the_next_message(qtbot, chats, tmp_path):
     session.attachments.attach([note.as_uri()])
     send(qtbot, session, "")
     assert session.attachments.chips == []
-    assert "Remember this." in str(accounts.choice.asked[-1])
+    assert "Remember this." in str(accounts.picked_backend.asked[-1])
+
+
+# A file waits in a temporary folder until its message is in a saved chat, whose folder then has it. Rewinding the
+# message takes the file back, and the temporary folder goes with the tab. An incognito chat's files never leave its
+# temporary folder, though its fork gets copies.
+def test_attachments_are_kept_as_files(qtbot, chats, tmp_path):
+    session, accounts = start_session(qtbot, chats, [fakes.make_reply("Read."), fakes.make_reply("Read again.")])
+    note = tmp_path / "note.txt"
+    note.write_text("Remember this.")
+    session.attachments.attach([note.as_uri()])
+    temporary = Path(session._temporary.name)
+    waiting = list((temporary / "attachments").iterdir())
+    assert len(waiting) == 1 and not chat.saved_chats.FOLDER.exists()
+    send(qtbot, session, "Read it")
+    saved = Path(session.target.toLocalFile()).parent / "attachments" / waiting[0].name
+    assert saved.read_text() == "Remember this."
+    # Rewinding the only message deletes the chat, and its file waits for the next message again.
+    assert session.run_command("rewind", "")
+    assert not saved.exists() and [chip["name"] for chip in session.attachments.chips] == ["note.txt"]
+    send(qtbot, session, "Read it again")
+    assert "Remember this." in str(accounts.picked_backend.asked[-1]) and saved.exists()
+    session.close()
+    assert not temporary.exists()
+    hidden, _ = start_session(qtbot, chats, [fakes.make_reply("Read.")])
+    hidden.toggle_incognito()
+    hidden.attachments.attach([note.as_uri()])
+    send(qtbot, hidden, "Read it")
+    with qtbot.waitSignal(hidden.open) as opened:
+        assert hidden.run_command("fork", "")
+    fork = Path(opened.args[0].toLocalFile())
+    assert [file.read_text() for file in (fork.parent / "attachments").iterdir()] == ["Remember this."]
+    assert len(list(chat.saved_chats.FOLDER.glob("*/dialogue.json"))) == 2
+    hidden.close()
 
 
 def test_replies_are_read_aloud(qtbot, chats, said):
@@ -111,7 +161,8 @@ def test_replies_are_read_aloud(qtbot, chats, said):
         return any(chat.chat_tab.READING_BUTTON in session.blocks.get(row, "output_actions") for row in rows)
 
     # Nothing has replied yet.
-    assert not session.run_command("read", "")
+    with pytest.raises(MetaCommandError, match="no reply to read"):
+        session.run_command("read", "")
     assert session.run_command("voice", "")
     assert session.voice
     send(qtbot, session, "First")
@@ -129,10 +180,10 @@ def test_replies_are_read_aloud(qtbot, chats, said):
 
 def test_sound_turns_sound_effects_off_and_on(qtbot, chats, tmp_path, monkeypatch):
     played = []
-    monkeypatch.setattr(gui.sounds.Player, "play", lambda player, pcm, rate: played.append(rate))
+    monkeypatch.setattr(SoundPlayer, "play", lambda player, pcm, rate: played.append(rate))
     session, _ = start_session(qtbot, chats, [])
-    sounds = gui.sounds.Sounds(gui.settings.Settings(tmp_path / "settings.toml", "chat"))
-    commands = gui.meta_commands.MetaCommands(None, sounds)
+    sounds = Sounds(gui.settings.Settings(tmp_path / "settings.toml", "chat"))
+    commands = MetaCommands(None, sounds)
     assert commands.run(session, "/sound") == "done"
     assert not sounds.enabled
     assert played == []
@@ -146,9 +197,7 @@ def test_sound_turns_sound_effects_off_and_on(qtbot, chats, tmp_path, monkeypatc
 # aren't mistaken for meta-commands.
 def test_meta_commands_the_app_hasnt_got_are_kept(qtbot, chats, tmp_path):
     session, _ = start_session(qtbot, chats, [])
-    commands = gui.meta_commands.MetaCommands(
-        None, gui.sounds.Sounds(gui.settings.Settings(tmp_path / "s.toml", "chat"))
-    )
+    commands = MetaCommands(None, Sounds(gui.settings.Settings(tmp_path / "s.toml", "chat")))
     assert "nonsense" not in gui.meta_commands.COMMANDS
     assert commands.run(session, "/nonsense") == "failed"
     assert commands.run(session, "/nonsense with words") == "failed"
@@ -161,9 +210,9 @@ def test_meta_commands_the_app_hasnt_got_are_kept(qtbot, chats, tmp_path):
 # Kokoro reads aloud until another is picked. A saved voice that Kokoro no longer has falls back to its default.
 def test_kokoro_reads_until_another_is_picked(qtbot, tmp_path):
     settings = gui.settings.Settings(tmp_path / "settings.toml", "chat")
-    speaker = ai.output_speech.OutputSpeech(settings, fakes.BackendAccounts([]), gui.sounds.Player())
+    speaker = OutputSpeech(settings, BackendAccounts([]), SoundPlayer())
     assert speaker.summary == "Kokoro · Heart"
-    speaker.choose_voice("bm_george")
+    speaker.pick_voice("bm_george")
     assert speaker.summary == "Kokoro · George"
     settings.set("speech.voices.kokoro", "gone")
     assert speaker.summary == "Kokoro · Heart"

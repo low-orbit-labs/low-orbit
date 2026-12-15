@@ -1,23 +1,23 @@
+from google.genai import Client
+from google.genai.types import Content, Part
+from ai.backends.exchange import AIError, ModelReply, ModelRequest
+
 import base64
 import contextlib
 import json
 import re
 import secrets
 
-import google.genai
-import google.genai.types
-
 import ai.backends.exchange
 import ai.backends.wav
-import ai.llm
 
 
-# Asks one of Google's models and returns the answer's text. Calls are sent back without ids, since Google doesn't
+# Asks one of Google's models and fills reply with the answer. Calls are sent back without ids, since Google doesn't
 # always give them.
-def ask(request: ai.backends.exchange.ModelRequest, reply: ai.backends.exchange.ModelReply) -> str:
+def ask(request: ModelRequest, reply: ModelReply):
     def build_content(message: dict) -> list[dict]:
         text, files = ai.backends.exchange.split(message)
-        parts = [{"inline_data": {"mime_type": file["type"], "data": file["data"]}} for file in files]
+        parts = [{"inline_data": {"mime_type": file["mime_type"], "data": file["data"]}} for file in files]
         return [*parts, {"text": text}] if text else parts
 
     def build_conversation() -> list:
@@ -49,7 +49,7 @@ def ask(request: ai.backends.exchange.ModelRequest, reply: ai.backends.exchange.
             ):
                 # Thought signatures are bytes kept as base64 text, which only parsing from JSON turns back into bytes.
                 answered = json.dumps({"role": "model", "parts": given["items"]})
-                sent.append(google.genai.types.Content.model_validate_json(answered))
+                sent.append(Content.model_validate_json(answered))
             elif role == "assistant" and asked:
                 parts = [{"text": text}] if text else []
                 parts += [{"function_call": {"name": call["name"], "args": call["arguments"] or {}}} for call in asked]
@@ -72,7 +72,6 @@ def ask(request: ai.backends.exchange.ModelRequest, reply: ai.backends.exchange.
         config["tools"] = [{"google_search": {}}]
     queries = []
     # The cited pages as {address: title}. The model gives them apart from its text.
-    sources = {}
     usage = None
     parts = []
     stream = request.client.models.generate_content_stream(
@@ -83,7 +82,7 @@ def ask(request: ai.backends.exchange.ModelRequest, reply: ai.backends.exchange.
             if request.stopped():
                 break
             if chunk.prompt_feedback and chunk.prompt_feedback.block_reason:
-                raise ai.llm.AIError("The request was declined.")
+                raise AIError("The request was declined.")
             # Each piece says how many tokens the answer has used so far.
             usage = chunk.usage_metadata or usage
             candidate = chunk.candidates[0] if chunk.candidates else None
@@ -99,13 +98,13 @@ def ask(request: ai.backends.exchange.ModelRequest, reply: ai.backends.exchange.
                     request.searched(query, True)
             for source in (grounding.grounding_chunks or []) if grounding else []:
                 if source.web and source.web.uri:
-                    sources.setdefault(source.web.uri, source.web.title or source.web.uri)
+                    reply.sources.setdefault(source.web.uri, source.web.title or source.web.uri)
             for part in (candidate.content.parts or []) if candidate.content else []:
                 parts.append(part)
                 if part.text and not part.thought:
                     reply.take(part.text)
             if candidate.finish_reason in ("SAFETY", "PROHIBITED_CONTENT", "BLOCKLIST", "SPII"):
-                raise ai.llm.AIError("The request was declined.")
+                raise AIError("The request was declined.")
             if candidate.finish_reason == "MAX_TOKENS":
                 reply.truncated = True
     if usage and usage.total_token_count:
@@ -122,19 +121,18 @@ def ask(request: ai.backends.exchange.ModelRequest, reply: ai.backends.exchange.
             for part in parts
             if part.function_call
         )
-    return reply.cite(sources)
 
 
 # Google's API doesn't say which levels a model takes, so "default" sends none.
 EFFORTS = ["default", "minimal", "low", "medium", "high", "xhigh"]
 
 
-def make_client(key: str, url: str) -> google.genai.Client:
+def make_client(key: str, url: str) -> Client:
     # Its timeout is in milliseconds.
-    return google.genai.Client(api_key=key, vertexai=False, http_options={"timeout": 60_000})
+    return Client(api_key=key, vertexai=False, http_options={"timeout": 60_000})
 
 
-def list_models(client: google.genai.Client) -> list[dict]:
+def list_models(client: Client) -> list[dict]:
     # Google also lists models for images, speech, music, video and embeddings, and pinned copies of others. Gemma
     # models take no instructions, which every question is sent with.
     unusable = re.compile(r"image|veo|lyria|tts|audio|live|embed|aqa|robotics|computer-use|gemma|-\d{3}$")
@@ -205,14 +203,14 @@ TRANSCRIBING = (
 
 
 # What was said in a WAV file.
-def hear(client: google.genai.Client, key: str, model: str, language: str, data: bytes) -> str:
-    audio = google.genai.types.Part.from_bytes(data=data, mime_type="audio/wav")
+def hear(client: Client, key: str, model: str, language: str, data: bytes) -> str:
+    audio = Part.from_bytes(data=data, mime_type="audio/wav")
     reply = client.models.generate_content(model=model, contents=[audio, TRANSCRIBING])
     return (reply.text or "").strip()
 
 
 # Text said in a voice, as mono 16-bit samples and their rate.
-def say(client: google.genai.Client, key: str, model: str, voice: str, text: str) -> tuple[bytes, int]:
+def say(client: Client, key: str, model: str, voice: str, text: str) -> tuple[bytes, int]:
     interaction = client.interactions.create(
         model=model,
         input=text,
@@ -222,7 +220,7 @@ def say(client: google.genai.Client, key: str, model: str, voice: str, text: str
     )
     audio = interaction.output_audio
     if audio is None or not audio.data:
-        raise ai.llm.AIError("Google gave no voice.")
+        raise AIError("Google gave no voice.")
     data = base64.b64decode(audio.data)
     if data[:4] == b"RIFF":
         return ai.backends.wav.read(data)

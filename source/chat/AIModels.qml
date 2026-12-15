@@ -28,11 +28,11 @@ ColumnLayout {
         id: picker
         readonly property color raisedColor: Qt.tint(Theme.surface, Qt.rgba(Theme.border.r, Theme.border.g, Theme.border.b, 0.5))
 
-        rows: OutputSpeech.models.map(model => ({
-            kind: "item", text: model.name, icon: "", style: "", chosen: model.id === OutputSpeech.model, current: false,
+        rows: OutputSpeech.listing.map(model => ({
+            kind: "item", text: model.name, icon: "", style: "", picked: model.id === OutputSpeech.picked, current: false,
             model: model.id
         }))
-        onPicked: row => OutputSpeech.choose_model(row.model)
+        onPicked: row => OutputSpeech.pick(row.model)
 
         Rectangle {
             Layout.fillWidth: true
@@ -64,21 +64,21 @@ ColumnLayout {
                 Label {
                     id: voice
                     required property var modelData
-                    readonly property bool chosen: OutputSpeech.voice === modelData.id
+                    readonly property bool picked: OutputSpeech.voice === modelData.id
                     leftPadding: 10
                     rightPadding: 10
                     topPadding: 4
                     bottomPadding: 4
                     text: modelData.name
-                    color: chosen ? Theme.text : Theme.muted
+                    color: voice.picked ? Theme.text : Theme.muted
                     ToolTip.text: modelData.tip
                     ToolTip.visible: voiceHover.hovered && modelData.tip !== modelData.name
                     ToolTip.delay: 500
 
                     background: Rectangle {
                         radius: 8
-                        color: voice.chosen || voiceHover.hovered ? picker.raisedColor : "transparent"
-                        border.color: voice.chosen ? Theme.accent2 : "transparent"
+                        color: voice.picked || voiceHover.hovered ? picker.raisedColor : "transparent"
+                        border.color: voice.picked ? Theme.accent2 : "transparent"
                     }
 
                     HoverHandler {
@@ -87,7 +87,7 @@ ColumnLayout {
                     }
 
                     TapHandler {
-                        onTapped: OutputSpeech.choose_voice(voice.modelData.id)
+                        onTapped: OutputSpeech.pick_voice(voice.modelData.id)
                     }
                 }
             }

@@ -1,22 +1,22 @@
+from openai import OpenAI
+from ai.backends.exchange import AIError, ModelReply, ModelRequest
+
 import base64
 import json
 import re
 
-import openai
-
 import ai.backends.exchange
-import ai.llm
 
 
-# Asks one of OpenAI's or xAI's models through the Responses API, and returns the answer's text. These models link their
-# sources in the text itself.
-def ask(request: ai.backends.exchange.ModelRequest, reply: ai.backends.exchange.ModelReply) -> str:
+# Asks one of OpenAI's or xAI's models through the Responses API, and fills reply with the answer. These models link
+# their sources in the text itself.
+def ask(request: ModelRequest, reply: ModelReply):
     def build_content(message: dict) -> str | list[dict]:
         text, files = ai.backends.exchange.split(message)
         parts = []
         for file in files:
-            url = f"data:{file['type']};base64,{base64.b64encode(file['data']).decode()}"
-            if file["type"].startswith("image/"):
+            url = f"data:{file['mime_type']};base64,{base64.b64encode(file['data']).decode()}"
+            if file["mime_type"].startswith("image/"):
                 parts.append({"type": "input_image", "image_url": url, "detail": "auto"})
             else:
                 parts.append({"type": "input_file", "filename": file["name"], "file_data": url})
@@ -102,10 +102,10 @@ def ask(request: ai.backends.exchange.ModelRequest, reply: ai.backends.exchange.
                 queries = getattr(action, "queries", None) or [""]
                 request.searched(getattr(action, "query", None) or queries[0], True)
             elif event.type == "response.refusal.delta":
-                raise ai.llm.AIError("The request was declined.")
+                raise AIError("The request was declined.")
             elif event.type == "response.failed":
                 problem = event.response.error.message if event.response.error else "the answer failed"
-                raise ai.llm.AIError(f"{request.source} returned an error: {problem}")
+                raise AIError(f"{request.source} returned an error: {problem}")
             elif event.type in ("response.completed", "response.incomplete"):
                 if event.response.usage:
                     request.spend(event.response.usage.total_tokens)
@@ -130,18 +130,17 @@ def ask(request: ai.backends.exchange.ModelRequest, reply: ai.backends.exchange.
                         for item in output
                         if item.type == "function_call"
                     )
-    return reply.text
 
 
 # OpenAI's and xAI's APIs don't say which models take an effort, so "default" sends none.
 EFFORTS = ["default", "low", "medium", "high"]
 
 
-def make_client(key: str, url: str) -> openai.OpenAI:
-    return openai.OpenAI(api_key=key, base_url=url, timeout=60.0)
+def make_client(key: str, url: str) -> OpenAI:
+    return OpenAI(api_key=key, base_url=url, timeout=60.0)
 
 
-def list_models(client: openai.OpenAI) -> list[dict]:
+def list_models(client: OpenAI) -> list[dict]:
     # OpenAI and xAI list every model, including those for images, speech and embeddings, and dated copies.
     unusable = re.compile(
         r"audio|realtime|tts|transcribe|whisper|image|dall-e|sora|embed|moderation|search|computer-use|"

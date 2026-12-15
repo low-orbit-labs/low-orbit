@@ -1,12 +1,13 @@
+from collections.abc import Callable, Iterator
+from pyte import ByteStream, Screen
+from pyte.screens import Char
+
 import collections
-import collections.abc
 import html
 import itertools
 import re
 import socket
 import urllib.parse
-
-import pyte
 
 # The private modes by which programs like vim switch to a screen of their own, and back when they quit.
 ALTERNATE_SCREEN = {47, 1047, 1049}
@@ -17,9 +18,7 @@ LINK = re.compile(rb"\x1b\]8;[^;\x07\x1b]*;([^\x07\x1b]*)(?:\x07|\x1b\\)")
 URL = re.compile(r"https?://(?:[^\s<>\"'`()]|\([^\s<>\"'`()]*\))+(?<![.,;:!?])")
 
 # pyte's cell with one more field, the link it's part of.
-Cell = collections.namedtuple(
-    "Cell", (*pyte.screens.Char._fields, "link"), defaults=(*pyte.screens.Char._field_defaults.values(), "")
-)
+Cell = collections.namedtuple("Cell", (*Char._fields, "link"), defaults=(*Char._field_defaults.values(), ""))
 
 
 def make_palette(theme) -> dict[str, str]:
@@ -34,10 +33,10 @@ def make_palette(theme) -> dict[str, str]:
     return colors
 
 
-class Output(pyte.Screen):
-    def __init__(self, columns: int, lines: int, colors: dict[str, str], reply: collections.abc.Callable[[str], None]):
+class Output(Screen):
+    def __init__(self, columns: int, lines: int, colors: dict[str, str], reply: Callable[[str], None]):
         super().__init__(columns, lines)
-        self._stream = pyte.ByteStream(self)
+        self._stream = ByteStream(self)
         self._colors = colors
         self._reply = reply
         self._scrolled = []
@@ -181,7 +180,7 @@ class Output(pyte.Screen):
             text = html.escape(text)
             return f'<span style="{"; ".join(css)}">{text}</span>' if css else text
 
-        def link_cells(link: str, cells: collections.abc.Iterator[Cell]) -> str:
+        def link_cells(link: str, cells: Iterator[Cell]) -> str:
             text = "".join(
                 make_span(style, "".join(cell.data for cell in run))
                 for style, run in itertools.groupby(cells, get_style)

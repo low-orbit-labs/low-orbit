@@ -30,8 +30,8 @@ Item {
             return bar.status.find_sessions(sessionList.query);
         }
         onPicked: row => {
-            if (row.action) {
-                bar.status.act(row.action, row.workspace);
+            if (row.action === "delete_all") {
+                bar.status.delete_all_sessions();
                 return;
             }
             sessionList.close();

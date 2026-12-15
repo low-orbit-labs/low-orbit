@@ -7,8 +7,8 @@ ToolBar {
     required property var status
     // The tab's own model, which the model picker changes, and the tab's own assistant model in an app that has one,
     // like the chat. Without one, the picker changes the app's default assistant.
-    property var choice: null
-    property var assistantChoice: null
+    property var pickedBackend: null
+    property var pickedAssistantBackend: null
     // The app's own popups, which its segments open with open(action, segment, query). They're given the bar.
     property url popups
     signal openPage(string kind)
@@ -80,7 +80,8 @@ ToolBar {
             return;
         }
         if (segment.action === "model" || segment.action === "assistant") {
-            picker.choice = segment.action === "model" ? bar.choice : bar.assistantChoice ?? AI.assistant;
+            picker.pickedBackend = segment.action === "model" ? bar.pickedBackend
+                : bar.pickedAssistantBackend ?? AI.assistant;
             picker.openAbove(segment);
             return;
         }

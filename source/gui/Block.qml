@@ -145,7 +145,7 @@ Frame {
             onSelectedTextChanged: if (selectedText !== "") block.selected()
             // A link to action:name does what the button of that name would, like a harness call's link to its details.
             onLinkActivated: link => link.startsWith("action:") ? block.act(link.slice(7)) : Qt.openUrlExternally(link)
-            Component.onCompleted: show()
+            Component.onCompleted: showText()
 
             // On its own, TextEdit keeps the I-beam over a link.
             HoverHandler {

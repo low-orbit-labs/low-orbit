@@ -1,11 +1,12 @@
-import collections.abc
+from collections.abc import Callable
+from typing import Final
+from PySide6.QtCore import QObject
+from ai.llm import LLM
+from ai.picked_backend import PickedBackend
+from gui.response_blocks import ResponseBlocks
+from gui.saved_dialogues import Attachment
+from harness.saved_sessions import Turn
 
-import PySide6.QtCore
-
-import ai.backend_choice
-import ai.llm
-import gui.response_blocks
-import harness.saved_sessions
 import harness.transcript
 
 # The assistant's instructions for judging whether a message sent while the agent works is given to the agent at once
@@ -20,22 +21,22 @@ SEND_NOW = {"name": "send", "icon": "\uec0f", "tip": "Send now", "shown": True}
 
 
 # The messages the user sent while the agent works, which wait, each {text, attached, included, send}. send is whether
-# the message goes to the agent with its calls' next results, as the assistant judged or the user chose, or None until
+# the message goes to the agent with its calls' next results, as the assistant judged or the user picked, or None until
 # it's judged. Their blocks are the last ones, in order. working() returns the turn the agent is working on, or None.
-class MessageQueue(PySide6.QtCore.QObject):
+class MessageQueue(QObject):
     def __init__(
         self,
-        blocks: gui.response_blocks.ResponseBlocks,
-        choice: ai.backend_choice.BackendChoice,
-        working: collections.abc.Callable[[], harness.saved_sessions.Turn | None],
-        parent: PySide6.QtCore.QObject | None = None,
+        blocks: ResponseBlocks,
+        picked_backend: PickedBackend,
+        working: Callable[[], Turn | None],
+        parent: QObject | None = None,
     ):
         super().__init__(parent)
         self._blocks = blocks
         self._working = working
         self.items = []
         # Judges the messages one at a time. _judging is the one being judged. A message it can't judge waits.
-        self.judge = ai.llm.LLM(choice, JUDGING, self)
+        self.judge: Final = LLM(picked_backend, JUDGING, self)
         self.judge.answered.connect(lambda answer: self._take_judgment(answer.strip().lower().startswith("now")))
         self.judge.failed.connect(lambda error: self._take_judgment(False))
         self._judging = None
@@ -49,8 +50,8 @@ class MessageQueue(PySide6.QtCore.QObject):
     def add(
         self,
         text: str,
-        attached: list[harness.saved_sessions.Attachment],
-        included: list[harness.saved_sessions.Attachment],
+        attached: list[Attachment],
+        included: list[Attachment],
         entry: dict,
     ):
         self.items.append({"text": text, "attached": attached, "included": included, "send": None})

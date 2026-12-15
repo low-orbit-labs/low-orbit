@@ -1,11 +1,14 @@
+from pathlib import PurePath
+from re import Match
+from harness.workspace_files import ToolError, WorkspaceFiles
+
+import dataclasses
 import difflib
 import fnmatch
 import mimetypes
 import os
-import pathlib
 import re
 
-import harness.artifacts
 import harness.memories
 import harness.sandbox
 import harness.workspace_files
@@ -15,15 +18,52 @@ READ_LINES = 2000
 READ_BYTES = 256_000
 FOUND = 500
 
-# The tool definitions given to the model: each tool's name, what it does, and its parameters as a JSON schema.
+# The icons on a call's line: Codicons' file, folder, search and edit for the file tools, terminal for a command,
+# lightbulb for the agent's memories, and globe for a page opened in the browser.
+FILE_ICON = "\uea7b"
+FOLDER_ICON = "\uea83"
+SEARCH_ICON = "\uea6d"
+EDIT_ICON = "\uea73"
+TERMINAL_ICON = ""
+MEMORY_ICON = "\uea61"
+ARTIFACT_ICON = "\ueb01"
+SUBAGENT_ICON = "\uea7e"
+
+
+# One of the agent's tools. name, description and parameters, a JSON schema, are what the model is given of it. The
+# rest is how a call of it shows on its line: its icon, doing while it runs, like "Reading", done once it has, like
+# "Read", and subject, the argument the line names, like path. asks is how a call asks to be allowed first, like
+# "Wants to edit". It's empty for a tool that never asks, even in Chat mode: one that only reads, watches or stops a
+# background command, hands work to a subagent, whose own calls ask in its tab, or keeps the agent's own memories and
+# artifacts. edits is whether it changes a file: such a call asks only in Ask mode, and its line shows what changed.
+@dataclasses.dataclass(frozen=True)
+class Tool:
+    name: str
+    description: str
+    parameters: dict
+    icon: str
+    doing: str
+    done: str
+    subject: str
+    asks: str = ""
+    edits: bool = False
+
+    # What the model is given of it, as answer in ai.backends.router takes a tool.
+    @property
+    def definition(self) -> dict:
+        definition = {"name": self.name, "description": self.description, "parameters": self.parameters}
+        return definition
+
+
+# Every tool, in the order the model is given them.
 TOOLS = [
-    {
-        "name": "read_file",
-        "description": (
+    Tool(
+        name="read_file",
+        description=(
             f"Read a text file in the workspace. Gives at most {READ_LINES} lines at once, each after its number; "
             "give offset, the line to start at, counted from 1, and limit to read the rest."
         ),
-        "parameters": {
+        parameters={
             "type": "object",
             "properties": {
                 "path": {"type": "string", "description": "The file's path, relative to the workspace."},
@@ -32,14 +72,18 @@ TOOLS = [
             },
             "required": ["path"],
         },
-    },
-    {
-        "name": "write_file",
-        "description": (
+        icon=FILE_ICON,
+        doing="Reading",
+        done="Read",
+        subject="path",
+    ),
+    Tool(
+        name="write_file",
+        description=(
             "Write a file in the workspace, replacing it if it exists, and making the folders it's in. A file that "
             "exists has to be read first."
         ),
-        "parameters": {
+        parameters={
             "type": "object",
             "properties": {
                 "path": {"type": "string", "description": "The file's path, relative to the workspace."},
@@ -47,14 +91,20 @@ TOOLS = [
             },
             "required": ["path", "content"],
         },
-    },
-    {
-        "name": "edit_file",
-        "description": (
+        icon=EDIT_ICON,
+        doing="Writing",
+        done="Wrote",
+        subject="path",
+        asks="Wants to write",
+        edits=True,
+    ),
+    Tool(
+        name="edit_file",
+        description=(
             "Replace text in a file in the workspace. old_text must be in the file exactly once, unless all is true, "
             "which replaces every time it's there; include enough around it to make it so. The file has to be read first."
         ),
-        "parameters": {
+        parameters={
             "type": "object",
             "properties": {
                 "path": {"type": "string", "description": "The file's path, relative to the workspace."},
@@ -64,15 +114,21 @@ TOOLS = [
             },
             "required": ["path", "old_text", "new_text"],
         },
-    },
-    {
-        "name": "replace",
-        "description": (
+        icon=EDIT_ICON,
+        doing="Editing",
+        done="Edited",
+        subject="path",
+        asks="Wants to edit",
+        edits=True,
+    ),
+    Tool(
+        name="replace",
+        description=(
             "Replace a file that isn't text, like an image, with a copy of another that isn't text either, or make one "
             "as a copy. Change such files with it, not with commands like cp, so the change can be undone. Text files "
             "are changed with edit_file or write_file. A file that exists has to be read first."
         ),
-        "parameters": {
+        parameters={
             "type": "object",
             "properties": {
                 "path": {"type": "string", "description": "The file to replace or make."},
@@ -80,14 +136,20 @@ TOOLS = [
             },
             "required": ["path", "source"],
         },
-    },
-    {
-        "name": "list_files",
-        "description": (
+        icon=EDIT_ICON,
+        doing="Replacing",
+        done="Replaced",
+        subject="path",
+        asks="Wants to replace",
+        edits=True,
+    ),
+    Tool(
+        name="list_files",
+        description=(
             f"List the files in the workspace whose paths match a glob pattern, like **/*.py, at most {FOUND}. "
             f"Skips {', '.join(sorted(harness.sandbox.SKIPPED))}."
         ),
-        "parameters": {
+        parameters={
             "type": "object",
             "properties": {
                 "pattern": {"type": "string", "description": "The glob pattern, matched against the whole path."},
@@ -95,14 +157,18 @@ TOOLS = [
             },
             "required": ["pattern"],
         },
-    },
-    {
-        "name": "search_files",
-        "description": (
+        icon=FOLDER_ICON,
+        doing="Listing",
+        done="Listed",
+        subject="pattern",
+    ),
+    Tool(
+        name="search_files",
+        description=(
             f"Search the text files in the workspace for a regular expression, as Python writes them, giving each line "
             f"that matches as its path, line number and text, at most {FOUND}. Skips the folders list_files does."
         ),
-        "parameters": {
+        parameters={
             "type": "object",
             "properties": {
                 "pattern": {"type": "string", "description": "The regular expression."},
@@ -112,10 +178,14 @@ TOOLS = [
             },
             "required": ["pattern"],
         },
-    },
-    {
-        "name": "run",
-        "description": (
+        icon=SEARCH_ICON,
+        doing="Searching the files for",
+        done="Searched the files for",
+        subject="pattern",
+    ),
+    Tool(
+        name="run",
+        description=(
             "Run a command in your shell, in the workspace, and give what it printed and its exit status. Each command "
             "starts in the folder the last one ended in, with the variables it exported. Unless you're told the "
             "sandbox is off, it runs in a sandbox: it can read and write only the workspace, the folders added to it "
@@ -129,7 +199,7 @@ TOOLS = [
             "other commands need while it runs. With scratch, it runs in your scratchpad, where it can change nothing "
             "but the scratchpad and your artifacts."
         ),
-        "parameters": {
+        parameters={
             "type": "object",
             "properties": {
                 "command": {"type": "string", "description": "The command, as typed in your shell."},
@@ -145,53 +215,150 @@ TOOLS = [
             },
             "required": ["command"],
         },
-    },
-    {
-        "name": "command_output",
-        "description": "Give what a command running in the background has printed so far, and whether it has ended.",
-        "parameters": {
-            "type": "object",
-            "properties": {"id": {"type": "string", "description": "The command's id, as run gave it."}},
-            "required": ["id"],
-        },
-    },
-    {
-        "name": "kill_command",
-        "description": "Stop a command running in the background.",
-        "parameters": {
-            "type": "object",
-            "properties": {"id": {"type": "string", "description": "The command's id, as run gave it."}},
-            "required": ["id"],
-        },
-    },
-]
-# The tool that hands work to a subagent. Only the tab's own agent gets it, so subagents can't start their own.
-TASK = {
-    "name": "task",
-    "description": (
-        "Hand a self-contained piece of work to a subagent: another agent, in the same folder with the same tools, "
-        "that works on it alone, in the background: you go on at once, and you're told when it's done, with its "
-        "final reply. Use it for work that would fill your context, like "
-        "searching through much code, or for separate pieces that can go on at once, by calling it several times in "
-        "one answer. Say all it needs in the prompt: it sees nothing else. With quick, it uses a faster, cheaper "
-        "model, for simple work like finding things."
+        icon=TERMINAL_ICON,
+        doing="Running",
+        done="Ran",
+        subject="command",
+        asks="Wants to run",
     ),
-    "parameters": {
-        "type": "object",
-        "properties": {
-            "description": {"type": "string", "description": "What it's for, in three to six words."},
-            "prompt": {"type": "string", "description": "The work, and everything the subagent needs to do it."},
-            "quick": {"type": "boolean", "description": "Use the faster, cheaper model."},
+    Tool(
+        name="command_output",
+        description="Give what a command running in the background has printed so far, and whether it has ended.",
+        parameters={
+            "type": "object",
+            "properties": {"id": {"type": "string", "description": "The command's id, as run gave it."}},
+            "required": ["id"],
         },
-        "required": ["description", "prompt"],
-    },
-}
-# READING tools only read, so they never ask first. EDITING tools change files, and ask first only in Ask mode.
-READING = {"read_file", "list_files", "search_files"}
-# Tools that never ask first, even in Chat mode: the reading tools, the two that only watch or stop a background
-# command, task, since a subagent's own calls ask in its tab, and the tools for the agent's own memories and artifacts.
-UNASKED = READING | {"command_output", "kill_command", "task", harness.artifacts.TOOL["name"]} | harness.memories.NAMES
-EDITING = {"write_file", "edit_file", "replace"}
+        icon=TERMINAL_ICON,
+        doing="Checking",
+        done="Checked",
+        subject="id",
+    ),
+    Tool(
+        name="kill_command",
+        description="Stop a command running in the background.",
+        parameters={
+            "type": "object",
+            "properties": {"id": {"type": "string", "description": "The command's id, as run gave it."}},
+            "required": ["id"],
+        },
+        icon=TERMINAL_ICON,
+        doing="Stopping",
+        done="Stopped",
+        subject="id",
+    ),
+    Tool(
+        name="recall",
+        description=(
+            "List your memories of this folder, the latest changed first, each by its name with its first "
+            f"{harness.memories.HEAD_LINES} lines. With query, only those that hold it, case ignored."
+        ),
+        parameters={
+            "type": "object",
+            "properties": {"query": {"type": "string", "description": "Text the memories must hold."}},
+        },
+        icon=MEMORY_ICON,
+        doing="Recalling memories of",
+        done="Recalled memories of",
+        subject="query",
+    ),
+    Tool(
+        name="remember",
+        description="Read a memory in full, by its name.",
+        parameters={
+            "type": "object",
+            "properties": {"name": {"type": "string", "description": "The memory's name."}},
+            "required": ["name"],
+        },
+        icon=MEMORY_ICON,
+        doing="Remembering",
+        done="Remembered",
+        subject="name",
+    ),
+    Tool(
+        name="memorize",
+        description=(
+            "Save a memory, making it, or replacing all it holds if it exists; remember one that exists first, to keep "
+            "what's still true. Start it with a line that sums it up, since recall shows only its first lines."
+        ),
+        parameters={
+            "type": "object",
+            "properties": {
+                "name": {"type": "string", "description": "Its name: a few words in lowercase, joined by dashes."},
+                "content": {"type": "string", "description": "Everything the memory is to hold, as Markdown."},
+            },
+            "required": ["name", "content"],
+        },
+        icon=MEMORY_ICON,
+        doing="Memorizing",
+        done="Memorized",
+        subject="name",
+    ),
+    Tool(
+        name="forget",
+        description="Delete a memory that's wrong or no longer needed, by its name.",
+        parameters={
+            "type": "object",
+            "properties": {"name": {"type": "string", "description": "The memory's name."}},
+            "required": ["name"],
+        },
+        icon=MEMORY_ICON,
+        doing="Forgetting",
+        done="Forgot",
+        subject="name",
+    ),
+    Tool(
+        name="make_artifact",
+        description=(
+            "Make a web page to show the user something, like logos to pick from, a diagram or a chart, and open it in "
+            "their browser: an artifact, kept with the session apart from the work. It replaces one of the same name, "
+            "and opens it again. Give a whole HTML document, with its styles and scripts in it."
+        ),
+        parameters={
+            "type": "object",
+            "properties": {
+                "name": {"type": "string", "description": "Its name: a few words in lowercase, joined by dashes."},
+                "content": {"type": "string", "description": "The whole HTML document."},
+            },
+            "required": ["name", "content"],
+        },
+        icon=ARTIFACT_ICON,
+        doing="Making artifact",
+        done="Made artifact",
+        subject="name",
+    ),
+    # Hands work to a subagent. Only the tab's own agent gets it, so subagents can't start their own.
+    Tool(
+        name="task",
+        description=(
+            "Hand a self-contained piece of work to a subagent: another agent, in the same folder with the same tools, "
+            "that works on it alone, in the background: you go on at once, and you're told when it's done, with its "
+            "final reply. Use it for work that would fill your context, like "
+            "searching through much code, or for separate pieces that can go on at once, by calling it several times in "
+            "one answer. Say all it needs in the prompt: it sees nothing else. With quick, it uses a faster, cheaper "
+            "model, for simple work like finding things."
+        ),
+        parameters={
+            "type": "object",
+            "properties": {
+                "description": {"type": "string", "description": "What it's for, in three to six words."},
+                "prompt": {"type": "string", "description": "The work, and everything the subagent needs to do it."},
+                "quick": {"type": "boolean", "description": "Use the faster, cheaper model."},
+            },
+            "required": ["description", "prompt"],
+        },
+        icon=SUBAGENT_ICON,
+        doing="Subagent:",
+        done="Subagent:",
+        subject="description",
+    ),
+]
+
+
+# The tool with this name. A name no tool has, which a model can make up, gets a stand-in that asks first.
+def find_tool(name: str) -> Tool:
+    stand_in = Tool(name, "", {}, TERMINAL_ICON, name, name, "", asks=f"Wants to {name}")
+    return next((tool for tool in TOOLS if tool.name == name), stand_in)
 
 
 # Returns the text with old replaced by new, and how many times old was found. A replacement character in old matches
@@ -203,7 +370,7 @@ def apply_edit(before: str, old: str, new: str, every: bool) -> tuple[str, int]:
     pattern = re.compile("([\udc80-\udcff]+|\ufffd)".join(map(re.escape, old.split("\ufffd"))))
     parts = new.split("\ufffd")
 
-    def replace_match(match: re.Match[str]) -> str:
+    def replace_match(match: Match[str]) -> str:
         runs = match.groups()
         if len(parts) - 1 != len(runs):
             return new
@@ -214,20 +381,20 @@ def apply_edit(before: str, old: str, new: str, every: bool) -> tuple[str, int]:
 
 # Runs a file tool and returns {content, changed}: what the model is told, and (path, content before) for the file it
 # changed, or None. A tool that changes text also returns diff, which the tab shows. Raises ToolError.
-def run_tool(files: harness.workspace_files.WorkspaceFiles, name: str, arguments: dict) -> dict:
+def run_tool(files: WorkspaceFiles, name: str, arguments: dict) -> dict:
     def get(key: str, kind: type, default: str | int | bool | None = None):
         value = arguments.get(key, default)
         if value is None and default is None:
-            raise harness.workspace_files.ToolError(f"It needs {key}.")
+            raise ToolError(f"It needs {key}.")
         if not isinstance(value, kind):
-            raise harness.workspace_files.ToolError(f"{key} must be a {kind.__name__}.")
+            raise ToolError(f"{key} must be a {kind.__name__}.")
         return value
 
     if name == "read_file":
         path = get("path", str)
         data = files.read_data(path)
         if data is None:
-            raise harness.workspace_files.ToolError(f"{path} doesn't exist.")
+            raise ToolError(f"{path} doesn't exist.")
         # A file that isn't text is only described, but it counts as read, so replace can change it.
         if not harness.workspace_files.is_textual(data):
             files.mark_seen(path, data)
@@ -269,14 +436,12 @@ def run_tool(files: harness.workspace_files.WorkspaceFiles, name: str, arguments
         source = get("source", str)
         data = files.read_data(source)
         if data is None:
-            raise harness.workspace_files.ToolError(f"{source} doesn't exist.")
+            raise ToolError(f"{source} doesn't exist.")
         if harness.workspace_files.is_textual(data):
-            raise harness.workspace_files.ToolError(
-                f"{source} is text. Change text files with edit_file or write_file."
-            )
+            raise ToolError(f"{source} is text. Change text files with edit_file or write_file.")
         before = files.read_data(path)
         if before and harness.workspace_files.is_textual(before):
-            raise harness.workspace_files.ToolError(f"{path} is text. Change it with edit_file or write_file.")
+            raise ToolError(f"{path} is text. Change it with edit_file or write_file.")
         files.check_change(path, before)
         files.write(path, data)
         files.mark_seen(path, data)
@@ -292,19 +457,15 @@ def run_tool(files: harness.workspace_files.WorkspaceFiles, name: str, arguments
         every = get("all", bool, False)
         before = files.read_text(path)
         if before is None:
-            raise harness.workspace_files.ToolError(f"{path} doesn't exist.")
+            raise ToolError(f"{path} doesn't exist.")
         files.check_change(path, before)
         if not old:
-            raise harness.workspace_files.ToolError("old_text is empty.")
+            raise ToolError("old_text is empty.")
         after, count = apply_edit(before, old, new, every)
         if count == 0:
-            raise harness.workspace_files.ToolError(
-                f"old_text isn't in {path}. Read it again and give the text exactly."
-            )
+            raise ToolError(f"old_text isn't in {path}. Read it again and give the text exactly.")
         if count > 1 and not every:
-            raise harness.workspace_files.ToolError(
-                f"old_text is in {path} {count} times. Give more of what's around it, or set all."
-            )
+            raise ToolError(f"old_text is in {path} {count} times. Give more of what's around it, or set all.")
         files.write(path, after)
         files.mark_seen(path, after)
         replaced = f"{count} times" if count > 1 else "once"
@@ -317,7 +478,7 @@ def run_tool(files: harness.workspace_files.WorkspaceFiles, name: str, arguments
         pattern = get("pattern", str)
         found = []
         for path in files.walk(get("path", str, ".")):
-            if pathlib.PurePath(path).full_match(pattern) or fnmatch.fnmatch(os.path.basename(path), pattern):
+            if PurePath(path).full_match(pattern) or fnmatch.fnmatch(os.path.basename(path), pattern):
                 found.append(path)
                 if len(found) == FOUND:
                     break
@@ -329,7 +490,7 @@ def run_tool(files: harness.workspace_files.WorkspaceFiles, name: str, arguments
         try:
             expression = re.compile(get("pattern", str), re.IGNORECASE if get("ignore_case", bool, False) else 0)
         except re.error as error:
-            raise harness.workspace_files.ToolError(f"The pattern isn't a regular expression: {error}.") from None
+            raise ToolError(f"The pattern isn't a regular expression: {error}.") from None
         named = get("glob", str, "*")
         found = []
         for path in files.walk(get("path", str, ".")):
@@ -337,7 +498,7 @@ def run_tool(files: harness.workspace_files.WorkspaceFiles, name: str, arguments
                 continue
             try:
                 text = files.read_text(path)
-            except harness.workspace_files.ToolError:
+            except ToolError:
                 continue
             for number, line in enumerate((text or "").splitlines(), 1):
                 if expression.search(line):
@@ -350,12 +511,12 @@ def run_tool(files: harness.workspace_files.WorkspaceFiles, name: str, arguments
         if len(found) == FOUND:
             content += f"\n\n(Only the first {FOUND}.)"
         return {"content": content, "changed": None}
-    raise harness.workspace_files.ToolError(f"There's no tool named {name}.")
+    raise ToolError(f"There's no tool named {name}.")
 
 
 # The diff of what a call would change in a file, to show while the call waits to be allowed. "" if it can't be worked
 # out, as when old_text isn't in the file.
-def preview(files: harness.workspace_files.WorkspaceFiles, name: str, arguments: dict) -> str:
+def preview(files: WorkspaceFiles, name: str, arguments: dict) -> str:
     try:
         path = arguments["path"]
         before = files.read_text(path) or ""
@@ -368,7 +529,7 @@ def preview(files: harness.workspace_files.WorkspaceFiles, name: str, arguments:
         else:
             return ""
         return diff(before, after, path)
-    except KeyError, TypeError, AttributeError, harness.workspace_files.ToolError:
+    except KeyError, TypeError, AttributeError, ToolError:
         return ""
 
 
@@ -376,32 +537,3 @@ def preview(files: harness.workspace_files.WorkspaceFiles, name: str, arguments:
 def diff(before: str, after: str, path: str) -> str:
     lines = difflib.unified_diff(before.splitlines(), after.splitlines(), f"a/{path}", f"b/{path}", lineterm="", n=2)
     return harness.workspace_files.format_for_display("\n".join(list(lines)[2:]))
-
-
-# A line saying what a call does, as its block shows it, like "Edit gui/tabs.py".
-def summarize_call(name: str, arguments: dict | None) -> str:
-    arguments = arguments or {}
-    path = arguments.get("path") or "."
-    if name == "read_file":
-        return f"Read {path}"
-    if name == "write_file":
-        return f"Write {path}"
-    if name == "edit_file":
-        return f"Edit {path}"
-    if name == "replace":
-        return f"Replace {path}"
-    if name == "list_files":
-        return f"List {arguments.get('pattern', '')}" + (f" in {path}" if path != "." else "")
-    if name == "search_files":
-        return f"Search for {arguments.get('pattern', '')}" + (f" in {path}" if path != "." else "")
-    if name == "run":
-        return f"$ {arguments.get('command', '')}" + (" &" if arguments.get("background") else "")
-    if name == "task":
-        return f"Task: {arguments.get('description', '')}"
-    if name == "command_output":
-        return f"Output of {arguments.get('id', '')}"
-    if name == "kill_command":
-        return f"Kill {arguments.get('id', '')}"
-    if name == "make_artifact":
-        return f"Make artifact {arguments.get('name', '')}"
-    return name

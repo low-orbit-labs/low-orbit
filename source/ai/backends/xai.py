@@ -1,30 +1,32 @@
+from collections.abc import Callable
+from httpx2 import Response, TransportError
+from ai.backends.exchange import AIError
+
 import base64
-import collections.abc
 
 import httpx2
 
 import ai.backends.wav
-import ai.llm
 
 URL = "https://api.x.ai/v1"
 
 
 # Sends a request straight to xAI, since OpenAI's library doesn't cover xAI's speech, and returns the response.
-def call(send: collections.abc.Callable[[], httpx2.Response]) -> httpx2.Response:
+def call(send: Callable[[], Response]) -> Response:
     try:
         response = send()
-    except httpx2.TransportError:
-        raise ai.llm.AIError("Couldn't reach xAI. Check the internet connection.") from None
+    except TransportError:
+        raise AIError("Couldn't reach xAI. Check the internet connection.") from None
     if response.status_code in (401, 403):
-        raise ai.llm.AIError("xAI rejected the API key.")
+        raise AIError("xAI rejected the API key.")
     if response.status_code == 429:
-        raise ai.llm.AIError("xAI's rate limit was reached. Try again shortly.")
+        raise AIError("xAI's rate limit was reached. Try again shortly.")
     if response.status_code >= 400:
         try:
             message = response.json().get("error") or response.text
         except ValueError:
             message = response.text
-        raise ai.llm.AIError(f"xAI returned an error ({response.status_code}): {str(message)[:300]}")
+        raise AIError(f"xAI returned an error ({response.status_code}): {str(message)[:300]}")
     return response
 
 

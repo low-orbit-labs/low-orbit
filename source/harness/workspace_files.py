@@ -1,18 +1,23 @@
+from collections.abc import Iterator
+from ctypes import CDLL, Structure
+from pathlib import Path, PurePath
+from subprocess import CompletedProcess
+from typing import Final
+from harness.sandbox import SandboxPolicy
+from shell.ssh import SshHost
+
 import base64
-import collections.abc
 import ctypes
 import errno
 import hashlib
 import os
-import pathlib
 import shlex
 import stat
-import subprocess
 import sys
 import time
+import typing
 
 import harness.sandbox
-import shell.ssh
 
 
 # Whether a file's data is text: it has no zero byte near its start.
@@ -63,7 +68,7 @@ class Missing(ToolError):
 
 # Only Linux's kernel resolves a path beneath a folder; elsewhere, PathFiles does what it can.
 if sys.platform == "linux":
-    _libc = ctypes.CDLL(None, use_errno=True)
+    _libc = CDLL(None, use_errno=True)
     _libc.syscall.restype = ctypes.c_long
 OPENAT2 = 437
 # Path resolution may not leave the folder it starts from, nor follow /proc's links to open files.
@@ -71,14 +76,14 @@ RESOLVE_BENEATH = 0x08
 RESOLVE_NO_MAGICLINKS = 0x02
 
 
-class _How(ctypes.Structure):
+class _How(Structure):
     _fields_ = [("flags", ctypes.c_uint64), ("mode", ctypes.c_uint64), ("resolve", ctypes.c_uint64)]
 
 
 # The files a tab's agent works on. The kernel keeps each path inside the workspace or another folder the agent may
 # reach. Secrets are never shown, and files that run commands later, like git's hooks, are never changed.
 class WorkspaceFiles:
-    def __init__(self, policy: harness.sandbox.SandboxPolicy):
+    def __init__(self, policy: SandboxPolicy):
         self.policy = policy
         # A hash of what the agent last saw of each file it read or changed, by path. The agent can change a file only
         # if it still matches, so it must read again a file that something else changed.
@@ -88,12 +93,13 @@ class WorkspaceFiles:
 
     # A path the model gave, made relative to the workspace if it's inside it. A path elsewhere stays absolute, and
     # raises ToolError unless it's in an added folder or one of the agent's own, or outside mode is on.
+    @typing.final
     def make_relative(self, path: str) -> str:
         path = (path or ".").strip()
         if path.startswith("~"):
             path = os.path.expanduser(path)
         if os.path.isabs(path):
-            given = pathlib.Path(os.path.normpath(path))
+            given = Path(os.path.normpath(path))
             if given.is_relative_to(self.policy.workspace):
                 return str(given.relative_to(self.policy.workspace)) or "."
             added = any(given.is_relative_to(folder) for folder in self.policy.added)
@@ -106,18 +112,20 @@ class WorkspaceFiles:
         return path
 
     # Which of the agent's own folders, the scratchpad or the artifacts, an absolute path is in, or None.
-    def find_own(self, path: str | pathlib.PurePath) -> pathlib.Path | None:
-        given = pathlib.PurePath(path)
+    @typing.final
+    def find_own(self, path: str | PurePath) -> Path | None:
+        given = PurePath(path)
         folders = (self.policy.scratch, self.policy.artifacts)
         return next((folder for folder in folders if folder is not None and given.is_relative_to(folder)), None)
 
     # Opens path beneath the workspace, or raises ToolError. A file to write is checked before it's made, and can't be
     # a link or have other hard links. Opening never waits on something like a named pipe.
+    @typing.final
     def open(self, path: str, flags: int, mode: int = 0o644) -> int:
         relative = self.make_relative(path)
         writing = bool(flags & (os.O_WRONLY | os.O_RDWR | os.O_CREAT))
 
-        def check(real: pathlib.Path):
+        def check(real: Path):
             if harness.sandbox.is_hidden(self.policy, real) or harness.sandbox.is_secret_file(real):
                 raise ToolError(f"{path} holds secrets, which are never shown.")
             if writing and harness.sandbox.is_protected(self.policy, real):
@@ -128,7 +136,7 @@ class WorkspaceFiles:
         if writing:
             folder = self.open(os.path.dirname(relative) or ".", os.O_PATH | os.O_DIRECTORY)
             try:
-                check(pathlib.Path(os.readlink(f"/proc/self/fd/{folder}")) / os.path.basename(relative))
+                check(Path(os.readlink(f"/proc/self/fd/{folder}")) / os.path.basename(relative))
             finally:
                 os.close(folder)
         if writing:
@@ -139,7 +147,7 @@ class WorkspaceFiles:
         # A path outside them all, which outside mode allows, is absolute and may lead anywhere.
         base, inside, resolve = self.policy.workspace, relative, RESOLVE_BENEATH | RESOLVE_NO_MAGICLINKS
         if os.path.isabs(relative):
-            given = pathlib.Path(relative)
+            given = Path(relative)
             folder = next((folder for folder in self.policy.added if given.is_relative_to(folder)), None)
             folder = folder or self.find_own(given)
             if folder is not None:
@@ -165,7 +173,7 @@ class WorkspaceFiles:
                 raise ToolError(f"{path} is a link. Change the file it leads to instead.")
             raise ToolError(f"Couldn't open {path}: {os.strerror(number)}.")
         try:
-            check(pathlib.Path(os.readlink(f"/proc/self/fd/{descriptor}")))
+            check(Path(os.readlink(f"/proc/self/fd/{descriptor}")))
             found = os.fstat(descriptor)
             if not flags & os.O_PATH and not (stat.S_ISREG(found.st_mode) or stat.S_ISDIR(found.st_mode)):
                 raise ToolError(f"{path} isn't a file or a folder.")
@@ -188,6 +196,7 @@ class WorkspaceFiles:
             return file.read()
 
     # The text of the file at path, or None if it doesn't exist.
+    @typing.final
     def read_text(self, path: str) -> str | None:
         data = self.read_data(path)
         if data is not None and not is_textual(data):
@@ -195,16 +204,19 @@ class WorkspaceFiles:
         return None if data is None else decode_text(data)
 
     # What the file at path holds, as a turn's changes keep it.
+    @typing.final
     def read_contents(self, path: str) -> str | dict | None:
         return encode_for_changes(self.read_data(path))
 
     # Records what the agent saw of the file at path: its text, or its bytes if it isn't text.
+    @typing.final
     def mark_seen(self, path: str, held: str | bytes):
         self.seen[os.path.normpath(self.make_relative(path))] = digest(held)
 
     # The path of a file that may be written, relative to the workspace. Raises ToolError saying why if it can't be.
-    def check_writable(self, path: str) -> pathlib.PurePath:
-        relative = pathlib.PurePath(self.make_relative(path))
+    @typing.final
+    def check_writable(self, path: str) -> PurePath:
+        relative = PurePath(self.make_relative(path))
         if relative.name in ("", ".", ".."):
             raise ToolError(f"{path} isn't a file's path.")
         # A path outside the workspace is absolute, so joining it to the workspace leaves it unchanged.
@@ -216,6 +228,7 @@ class WorkspaceFiles:
 
     # Raises ToolError unless the agent may change the file at path: it must be writable, and the agent must have seen
     # it as it is now. held is its contents, as mark_seen takes them, or None if it doesn't exist.
+    @typing.final
     def check_change(self, path: str, held: str | bytes | None):
         self.check_writable(path)
         if held is None:
@@ -234,7 +247,7 @@ class WorkspaceFiles:
         # or from the root in outside mode.
         folder, parts = ".", relative.parent.parts
         if relative.is_absolute():
-            root = self.find_own(relative) or pathlib.PurePath("/")
+            root = self.find_own(relative) or PurePath("/")
             base = next((added for added in self.policy.added if relative.is_relative_to(added)), root)
             folder, parts = str(base), relative.parent.relative_to(base).parts
         for part in parts:
@@ -271,7 +284,7 @@ class WorkspaceFiles:
 
     # The workspace's files under folder, as paths relative to the workspace. Each folder's files come before its
     # subfolders'. Links aren't followed and the SKIPPED folders aren't entered.
-    def walk(self, folder: str = ".") -> collections.abc.Iterator[str]:
+    def walk(self, folder: str = ".") -> Iterator[str]:
         relative = self.make_relative(folder)
         descriptor = self.open(relative, os.O_RDONLY | os.O_DIRECTORY)
         try:
@@ -302,10 +315,10 @@ class WorkspaceFiles:
 # and checked, as WorkspaceFiles.open checks one, before it's used, so a link swapped in between isn't caught.
 class PathFiles(WorkspaceFiles):
     # The real path that path leads to, and whether it's there.
-    def _resolve(self, path: str, writing: bool = False) -> tuple[pathlib.Path, bool]:
+    def _resolve(self, path: str, writing: bool = False) -> tuple[Path, bool]:
         relative = self.make_relative(path)
         given = self.policy.workspace / relative
-        real = pathlib.Path(os.path.realpath(given))
+        real = Path(os.path.realpath(given))
         # A path in an added folder or one of the agent's own must stay in that folder, like one in the workspace. A
         # path outside them all, which outside mode allows, may lead anywhere.
         base = self.policy.workspace
@@ -376,7 +389,7 @@ class PathFiles(WorkspaceFiles):
         except OSError as error:
             raise ToolError(f"Couldn't delete {path}: {error.strerror}.") from None
 
-    def walk(self, folder: str = ".") -> collections.abc.Iterator[str]:
+    def walk(self, folder: str = ".") -> Iterator[str]:
         relative = self.make_relative(folder)
         real, there = self._resolve(folder)
         if not there:
@@ -394,7 +407,7 @@ class PathFiles(WorkspaceFiles):
 
 
 # The files of a workspace on this machine.
-def make_local(policy: harness.sandbox.SandboxPolicy) -> WorkspaceFiles:
+def make_local(policy: SandboxPolicy) -> WorkspaceFiles:
     return WorkspaceFiles(policy) if sys.platform == "linux" else PathFiles(policy)
 
 
@@ -434,13 +447,13 @@ KNOWN = 3
 # A workspace's files on another machine. That machine resolves each path, which must be in the workspace unless
 # outside mode is on.
 class RemoteFiles(WorkspaceFiles):
-    def __init__(self, policy: harness.sandbox.SandboxPolicy, host: shell.ssh.SshHost):
+    def __init__(self, policy: SandboxPolicy, host: SshHost):
         super().__init__(policy)
-        self.host = host
+        self.host: Final = host
         # What get_kind found at each path, as {path from the workspace: (when, what get_kind returned or raised)}.
         self._known = {}
 
-    def _run_script(self, *arguments: str, data: bytes = b"") -> subprocess.CompletedProcess[bytes]:
+    def _run_script(self, *arguments: str, data: bytes = b"") -> CompletedProcess[bytes]:
         skipped = " -o ".join(f"-name {shlex.quote(name)}" for name in sorted(harness.sandbox.SKIPPED))
         done = self.host.run(REMOTE_FILES.replace("SKIPPED", skipped), *arguments, data=data)
         if done.returncode == 255:
@@ -449,7 +462,7 @@ class RemoteFiles(WorkspaceFiles):
 
     # The real path that path leads to on the other machine, checked as WorkspaceFiles.open checks one, and whether it's
     # there.
-    def _resolve(self, path: str, writing: bool = False) -> tuple[pathlib.Path, bool]:
+    def _resolve(self, path: str, writing: bool = False) -> tuple[Path, bool]:
         relative = self.make_relative(path)
         given = relative if os.path.isabs(relative) else os.path.join(".", relative)
         done = self._run_script("resolve", given, str(self.policy.workspace))
@@ -457,7 +470,7 @@ class RemoteFiles(WorkspaceFiles):
         if done.returncode or len(parts) != 4:
             raise ToolError(f"Couldn't find {path} on {self.host.name}.")
         found, rest, link, names = parts
-        real = pathlib.Path(found, rest)
+        real = Path(found, rest)
         workspace = self.policy.workspace
         if not self.outside and real != workspace and not real.is_relative_to(workspace):
             raise ToolError(f"{path} leads outside the workspace.")
@@ -521,7 +534,7 @@ class RemoteFiles(WorkspaceFiles):
             raise ToolError(f"Couldn't delete {path}.")
 
     # In WorkspaceFiles.walk's order: each folder's files, then its subfolders'.
-    def walk(self, folder: str = ".") -> collections.abc.Iterator[str]:
+    def walk(self, folder: str = ".") -> Iterator[str]:
         relative = self.make_relative(folder)
         real, there = self._resolve(folder)
         if not there:
@@ -530,7 +543,7 @@ class RemoteFiles(WorkspaceFiles):
         if done.returncode:
             raise ToolError(f"{folder} isn't a folder.")
         found = [
-            pathlib.Path(os.path.normpath(os.path.join(relative, os.fsdecode(name))))
+            Path(os.path.normpath(os.path.join(relative, os.fsdecode(name))))
             for name in done.stdout.split(b"\0")
             if name
         ]

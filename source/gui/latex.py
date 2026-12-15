@@ -1,12 +1,27 @@
+from re import Match
+from PySide6.QtCore import QBuffer, QByteArray, QIODevice, QRectF, Qt
+from PySide6.QtGui import (
+    QColor,
+    QFont,
+    QFontInfo,
+    QFontMetrics,
+    QFontMetricsF,
+    QGuiApplication,
+    QImage,
+    QImageWriter,
+    QPainter,
+    QTextCursor,
+    QTextDocument,
+)
+from PySide6.QtSvg import QSvgRenderer
+from ziamath import Latex
+
 import base64
 import functools
 import html
 import math
 import re
 
-import PySide6.QtCore
-import PySide6.QtGui
-import PySide6.QtSvg
 import ziamath
 
 # Qt draws ziamath's SVG 1.1, but not its SVG 2.
@@ -35,7 +50,7 @@ MARKS = re.compile("[\U00100000-\U0010fffd]")
 def take_math(markdown: str) -> tuple[str, list[tuple[str, str, bool]]]:
     maths = []
 
-    def mark(match: re.Match[str]) -> str:
+    def mark(match: Match[str]) -> str:
         kind = match.lastgroup
         if kind == "code":
             return match.group()
@@ -55,42 +70,42 @@ def take_math(markdown: str) -> tuple[str, list[tuple[str, str, bool]]]:
 # The document's HTML, with each math that take_math() marked drawn in its place, sized to the font and in the color.
 # Displayed math in a paragraph of its own is centered.
 def make_html(
-    document: PySide6.QtGui.QTextDocument,
+    document: QTextDocument,
     maths: list[tuple[str, str, bool]],
-    font: PySide6.QtGui.QFont,
-    color: PySide6.QtGui.QColor,
+    font: QFont,
+    color: QColor,
 ) -> str:
     if not maths:
         return document.toHtml()
-    metrics = PySide6.QtGui.QFontMetricsF(font)
+    metrics = QFontMetricsF(font)
     size = metrics.xHeight() / X_HEIGHT
-    ratio = max(screen.devicePixelRatio() for screen in PySide6.QtGui.QGuiApplication.screens())
+    ratio = max(screen.devicePixelRatio() for screen in QGuiApplication.screens())
     # Qt Quick aligns a picture's middle to half the font's x-height above the baseline, so each picture reaches that
     # much further above its baseline than below.
     gap = metrics.ascent() - metrics.descent()
-    guess = round(2 * gap * PySide6.QtGui.QFontInfo(font).pixelSize() / metrics.xHeight())
+    guess = round(2 * gap * QFontInfo(font).pixelSize() / metrics.xHeight())
     halves = {}
     for pixels in range(max(1, guess - 4), guess + 5):
-        sized = PySide6.QtGui.QFont(font)
+        sized = QFont(font)
         sized.setPixelSize(pixels)
-        halves[pixels] = PySide6.QtGui.QFontMetrics(sized).xHeight() / 2
+        halves[pixels] = QFontMetrics(sized).xHeight() / 2
     pixels = min(halves, key=lambda pixels: (halves[pixels] % 1, abs(halves[pixels] - gap)))
     padding = (metrics.ascent(), metrics.descent(), halves[pixels])
     marks = {chr(FIRST + index): index for index in range(len(maths))}
     alone = set()
-    cursor = PySide6.QtGui.QTextCursor(document)
+    cursor = QTextCursor(document)
     block = document.begin()
     while block.isValid():
         index = marks.get(block.text().strip())
         if index is not None and maths[index][2]:
             alone.add(index)
             style = block.blockFormat()
-            style.setAlignment(PySide6.QtCore.Qt.AlignmentFlag.AlignHCenter)
+            style.setAlignment(Qt.AlignmentFlag.AlignHCenter)
             cursor.setPosition(block.position())
             cursor.setBlockFormat(style)
         block = block.next()
 
-    def make_picture(match: re.Match[str]) -> str:
+    def make_picture(match: Match[str]) -> str:
         index = marks.get(match.group())
         if index is None:
             return match.group()
@@ -115,8 +130,8 @@ def make_html(
 def draw(
     latex: str, display: bool, size: float, color: str, ratio: float, padding: tuple[float, float, float] | None
 ) -> tuple[str, int, float]:
-    formula = ziamath.Latex(latex, size=size, color=color, inline=not display)
-    renderer = PySide6.QtSvg.QSvgRenderer(PySide6.QtCore.QByteArray(formula.svg().encode()))
+    formula = Latex(latex, size=size, color=color, inline=not display)
+    renderer = QSvgRenderer(QByteArray(formula.svg().encode()))
     box = renderer.viewBoxF()
     above, below = -box.top(), box.bottom()
     if padding is None:
@@ -126,17 +141,13 @@ def draw(
         descent = math.ceil(max(below, text_descent, above - half, text_ascent - half))
         ascent = descent + half
     width = math.ceil(box.width())
-    image = PySide6.QtGui.QImage(
-        round(width * ratio), round((ascent + descent) * ratio), PySide6.QtGui.QImage.Format.Format_ARGB32_Premultiplied
-    )
-    image.fill(PySide6.QtCore.Qt.GlobalColor.transparent)
-    painter = PySide6.QtGui.QPainter(image)
-    renderer.render(
-        painter, PySide6.QtCore.QRectF(0, (ascent - above) * ratio, box.width() * ratio, box.height() * ratio)
-    )
+    image = QImage(round(width * ratio), round((ascent + descent) * ratio), QImage.Format.Format_ARGB32_Premultiplied)
+    image.fill(Qt.GlobalColor.transparent)
+    painter = QPainter(image)
+    renderer.render(painter, QRectF(0, (ascent - above) * ratio, box.width() * ratio, box.height() * ratio))
     painter.end()
-    data = PySide6.QtCore.QByteArray()
-    buffer = PySide6.QtCore.QBuffer(data)
-    buffer.open(PySide6.QtCore.QIODevice.OpenModeFlag.WriteOnly)
-    PySide6.QtGui.QImageWriter(buffer, b"PNG").write(image)
+    data = QByteArray()
+    buffer = QBuffer(data)
+    buffer.open(QIODevice.OpenModeFlag.WriteOnly)
+    QImageWriter(buffer, b"PNG").write(image)
     return f"data:image/png;base64,{base64.b64encode(data.data()).decode()}", width, ascent + descent

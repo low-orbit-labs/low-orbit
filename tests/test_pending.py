@@ -1,6 +1,9 @@
+from pathlib import Path
+from harness.pending_changes import PendingChanges
+from harness.sandbox import SandboxPolicy
+
 import dataclasses
 import os
-import pathlib
 import re
 import subprocess
 import time
@@ -8,7 +11,6 @@ import time
 import pytest
 
 import harness.bubblewrap
-import harness.pending_changes
 import harness.sandbox
 import shell.shell
 
@@ -23,7 +25,7 @@ def policy(tmp_path, monkeypatch):
     (workspace / "gone.txt").write_text("bye\n")
     (workspace / "dir").mkdir()
     (workspace / "dir" / "old.txt").write_text("old\n")
-    return harness.sandbox.SandboxPolicy(
+    return SandboxPolicy(
         workspace=workspace,
         home=home,
         system=[*harness.sandbox.SYSTEM, str(shell.shell.INTEGRATION), *harness.sandbox.find_resolver()],
@@ -38,9 +40,7 @@ def policy(tmp_path, monkeypatch):
 
 needs_pending = pytest.mark.skipif(
     harness.bubblewrap.find_sandbox_problem() is not None
-    or not harness.bubblewrap.can_layer(
-        pathlib.Path("/tmp"), pathlib.Path.home() / ".local" / "share" / "low-orbit" / "harness"
-    ),
+    or not harness.bubblewrap.can_layer(Path("/tmp"), Path.home() / ".local" / "share" / "low-orbit" / "harness"),
     reason="bubblewrap can't mount a layer here",
 )
 
@@ -59,7 +59,7 @@ def run(pending, policy, script, saves=True):
 
 @needs_pending
 def test_commands_change_the_workspace_once_applied(policy):
-    pending = harness.pending_changes.PendingChanges(policy.home.parent / "pending")
+    pending = PendingChanges(policy.home.parent / "pending")
     started = time.time_ns()
     script = (
         "sed -i s/two/2/ a.txt; echo new > b.txt; rm gone.txt; mkdir -p __pycache__ && echo x > __pycache__/c.pyc; "
@@ -85,7 +85,7 @@ def test_commands_change_the_workspace_once_applied(policy):
 
 @needs_pending
 def test_a_folder_deleted_and_made_again(policy):
-    pending = harness.pending_changes.PendingChanges(policy.home.parent / "pending")
+    pending = PendingChanges(policy.home.parent / "pending")
     started = time.time_ns()
     _, layered = run(pending, policy, "rm -rf dir && mkdir dir && echo new > dir/new.txt\n")
     changed, _ = pending.apply_layer(layered, started)
@@ -95,7 +95,7 @@ def test_a_folder_deleted_and_made_again(policy):
 
 @needs_pending
 def test_a_file_changed_meanwhile_keeps_that_change(policy):
-    pending = harness.pending_changes.PendingChanges(policy.home.parent / "pending")
+    pending = PendingChanges(policy.home.parent / "pending")
     started = time.time_ns()
     _, layered = run(pending, policy, "echo command > a.txt; echo command > b.txt\n")
     # Another session changes it while the command runs.
@@ -108,7 +108,7 @@ def test_a_file_changed_meanwhile_keeps_that_change(policy):
 
 @needs_pending
 def test_git_is_read_only(policy):
-    pending = harness.pending_changes.PendingChanges(policy.home.parent / "pending")
+    pending = PendingChanges(policy.home.parent / "pending")
     _, layered = run(pending, policy, "echo other > .git/HEAD; echo hook > .git/hooks/pre-commit\n")
     assert pending.apply_layer(layered, time.time_ns()) == ({}, {})
     assert (policy.workspace / ".git" / "HEAD").read_text() == "ref: refs/heads/main\n"
@@ -119,7 +119,7 @@ def test_git_is_read_only(policy):
 # terminal's status bar runs git in the current folder. An existing repository stays as it is.
 @needs_pending
 def test_a_new_repository_is_kept_without_what_runs_programs(policy, tmp_path):
-    pending = harness.pending_changes.PendingChanges(policy.home.parent / "pending")
+    pending = PendingChanges(policy.home.parent / "pending")
     marker = tmp_path / "ran"
     script = (
         "git init -q lib && git -C lib remote add origin https://example.com/lib.git && echo code > lib/main.py && "
@@ -154,7 +154,7 @@ def test_a_new_repository_is_kept_without_what_runs_programs(policy, tmp_path):
 @needs_pending
 def test_the_folder_and_variables_carry_over(policy, monkeypatch):
     monkeypatch.setenv("LOW_ORBIT_TEST_GONE", "here")
-    pending = harness.pending_changes.PendingChanges(policy.home.parent / "pending")
+    pending = PendingChanges(policy.home.parent / "pending")
     _, layered = run(pending, policy, "cd dir; export FOO='a b'; unset LOW_ORBIT_TEST_GONE; echo kept > /tmp/kept\n")
     pending.apply_layer(layered, time.time_ns())
     # A command that doesn't save its state, like a background one, starts from the saved state but leaves it as it was.
@@ -165,7 +165,7 @@ def test_the_folder_and_variables_carry_over(policy, monkeypatch):
     pending.apply_layer(layered, time.time_ns())
     # The state is kept in the session's pending folder, so a reopened session carries on from it. Each command's
     # layer is gone once applied.
-    again = harness.pending_changes.PendingChanges(pending.root)
+    again = PendingChanges(pending.root)
     output, layered = run(again, policy, 'pwd; echo "$FOO"; cat /tmp/kept\n')
     assert output.splitlines() == [str(policy.workspace / "dir"), "a b", "kept"]
     again.apply_layer(layered, time.time_ns())
@@ -180,7 +180,7 @@ def test_unconfined_commands_have_a_layer_only(policy, monkeypatch):
     policy = dataclasses.replace(policy, unset=["LOW_ORBIT_TEST_TOKEN"])
     open_policy = harness.sandbox.unconfine(policy)
     outside = policy.home / "notes.txt"
-    pending = harness.pending_changes.PendingChanges(policy.home.parent / "pending")
+    pending = PendingChanges(policy.home.parent / "pending")
     # The secret is unset, with the sandbox on or off.
     output, layered = run(pending, policy, 'echo "token=$LOW_ORBIT_TEST_TOKEN"\n')
     assert output == "token=\n"

@@ -1,16 +1,17 @@
-import collections.abc
-import itertools
-import pathlib
+from collections.abc import Iterable, Iterator
+from pathlib import PurePath
+from pygments.lexer import Lexer
+from pygments.util import ClassNotFound
+from PySide6.QtCore import QObject, Qt
+from PySide6.QtGui import QTextBlock, QTextCharFormat, QTextCursor, QTextDocument, QTextFormat
+from PySide6.QtQuick import QQuickTextDocument
+from gui.theme import Theme
 
-import pygments.lexer
+import itertools
+
 import pygments.lexers
 import pygments.token
-import pygments.util
 import PySide6.QtCore
-import PySide6.QtGui
-import PySide6.QtQuick
-
-import gui.theme
 
 COLORS = {
     pygments.token.Comment: "muted",
@@ -37,13 +38,13 @@ TABLES = {"csv": ",", "tsv": "\t"}
 
 # Yields the colored runs of code as (start, end, theme color name), in UTF-16 units as Qt counts. A language that
 # Pygments doesn't know, or none, yields nothing.
-def find_colors(language: str, code: str) -> collections.abc.Iterator[tuple[int, int, str]]:
+def find_colors(language: str, code: str) -> Iterator[tuple[int, int, str]]:
     if language.lower() in TABLES:
         runs = _find_table_runs(code, TABLES[language.lower()])
     else:
         try:
             runs = _find_lexer_runs(pygments.lexers.get_lexer_by_name(language), code)
-        except pygments.util.ClassNotFound:
+        except ClassNotFound:
             return
     offsets = list(itertools.accumulate((2 if ord(c) > 0xFFFF else 1 for c in code), initial=0))
     for start, end, name in runs:
@@ -52,17 +53,17 @@ def find_colors(language: str, code: str) -> collections.abc.Iterator[tuple[int,
 
 # The colored runs of a file's text as (start, end, theme color name), in characters. The file's name picks the
 # language.
-def find_file_colors(name: str, text: str) -> collections.abc.Iterable[tuple[int, int, str]]:
-    extension = pathlib.PurePath(name).suffix[1:].lower()
+def find_file_colors(name: str, text: str) -> Iterable[tuple[int, int, str]]:
+    extension = PurePath(name).suffix[1:].lower()
     if extension in TABLES:
         return _find_table_runs(text, TABLES[extension])
     try:
         return _find_lexer_runs(pygments.lexers.get_lexer_for_filename(name, text), text)
-    except pygments.util.ClassNotFound:
+    except ClassNotFound:
         return ()
 
 
-def _find_lexer_runs(lexer: pygments.lexer.Lexer, code: str) -> collections.abc.Iterator[tuple[int, int, str]]:
+def _find_lexer_runs(lexer: Lexer, code: str) -> Iterator[tuple[int, int, str]]:
     def find_color(kind) -> str | None:
         while kind is not None and kind not in COLORS:
             kind = kind.parent
@@ -77,7 +78,7 @@ def _find_lexer_runs(lexer: pygments.lexer.Lexer, code: str) -> collections.abc.
 
 
 # A quoted field can hold the separator, a line break, or a quote as two quotes.
-def _find_table_runs(table: str, separator: str) -> collections.abc.Iterator[tuple[int, int, str]]:
+def _find_table_runs(table: str, separator: str) -> Iterator[tuple[int, int, str]]:
     column = start = 0
     quoted = False
     # Where the last quoted run ended. A quote right after it is a doubled quote, so the field goes on.
@@ -95,13 +96,13 @@ def _find_table_runs(table: str, separator: str) -> collections.abc.Iterator[tup
 
 
 # Colors the code blocks of a document made from Markdown, each by the language it names.
-def highlight(document: PySide6.QtGui.QTextDocument, theme: gui.theme.Theme):
+def highlight(document: QTextDocument, theme: Theme):
     # Each code block as (language, start, lines). Qt makes each line a block of its own.
     runs = []
     previous = None
     block = document.begin()
     while block.isValid():
-        language = block.blockFormat().property(PySide6.QtGui.QTextFormat.Property.BlockCodeLanguage)
+        language = block.blockFormat().property(QTextFormat.Property.BlockCodeLanguage)
         if language is None:
             previous = None
         elif previous == language and runs:
@@ -110,31 +111,31 @@ def highlight(document: PySide6.QtGui.QTextDocument, theme: gui.theme.Theme):
             runs.append((language, block.position(), [block.text()]))
         previous = language
         block = block.next()
-    cursor = PySide6.QtGui.QTextCursor(document)
+    cursor = QTextCursor(document)
     for language, position, lines in runs:
         for start, end, name in find_colors(language, "\n".join(lines)):
-            style = PySide6.QtGui.QTextCharFormat()
+            style = QTextCharFormat()
             style.setForeground(theme.get_color(name))
             cursor.setPosition(position + start)
-            cursor.setPosition(position + end, PySide6.QtGui.QTextCursor.MoveMode.KeepAnchor)
+            cursor.setPosition(position + end, QTextCursor.MoveMode.KeepAnchor)
             cursor.mergeCharFormat(style)
 
 
 # Finds a rich text's code blocks, for the buttons that copy them. A code block is a run of lines with a background,
 # which is how a chat's replies show code.
-class CodeBlocks(PySide6.QtCore.QObject):
+class CodeBlocks(QObject):
     count_changed = PySide6.QtCore.Signal()
     spans_changed = PySide6.QtCore.Signal()
 
-    def __init__(self, parent: PySide6.QtCore.QObject | None = None):
+    def __init__(self, parent: QObject | None = None):
         super().__init__(parent)
         self._document = None
         self._spans = []
 
-    def _get_text_document(self) -> PySide6.QtQuick.QQuickTextDocument | None:
+    def _get_text_document(self) -> QQuickTextDocument | None:
         return self._document
 
-    def _set_text_document(self, document: PySide6.QtQuick.QQuickTextDocument | None):
+    def _set_text_document(self, document: QQuickTextDocument | None):
         if self._document is not None:
             self._document.textDocument().contentsChanged.disconnect(self._find_blocks)
         self._document = document
@@ -142,7 +143,7 @@ class CodeBlocks(PySide6.QtCore.QObject):
             document.textDocument().contentsChanged.connect(self._find_blocks)
         self._find_blocks()
 
-    text_document = PySide6.QtCore.Property(PySide6.QtQuick.QQuickTextDocument, _get_text_document, _set_text_document)
+    text_document = PySide6.QtCore.Property(QQuickTextDocument, _get_text_document, _set_text_document)
 
     @PySide6.QtCore.Property(int, notify=count_changed)
     def count(self) -> int:
@@ -156,17 +157,17 @@ class CodeBlocks(PySide6.QtCore.QObject):
     @PySide6.QtCore.Slot(int, result=str)
     def get_text(self, index: int) -> str:
         start, end = self._spans[index]
-        cursor = PySide6.QtGui.QTextCursor(self._document.textDocument())
+        cursor = QTextCursor(self._document.textDocument())
         cursor.setPosition(start)
-        cursor.setPosition(end, PySide6.QtGui.QTextCursor.MoveMode.KeepAnchor)
+        cursor.setPosition(end, QTextCursor.MoveMode.KeepAnchor)
         return cursor.selection().toPlainText()
 
     def _find_blocks(self):
         spans = []
         inside = False
-        block = self._document.textDocument().begin() if self._document is not None else PySide6.QtGui.QTextBlock()
+        block = self._document.textDocument().begin() if self._document is not None else QTextBlock()
         while block.isValid():
-            code = block.blockFormat().background().style() != PySide6.QtCore.Qt.BrushStyle.NoBrush
+            code = block.blockFormat().background().style() != Qt.BrushStyle.NoBrush
             end = block.position() + block.length() - 1
             if code and inside:
                 spans[-1][1] = end

@@ -150,7 +150,7 @@ TextArea {
                 }
 
                 TapHandler {
-                    onTapped: input.fill(input.history.choose(row.index))
+                    onTapped: input.fill(input.history.pick(row.index))
                 }
             }
         }

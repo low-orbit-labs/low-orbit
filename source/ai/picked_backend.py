@@ -1,13 +1,32 @@
+from PySide6.QtCore import QObject
+from ai.backends.exchange import AIError, ModelRequest
+
+import dataclasses
+
 import PySide6.QtCore
 
-import ai.backends.exchange
 import ai.backends.router
-import ai.llm
+
+
+# What a tab picked for itself, in place of its base's. Each is None until it's picked.
+@dataclasses.dataclass(frozen=True)
+class PickedModel:
+    provider: str | None = None
+    model: str | None = None
+    effort: str | None = None
+
+    # What a saved file's data holds of them, without whatever isn't as expected.
+    @classmethod
+    def parse(cls, data) -> PickedModel:
+        data = data if isinstance(data, dict) else {}
+        names = [field.name for field in dataclasses.fields(cls)]
+        picked = cls(**{name: data[name] for name in names if isinstance(data.get(name), str)})
+        return picked
 
 
 # A model picked from the providers that are set up, and its effort. An app's default is kept in the settings under
-# key. A tab's choice follows its base until a model is picked in the tab.
-class BackendChoice(PySide6.QtCore.QObject):
+# key. A tab's picked backend follows its base until a model is picked in the tab.
+class PickedBackend(QObject):
     changed = PySide6.QtCore.Signal()
 
     def __init__(
@@ -15,9 +34,9 @@ class BackendChoice(PySide6.QtCore.QObject):
         accounts,
         key: str = "",
         fallback: tuple[str, str] | None = None,
-        base: BackendChoice | None = None,
+        base: PickedBackend | None = None,
         settings=None,
-        parent: PySide6.QtCore.QObject | None = None,
+        parent: QObject | None = None,
     ):
         super().__init__(parent)
         self._accounts = accounts
@@ -27,7 +46,7 @@ class BackendChoice(PySide6.QtCore.QObject):
         # The settings a tab's default is read from, in place of the app's.
         self._settings = settings
         # What was picked in the tab, if it has a base.
-        self._picked = {}
+        self._picked = PickedModel()
         accounts.changed.connect(self.changed)
         if base is not None:
             base.changed.connect(self.changed)
@@ -63,14 +82,14 @@ class BackendChoice(PySide6.QtCore.QObject):
         return f"{self.model} · {effort}" if effort else self.model
 
     @PySide6.QtCore.Slot(str, str)
-    def choose(self, provider: str, model: str):
+    def pick(self, provider: str, model: str):
         self.write(provider=provider, model=model)
 
     @PySide6.QtCore.Slot(str)
     def set_effort(self, effort: str):
         self.write(effort=effort)
 
-    # Chooses the model whose id or name is words, the current provider's first, or else the only model with every
+    # Picks the model whose id or name is words, the current provider's first, or else the only model with every
     # word in it. /model uses this. Returns whether it found one.
     def pick_model(self, words: str) -> bool:
         wanted = words.casefold()
@@ -87,27 +106,25 @@ class BackendChoice(PySide6.QtCore.QObject):
             ]
         if len(found) != 1:
             return False
-        self.choose(found[0][0], found[0][1])
+        self.pick(found[0][0], found[0][1])
         return True
 
     # What was picked in the tab, for a chat to save and restore.
     @property
-    def picked(self) -> dict[str, str]:
-        return dict(self._picked)
+    def picked(self) -> PickedModel:
+        return self._picked
 
-    def restore(self, picked: dict):
-        self._picked = {name: value for name, value in picked.items() if name in ("provider", "model", "effort")}
+    def restore(self, picked: PickedModel):
+        self._picked = picked
         self.changed.emit()
 
     # Sets provider, model or effort. None clears one, so it falls back to the default.
     def write(self, **values: str | None):
-        for name, value in values.items():
-            if self._base is None:
+        if self._base is not None:
+            self._picked = dataclasses.replace(self._picked, **values)
+        else:
+            for name, value in values.items():
                 self._accounts.settings.set(f"{self._key}.{name}", value, own=True)
-            elif value is None:
-                self._picked.pop(name, None)
-            else:
-                self._picked[name] = value
         self.changed.emit()
 
     @property
@@ -130,12 +147,12 @@ class BackendChoice(PySide6.QtCore.QObject):
         info = self._info
         return info.get("context") if info else None
 
-    def prepare_request(self, thinking: bool = True) -> ai.backends.exchange.ModelRequest:
+    def prepare_request(self, thinking: bool = True) -> ModelRequest:
         accounts = self._accounts
         provider = self.provider
         client = accounts.connect(provider)
         if not self.model:
-            raise ai.llm.AIError("No model is picked. Pick one from the model in the status bar.")
+            raise AIError("No model is picked. Pick one from the model in the status bar.")
         effort, info = self.effort_used, self._info
         # Without thinking, the model gets the lowest effort it takes and no adaptive thinking.
         if not thinking:
@@ -143,11 +160,11 @@ class BackendChoice(PySide6.QtCore.QObject):
             effort = efforts[0] if efforts else None
             info = info and info | {"adaptive": False}
         source = ai.backends.router.SOURCES[provider]
-        return ai.backends.exchange.ModelRequest(provider, source, client, self.model, effort, info)
+        return ModelRequest(provider, source, client, self.model, effort, info)
 
     def _read(self, name: str, settings=None):
         if self._base is not None:
-            return self._picked.get(name) or self._base._read(name, self._settings)
+            return getattr(self._picked, name) or self._base._read(name, self._settings)
         return (settings or self._accounts.settings).get(f"{self._key}.{name}")
 
     @property

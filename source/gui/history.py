@@ -1,9 +1,10 @@
-import collections.abc
+from collections.abc import Callable
+from PySide6.QtCore import QObject
 
 import PySide6.QtCore
 
 
-class History(PySide6.QtCore.QObject):
+class History(QObject):
     entries_changed = PySide6.QtCore.Signal()
     position_changed = PySide6.QtCore.Signal()
 
@@ -11,8 +12,8 @@ class History(PySide6.QtCore.QObject):
     # still waiting to be sent, or "" if there's none.
     def __init__(
         self,
-        parent: PySide6.QtCore.QObject | None = None,
-        take_back: collections.abc.Callable[[], str] | None = None,
+        parent: QObject | None = None,
+        take_back: Callable[[], str] | None = None,
     ):
         super().__init__(parent)
         self._take_back = take_back
@@ -62,7 +63,7 @@ class History(PySide6.QtCore.QObject):
         return self._entries[self._position]
 
     @PySide6.QtCore.Slot(int, result=str)
-    def choose(self, position: int) -> str:
+    def pick(self, position: int) -> str:
         entry = self._entries[position]
         self.reset()
         return entry

@@ -1,8 +1,11 @@
+from collections.abc import Callable
+from pathlib import Path
+from PySide6.QtCore import QObject, QSocketNotifier
+from shell.process import Process
+
 import collections
-import collections.abc
 import contextlib
 import os
-import pathlib
 import re
 import shutil
 import signal
@@ -11,13 +14,11 @@ import urllib.parse
 
 import PySide6.QtCore
 
-import shell.process
-
 if sys.platform == "win32":
     import psutil
 
 # The integration zsh starts from. It marks where each command's output starts and ends, and reports zsh's folder.
-INTEGRATION = pathlib.Path(__file__).parent / "rc" / "zsh"
+INTEGRATION = Path(__file__).parent / "rc" / "zsh"
 
 
 # The environment that starts zsh from the integration. LOW_ORBIT_ZDOTDIR tells the integration where the user's own
@@ -32,7 +33,7 @@ def make_environment() -> dict[str, str]:
 
 # A shell's name from its program: zsh, bash or fish. Each has an integration in rc/<name>.
 def get_kind(program: str) -> str:
-    name = pathlib.Path(program).name
+    name = Path(program).name
     return name.lower().removesuffix(".exe") if sys.platform == "win32" else name
 
 
@@ -42,17 +43,17 @@ def find_default() -> str:
     if sys.platform != "win32":
         return "zsh"
     git = shutil.which("git")
-    folders = [pathlib.Path(git).parent.parent] if git else []
+    folders = [Path(git).parent.parent] if git else []
     for variable, inside in (("ProgramFiles", "Git"), ("ProgramFiles(x86)", "Git"), ("LOCALAPPDATA", "Programs/Git")):
         if variable in os.environ:
-            folders.append(pathlib.Path(os.environ[variable]) / inside)
+            folders.append(Path(os.environ[variable]) / inside)
     found = (folder / "bin" / "bash.exe" for folder in folders)
     return next((str(path) for path in found if path.is_file()), "bash")
 
 
 # The command line and environment that start a shell from its integration.
 def build_startup(program: str) -> tuple[list[str], dict[str, str]]:
-    folder = pathlib.Path(__file__).parent / "rc"
+    folder = Path(__file__).parent / "rc"
     variables = os.environ | {"TERM": "xterm-256color"}
     match get_kind(program):
         case "bash":
@@ -63,7 +64,7 @@ def build_startup(program: str) -> tuple[list[str], dict[str, str]]:
     return [program], make_environment()
 
 
-class Shell(PySide6.QtCore.QObject):
+class Shell(QObject):
     started = PySide6.QtCore.Signal()
     output = PySide6.QtCore.Signal(bytes)
     finished = PySide6.QtCore.Signal(int)
@@ -75,15 +76,15 @@ class Shell(PySide6.QtCore.QObject):
     # wrap, if given, turns the shell's command line into the one that starts it, like a sandbox's.
     def __init__(
         self,
-        directory: pathlib.Path,
-        parent: PySide6.QtCore.QObject | None = None,
-        wrap: collections.abc.Callable[[list[str]], list[str]] | None = None,
+        directory: Path,
+        parent: QObject | None = None,
+        wrap: Callable[[list[str]], list[str]] | None = None,
         program: str | None = None,
     ):
         super().__init__(parent)
         command, variables = build_startup(program or find_default())
         command = wrap(command) if wrap is not None else command
-        self._process = shell.process.Process.spawn(command, cwd=directory, env=variables)
+        self._process = Process.spawn(command, cwd=directory, env=variables)
         # The shell's own process group, which is in the foreground at its prompt. None until the first prompt, because
         # the process started may only wrap the shell, like a sandbox, and mustn't be interrupted.
         self._group = None
@@ -98,10 +99,8 @@ class Shell(PySide6.QtCore.QObject):
         self._at_prompt = False
         # The command sent that hasn't ended yet, or None.
         self._sent = None
-        self._notifier = PySide6.QtCore.QSocketNotifier(
-            self._process.fd, PySide6.QtCore.QSocketNotifier.Type.Read, self
-        )
-        self._notifier.activated.connect(self._read_output)
+        self._notifier = QSocketNotifier(self._process.fd, QSocketNotifier.Type.Read, self)
+        self._notifier.activated.connect(self._on_notifier_activated)
 
     def run(self, command: str):
         self._commands.append(command)
@@ -186,8 +185,8 @@ class Shell(PySide6.QtCore.QObject):
             try:
                 if os.getpgid(pid) != group:
                     continue
-                name = os.fsdecode(pathlib.Path(f"/proc/{pid}/comm").read_bytes()).rstrip("\n")
-                command_line = pathlib.Path(f"/proc/{pid}/cmdline").read_bytes()
+                name = os.fsdecode(Path(f"/proc/{pid}/comm").read_bytes()).rstrip("\n")
+                command_line = Path(f"/proc/{pid}/cmdline").read_bytes()
             except OSError:
                 # It ended.
                 continue
@@ -205,7 +204,7 @@ class Shell(PySide6.QtCore.QObject):
         self._notifier.setEnabled(False)
         self._process.close()
 
-    def _read_output(self):
+    def _on_notifier_activated(self):
         def pass_on(chunk: bytes):
             if self._running and chunk:
                 self.output.emit(chunk)

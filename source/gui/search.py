@@ -1,20 +1,22 @@
+from collections.abc import Iterator
+from PySide6.QtCore import QObject
+from PySide6.QtGui import QColor, QFont, QSyntaxHighlighter, QTextCharFormat, QTextDocument
+from PySide6.QtQuick import QQuickTextDocument
+from gui.markdown import MarkdownStyles
+from gui.response_blocks import ResponseBlocks
+from gui.theme import Theme
+
 import bisect
-import collections.abc
 import re
 
 import PySide6.QtCore
-import PySide6.QtGui
-import PySide6.QtQuick
 
 import gui.fonts
-import gui.markdown
-import gui.response_blocks
-import gui.theme
 
 
 # Yields the (start, end) of each match of the query, ignoring case. Positions are in UTF-16 units, as Qt counts them,
 # so a character past the first 65,536, like some Nerd Font icons, counts as two.
-def find_spans(query: str, text: str) -> collections.abc.Iterator[tuple[int, int]]:
+def find_spans(query: str, text: str) -> Iterator[tuple[int, int]]:
     def count_units(part: str) -> int:
         return len(part.encode("utf-16-le")) // 2
 
@@ -32,13 +34,13 @@ def find_spans(query: str, text: str) -> collections.abc.Iterator[tuple[int, int
 FIELDS = ("command", "output")
 
 
-class Search(PySide6.QtCore.QObject):
+class Search(QObject):
     changed = PySide6.QtCore.Signal()
     query_changed = PySide6.QtCore.Signal()
     # A new query or a step moved the current match, so the view goes to it. Not emitted when the blocks change.
     moved = PySide6.QtCore.Signal()
 
-    def __init__(self, parent: PySide6.QtCore.QObject | None = None):
+    def __init__(self, parent: QObject | None = None):
         super().__init__(parent)
         self._blocks = None
         self._query = ""
@@ -48,17 +50,17 @@ class Search(PySide6.QtCore.QObject):
         # Each rich field's (rich text, plain text) by (row, field), so the rich text is converted only once.
         self._plain = {}
 
-    def _get_blocks(self) -> gui.response_blocks.ResponseBlocks | None:
+    def _get_blocks(self) -> ResponseBlocks | None:
         return self._blocks
 
-    def _set_blocks(self, blocks: gui.response_blocks.ResponseBlocks):
+    def _set_blocks(self, blocks: ResponseBlocks):
         self._blocks = blocks
         blocks.rowsInserted.connect(lambda *_: self._find_matches(moved=False))
         blocks.dataChanged.connect(lambda *_: self._find_matches(moved=False))
         blocks.modelReset.connect(lambda: self._find_matches(moved=False))
         self._find_matches(moved=False)
 
-    blocks = PySide6.QtCore.Property(PySide6.QtCore.QObject, _get_blocks, _set_blocks)
+    blocks = PySide6.QtCore.Property(QObject, _get_blocks, _set_blocks)
 
     @PySide6.QtCore.Property(str, notify=query_changed)
     def query(self) -> str:
@@ -107,7 +109,7 @@ class Search(PySide6.QtCore.QObject):
                 return text
             source, converted = self._plain.get((row, field), (None, ""))
             if source != text:
-                document = PySide6.QtGui.QTextDocument()
+                document = QTextDocument()
                 document.setHtml(text)
                 source, converted = text, document.toPlainText()
                 self._plain[row, field] = source, converted
@@ -151,42 +153,42 @@ def _make_highlight_setting(name: str, kind: type) -> PySide6.QtCore.Property:
 
 # Marks a search's matches in a block's text, the current match more strongly. A document takes only one highlighter,
 # so this one also colors a block's Markdown, like a chat message's, under the marks.
-class SearchHighlighter(PySide6.QtGui.QSyntaxHighlighter):
-    def __init__(self, parent: PySide6.QtCore.QObject | None = None):
+class SearchHighlighter(QSyntaxHighlighter):
+    def __init__(self, parent: QObject | None = None):
         super().__init__(parent)
         self._text_document = None
         self._query = ""
         self._current = -1
-        self._color = PySide6.QtGui.QColor()
-        self._current_color = PySide6.QtGui.QColor()
-        self._current_text_color = PySide6.QtGui.QColor()
+        self._color = QColor()
+        self._current_color = QColor()
+        self._current_text_color = QColor()
         self._markdown = False
-        self._code_font = PySide6.QtGui.QFont()
+        self._code_font = QFont()
         self._theme = None
-        self._styles = gui.markdown.Styles()
+        self._styles = MarkdownStyles()
 
-    def _get_text_document(self) -> PySide6.QtQuick.QQuickTextDocument | None:
+    def _get_text_document(self) -> QQuickTextDocument | None:
         return self._text_document
 
-    def _set_text_document(self, document: PySide6.QtQuick.QQuickTextDocument):
+    def _set_text_document(self, document: QQuickTextDocument):
         self._text_document = document
         self.setDocument(document.textDocument())
 
-    text_document = PySide6.QtCore.Property(PySide6.QtQuick.QQuickTextDocument, _get_text_document, _set_text_document)
+    text_document = PySide6.QtCore.Property(QQuickTextDocument, _get_text_document, _set_text_document)
     query = _make_highlight_setting("query", str)
     # Where the current match starts, or -1 if it's in another block.
     current = _make_highlight_setting("current", int)
-    color = _make_highlight_setting("color", PySide6.QtGui.QColor)
-    current_color = _make_highlight_setting("current_color", PySide6.QtGui.QColor)
-    current_text_color = _make_highlight_setting("current_text_color", PySide6.QtGui.QColor)
+    color = _make_highlight_setting("color", QColor)
+    current_color = _make_highlight_setting("current_color", QColor)
+    current_text_color = _make_highlight_setting("current_text_color", QColor)
     markdown = _make_highlight_setting("markdown", bool)
     # The font for code in the Markdown.
-    code_font = _make_highlight_setting("code_font", PySide6.QtGui.QFont)
+    code_font = _make_highlight_setting("code_font", QFont)
 
-    def _get_theme(self) -> gui.theme.Theme | None:
+    def _get_theme(self) -> Theme | None:
         return self._theme
 
-    def _set_theme(self, theme: gui.theme.Theme):
+    def _set_theme(self, theme: Theme):
         if self._theme is not None:
             self._theme.changed.disconnect(self.rehighlight)
         self._theme = theme
@@ -194,7 +196,7 @@ class SearchHighlighter(PySide6.QtGui.QSyntaxHighlighter):
         self.rehighlight()
 
     # The theme the Markdown is colored in.
-    theme = PySide6.QtCore.Property(PySide6.QtCore.QObject, _get_theme, _set_theme)
+    theme = PySide6.QtCore.Property(QObject, _get_theme, _set_theme)
 
     def highlightBlock(self, text: str):
         if self._markdown and self._theme is not None:
@@ -204,9 +206,9 @@ class SearchHighlighter(PySide6.QtGui.QSyntaxHighlighter):
                 self.setFormat(start, length, form)
         if not self._query:
             return
-        other = PySide6.QtGui.QTextCharFormat()
+        other = QTextCharFormat()
         other.setBackground(self._color)
-        current = PySide6.QtGui.QTextCharFormat()
+        current = QTextCharFormat()
         current.setBackground(self._current_color)
         current.setForeground(self._current_text_color)
         position = self.currentBlock().position()

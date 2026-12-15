@@ -118,7 +118,7 @@ ListView {
 
         background: Rectangle {
             radius: 8
-            color: row.isItem && (hover.hovered || row.modelData.chosen || row.ListView.isCurrentItem && list.activeFocus) ? list.raisedColor : "transparent"
+            color: row.isItem && (hover.hovered || row.modelData.picked || row.ListView.isCurrentItem && list.activeFocus) ? list.raisedColor : "transparent"
         }
 
         // Codicons' triangle-down when open and triangle-right when closed.
@@ -135,8 +135,8 @@ ListView {
             x: row.iconX
             anchors.verticalCenter: parent.verticalCenter
             visible: row.isItem
-            text: row.modelData.chosen ? "" : row.modelData.icon
-            color: row.modelData.chosen ? Theme.accent2 : Theme[row.modelData.style] ?? Theme.muted
+            text: row.modelData.picked ? "" : row.modelData.icon
+            color: row.modelData.picked ? Theme.accent2 : Theme[row.modelData.style] ?? Theme.muted
             ToolTip.text: row.modelData.icon_button?.tip ?? ""
             ToolTip.visible: iconHover.hovered
             ToolTip.delay: 500
