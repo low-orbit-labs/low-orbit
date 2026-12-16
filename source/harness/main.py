@@ -112,7 +112,7 @@ def main() -> int:
     if workspace is not None:
         saved = recent_workspaces.get_sessions(workspace)
         kept = harness.recent_workspaces.find_reopened(workspace)
-        targets = [target for target in kept if saved.load(target.toLocalFile()) is not None] or [folder]
+        targets = [target for target in kept if saved.load(Path(target.toLocalFile())) is not None] or [folder]
     # A continued or resumed session opens alone, and so does a new one for a prompt. --resume with no words, or with
     # words that match several sessions, opens a new session and shows the list to pick from.
     resumed = None
