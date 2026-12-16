@@ -1,0 +1,12 @@
+# Lunar: Ash’s light twin. A soft grey ground with white blocks on it, so less of the screen glares.
+
+base = "#e9e9e9"
+chrome = "#dddddd"
+surface = "#f4f4f4"
+border = "#c6c6c6"
+text = "#242424"
+muted = "#575757"
+accent = "#1d5cba"
+accent2 = "#6943bd"
+accent3 = "#25723a"
+ansi = ["#242424", "#ab2a22", "#25723a", "#765400", "#1d5cba", "#8a379f", "#0b6874", "#7d7d7d"]

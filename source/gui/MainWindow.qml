@@ -9,6 +9,7 @@ ApplicationWindow {
     id: window
     required property var tabs
     required property url logo
+    required property url lightLogo
     // The app's view for when every tab is closed, which asks for a tab with its newTab signal. If the view has a
     // workspace property, it's given the window's workspace, to offer a new tab there.
     required property url start
@@ -123,6 +124,7 @@ ApplicationWindow {
             id: titleBar
             Layout.fillWidth: true
             logo: window.logo
+            lightLogo: window.lightLogo
             findable: !!window.session
             // Only some sessions have a location, like the harness's folder. It stays once every tab is closed.
             location: tabBar.currentItem ? window.session?.location ?? "" : window.location

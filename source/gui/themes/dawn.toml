@@ -1,0 +1,12 @@
+# Dawn: Twilight at sunrise. A cool blue-grey white with slate text and a crisp blue signal.
+
+base = "#f6f8fa"
+chrome = "#e7ebf0"
+surface = "#edf1f5"
+border = "#d0d7de"
+text = "#1f2328"
+muted = "#58626d"
+accent = "#1a64d0"
+accent2 = "#7647d4"
+accent3 = "#1d7a3e"
+ansi = ["#1f2328", "#c8303c", "#1d7a3e", "#875a00", "#1a64d0", "#9a3cba", "#0d728c", "#7b8590"]

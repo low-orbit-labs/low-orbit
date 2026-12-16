@@ -2,10 +2,11 @@ from collections.abc import Callable
 from pathlib import Path
 from typing import Final
 from PySide6.QtCore import QObject, QProcess
-from PySide6.QtGui import QColor, QFont, QTextCharFormat
+from PySide6.QtGui import QFont, QTextCharFormat
 from gui.meta_commands import MetaCommandHighlighter
 from gui.theme import Theme
 
+import dataclasses
 import itertools
 import os
 import re
@@ -14,41 +15,40 @@ import sys
 import terminal.shells
 
 
-def _make_style(color: str | None = None, bold: bool = False, underline: bool = False) -> QTextCharFormat:
-    style = QTextCharFormat()
-    if color:
-        style.setForeground(QColor(color))
-    if bold:
-        style.setFontWeight(QFont.Weight.Bold)
-    if underline:
-        style.setFontUnderline(True)
-    return style
+# How the input shows one kind of span. color is the name of one of the theme's colors.
+@dataclasses.dataclass(frozen=True)
+class HighlightStyle:
+    color: str | None = None
+    bold: bool = False
+    underline: bool = False
+
+    def make_format(self, theme: Theme) -> QTextCharFormat:
+        style = QTextCharFormat()
+        if self.color:
+            style.setForeground(theme.get_color(self.color))
+        if self.bold:
+            style.setFontWeight(QFont.Weight.Bold)
+        if self.underline:
+            style.setFontUnderline(True)
+        return style
 
 
-# zsh-syntax-highlighting's default styles, with its terminal colors as fixed shades for a dark background. Its comments
-# are bold black, which terminals show as grey.
-RED = "#f87171"
-GREEN = "#4ade80"
-YELLOW = "#facc15"
-BLUE = "#60a5fa"
-MAGENTA = "#e879f9"
-CYAN = "#22d3ee"
-GREY = "#6b7280"
-
+# zsh-syntax-highlighting's default styles, in the theme's terminal colors. Its comments are bold black, which terminals
+# show as grey, so they take the theme's muted grey.
 STYLES = {
-    "unknown-token": _make_style(RED, bold=True),
-    "reserved-word": _make_style(YELLOW),
-    "precommand": _make_style(GREEN, underline=True),
-    "arg0": _make_style(GREEN),
-    "path": _make_style(underline=True),
-    "globbing": _make_style(BLUE),
-    "history-expansion": _make_style(BLUE),
-    "delimiter": _make_style(MAGENTA),  # Of `$(…)`, `<(…)`, `>(…)` and backticks.
-    "quoted": _make_style(YELLOW),  # '…', "…" and $'…'.
-    "dollar-double-quoted": _make_style(CYAN),  # `$name` and `${…}` inside "…".
-    "back-double-quoted": _make_style(CYAN),  # `\"` and the like inside "…".
-    "redirection": _make_style(YELLOW),
-    "comment": _make_style(GREY, bold=True),
+    "unknown-token": HighlightStyle("red", bold=True),
+    "reserved-word": HighlightStyle("yellow"),
+    "precommand": HighlightStyle("green", underline=True),
+    "arg0": HighlightStyle("green"),
+    "path": HighlightStyle(underline=True),
+    "globbing": HighlightStyle("blue"),
+    "history-expansion": HighlightStyle("blue"),
+    "delimiter": HighlightStyle("purple"),  # Of `$(…)`, `<(…)`, `>(…)` and backticks.
+    "quoted": HighlightStyle("yellow"),  # '…', "…" and $'…'.
+    "dollar-double-quoted": HighlightStyle("cyan"),  # `$name` and `${…}` inside "…".
+    "back-double-quoted": HighlightStyle("cyan"),  # `\"` and the like inside "…".
+    "redirection": HighlightStyle("yellow"),
+    "comment": HighlightStyle("muted", bold=True),
 }
 
 HISTORY = re.compile(r"!(?:[!$^*]|-?\d+)")
@@ -356,7 +356,7 @@ class CommandHighlighter(MetaCommandHighlighter):
         for start, end, style in self._spans:
             start, end = max(start, first), min(end, last)
             if start < end:
-                self.setFormat(start - first, end - start, STYLES[style])
+                self.setFormat(start - first, end - start, STYLES[style].make_format(self._theme))
 
     def _get_command_style(self, word: str) -> str | None:
         if "/" in word:

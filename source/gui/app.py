@@ -112,12 +112,14 @@ class App:
         engine = QQmlApplicationEngine()
         engine.addImportPath(gui.qml.IMPORT_PATH)
         logo = QUrl.fromLocalFile(str(self._assets / "logo.svg"))
+        light_logo = QUrl.fromLocalFile(str(self._assets / "logo-light.svg"))
         tab_targets = {action: target for action, (_, _, target) in tab_keys.items()}
         popups = {action: popup for action, (_, _, popup) in popup_keys.items()}
         slots = {action: slot for action, (_, _, slot) in session_keys.items()}
         properties = {
             "tabs": self.tabs,
             "logo": logo,
+            "lightLogo": light_logo,
             "tabTargets": tab_targets,
             "popupActions": popups,
             "sessionActions": slots,

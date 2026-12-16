@@ -1,0 +1,12 @@
+# Zenith: Eclipse turned inside out. Pure white and black text with deep, saturated signals, for the most contrast.
+
+base = "#ffffff"
+chrome = "#efefef"
+surface = "#f5f5f5"
+border = "#b5b5b5"
+text = "#000000"
+muted = "#474747"
+accent = "#0040c0"
+accent2 = "#5f1ec8"
+accent3 = "#006b28"
+ansi = ["#000000", "#a8001c", "#006b28", "#704b00", "#0040c0", "#82119f", "#005f72", "#6a6a6a"]

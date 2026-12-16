@@ -1,0 +1,12 @@
+# Perihelion: The warm one. An ivory ground with brown-black ink and a blue signal in place of gold.
+
+base = "#faf7f1"
+chrome = "#eee9df"
+surface = "#f3eee5"
+border = "#dcd4c5"
+text = "#2b2620"
+muted = "#6a6152"
+accent = "#2c5fc0"
+accent2 = "#84489f"
+accent3 = "#4b7424"
+ansi = ["#2b2620", "#b2382c", "#4b7424", "#875a00", "#2c5fc0", "#934199", "#1d6f66", "#8c8374"]
