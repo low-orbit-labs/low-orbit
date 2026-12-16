@@ -1,0 +1,12 @@
+# Frost: An icy, faintly cyan white with deep slate text and a teal signal.
+
+base = "#f4f9fa"
+chrome = "#e3edf0"
+surface = "#eaf3f5"
+border = "#c8dbe0"
+text = "#13252a"
+muted = "#4d666d"
+accent = "#007078"
+accent2 = "#5a53cc"
+accent3 = "#25774a"
+ansi = ["#13252a", "#bb3428", "#25774a", "#875f00", "#1d60c0", "#8c3fa8", "#007078", "#7b97a0"]

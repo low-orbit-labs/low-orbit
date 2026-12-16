@@ -10,6 +10,8 @@ import QtQuick.VectorImage
 Rectangle {
     id: titleBar
     required property url logo
+    // The logo for a light theme: black where the other is white.
+    required property url lightLogo
     // Whether the current tab has text to find, which pages, like Settings, don't.
     property bool findable: false
     // What the current tab works in, like the harness's folder, shown in the middle; empty for nothing.
@@ -57,7 +59,7 @@ Rectangle {
         anchors.verticalCenter: parent.verticalCenter
         height: parent.height * 0.75
         width: height * implicitWidth / implicitHeight
-        source: titleBar.logo
+        source: Theme.light ? titleBar.lightLogo : titleBar.logo
         fillMode: VectorImage.PreserveAspectFit
         preferredRendererType: VectorImage.CurveRenderer
     }

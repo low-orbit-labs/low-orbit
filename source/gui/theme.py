@@ -85,6 +85,10 @@ class Theme(QObject):
     def names(self) -> list[str]:
         return sorted({path.stem for folder in FOLDERS for path in folder.glob("*.toml")})
 
+    @PySide6.QtCore.Property(bool, notify=changed)
+    def light(self) -> bool:
+        return self.get_color("base").lightnessF() > 0.5
+
     @PySide6.QtCore.Slot(str)
     def pick(self, name: str):
         self._settings.set("theme", name)

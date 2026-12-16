@@ -1,0 +1,12 @@
+# Daylight: Penumbra by day. A near-white ground with light grey chrome and a clear blue signal.
+
+base = "#fbfbfb"
+chrome = "#ececec"
+surface = "#f1f1f1"
+border = "#d4d4d4"
+text = "#1f1f1f"
+muted = "#616161"
+accent = "#0a64d8"
+accent2 = "#7449d0"
+accent3 = "#187a34"
+ansi = ["#1f1f1f", "#c42b2b", "#187a34", "#8a5f00", "#0a5fcc", "#a03ab8", "#00778a", "#8a8a8a"]
