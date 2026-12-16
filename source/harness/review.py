@@ -67,12 +67,6 @@ def drop(worktree: Path):
         )
 
 
-# Deletes the review worktrees in a session's folder, its subagents' too, when the session is deleted.
-def forget_worktrees(folder: Path):
-    for worktree in [*folder.glob("review/*/"), *folder.glob("subagents/*/review/*/")]:
-        drop(worktree)
-
-
 # Merges the change from base to theirs into current. Returns (the result, whether it's clean), with conflict markers
 # where both changed the same lines. A file that one side lacks is merged as an empty one. A file that isn't text can't
 # be merged, so the result is theirs, and not clean.
