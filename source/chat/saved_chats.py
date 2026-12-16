@@ -1,22 +1,20 @@
+import dataclasses
 from pathlib import Path
+
+import PySide6.QtCore
 from PySide6.QtCore import QObject
+
+import gui.saved_dialogues
+import gui.status
+import places
 from ai.picked_backend import PickedModel
 from gui.markdown import WebSearch
 from gui.saved_dialogues import Attachment, SavedDialogues
 from gui.settings import Settings
 
-import dataclasses
-
-import PySide6.QtCore
-
-import gui.saved_dialogues
-import gui.status
-import places
-
 FOLDER = places.DATA / "chats"
 
 
-# A message and its reply. Its web_searches are those made for the reply.
 @dataclasses.dataclass
 class Turn:
     message: str = ""
@@ -33,13 +31,13 @@ class Turn:
 @dataclasses.dataclass
 class Chat:
     name: str | None = None
+    turns: list[Turn] = dataclasses.field(default_factory=list)
     instructions: str | None = None
     picked_model: PickedModel = dataclasses.field(default_factory=PickedModel)
     picked_assistant: PickedModel = dataclasses.field(default_factory=PickedModel)
     num_tokens: int = 0
     search_is_allowed: bool | None = None
     compaction_summary: dict | None = None
-    turns: list[Turn] = dataclasses.field(default_factory=list)
 
     @property
     def attachments(self) -> list[Attachment]:

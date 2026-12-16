@@ -21,6 +21,11 @@ WAITING = (
     "Don't wait for work in the background with sleep: go on with something else, or end your turn. You're told when "
     "it ends."
 )
+# The result given to a command that approves code to run in the user's own shell.
+TRUSTING = (
+    "Approving code to run in the user's own shell, as direnv allow and mise trust do, is the user's to do. If it's "
+    "needed, tell them which file to look over and approve."
+)
 
 
 # The instructions of the checker, which checks a command in Auto mode before it runs.
@@ -148,6 +153,13 @@ class ToolCalls(QObject):
                 return False
             return self._working()
 
+        # Whether a call approves code to run later in the user's own shell: direnv allow (also called permit and grant),
+        # direnv edit, which allows the file it opens, or mise trust.
+        def is_trust_command(step: ToolCallStep) -> bool:
+            command = (step.arguments or {}).get("command") if step.name == "run" else None
+            pattern = r"\b(direnv\s+(allow|permit|grant|edit)|mise\s+trust)\b"
+            return isinstance(command, str) and bool(re.search(pattern, command))
+
         for step in self.batch:
             if step.state in ("asking", "checking", "running"):
                 return
@@ -156,6 +168,9 @@ class ToolCalls(QObject):
                 # the work ends.
                 if is_sleep_command(step):
                     self.finish(step, WAITING, True, "Not waited: you're told when work in the background ends")
+                # So is approving code to run in the user's own shell, which is theirs to do, in every mode.
+                elif is_trust_command(step):
+                    self.finish(step, TRUSTING, True, "Not run: only you approve what your shell runs")
                 elif self.mode == "chat" and harness.tools.find_tool(step.name).asks and not is_in_scratch(step):
                     self.finish(step, CHATTING, True, "Not done in Chat mode")
                 elif self._should_ask(step):

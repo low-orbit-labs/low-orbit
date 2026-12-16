@@ -68,6 +68,11 @@ HIDDEN = [
     ".config/BraveSoftware",
     ".zsh_history",
     ".bash_history",
+    # direnv's setup and its list of allowed .envrc files, hidden even with the sandbox off so the agent can't allow
+    # one. It may still write an .envrc, which direnv won't load until the user allows it.
+    ".config/direnv",
+    ".direnvrc",
+    ".local/share/direnv",
 ]
 # Hidden from the file tools when they reach outside the workspace: the system's views of processes and devices, which
 # expose other programs' secrets.
@@ -125,14 +130,10 @@ if sys.platform == "win32":
     ]
     APP += [places.CONFIG, places.DATA / "harness"]
 # Read-only at any depth in a workspace. The user does the git work, and git's hooks and config run commands later,
-# outside the sandbox, as .envrc does.
-PROTECTED = [".git", ".envrc"]
-# Names of files that hold secrets. Neither the file tools nor commands see them, except for the EXAMPLES.
+# outside the sandbox.
+PROTECTED = [".git"]
+# Names of files that hold secrets. Neither the file tools nor commands see them.
 SECRET_FILES = [
-    # Environment files.
-    ".env",
-    ".env.*",
-    ".envrc",
     # Private keys and key stores.
     "*.pem",
     "*.key",
@@ -174,7 +175,6 @@ SECRET_FILES = [
     "*.tfstate",
     "*.tfstate.backup",
 ]
-EXAMPLES = [".env.example", ".env.sample", ".env.template", ".env.dist"]
 # Environment variables the sandbox unsets: those named like secrets, and those that lead to the session bus and so to
 # the keyring.
 SECRET_VARIABLES = re.compile(r"KEY|TOKEN|SECRET|PASSW|CREDENTIAL|AUTH", re.IGNORECASE)
@@ -338,7 +338,7 @@ def is_protected(policy: SandboxPolicy, path: Path) -> bool:
         return True
     if not policy.confined:
         return False
-    # In the workspace or an added folder, only git's and direnv's files are protected.
+    # In the workspace or an added folder, only git's files are protected.
     for folder in [policy.workspace, *policy.added]:
         if path.is_relative_to(folder):
             return any(part in PROTECTED for part in path.relative_to(folder).parts)
@@ -351,10 +351,10 @@ def is_protected(policy: SandboxPolicy, path: Path) -> bool:
     return any(path == entry or path.is_relative_to(entry) for entry in kept)
 
 
-# Whether a file's name says it holds secrets, like .env or a private key.
+# Whether a file's name says it holds secrets, like a private key.
 def is_secret_file(path: Path) -> bool:
     name = normalize_part(PurePath(path).name)
-    return name not in EXAMPLES and any(fnmatch.fnmatch(name, pattern) for pattern in SECRET_FILES)
+    return any(fnmatch.fnmatch(name, pattern) for pattern in SECRET_FILES)
 
 
 # Why a folder can't be a workspace, or None if it can. The home folder, or a folder that contains it, would put the
