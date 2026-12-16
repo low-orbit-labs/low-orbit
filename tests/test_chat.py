@@ -10,11 +10,11 @@ from gui.sounds import SoundPlayer, Sounds
 import json
 import threading
 
-import fakes
 import pytest
 
 import chat.chat_tab
 import chat.saved_chats
+import fakes
 import gui.meta_commands
 import gui.saved_dialogues
 import gui.settings

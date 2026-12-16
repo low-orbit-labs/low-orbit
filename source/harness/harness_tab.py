@@ -21,8 +21,8 @@ from harness.diffs import DiffApps
 from harness.harness_status import HarnessStatus
 from harness.includes import IncludeCompleter, IncludeHighlighter
 from harness.message_queue import MessageQueue
-from harness.review import Review
 from harness.recent_workspaces import RecentWorkspaces
+from harness.review import Review
 from harness.saved_sessions import MessageStep, Session, ToolCallStep, Turn
 from harness.subagents import Subagents
 from harness.tool_calls import ToolCalls
