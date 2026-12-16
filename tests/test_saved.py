@@ -77,13 +77,13 @@ def test_a_chat_is_parsed_without_what_isnt_as_expected():
         "attachments": [attachment, outside, {"name": "b.txt"}, 7],
     }
     second = {"message": "Look", "web_searches": [{"query": "q", "at": 0}, {"query": "r"}, 7], "new": 1}
-    summary = {"text": "So far", "turns": 1}
     data = {
         "name": "Changed",
         "picked_model": {"model": "m", "effort": 7, "new": 1},
         "num_tokens": "many",
         "search_is_allowed": False,
-        "compaction_summary": summary,
+        "compaction_summary": "So far",
+        "summary_cutoff": 1,
         "turns": [first, "junk", second],
     }
     parsed = Chat.parse(data)
@@ -92,7 +92,12 @@ def test_a_chat_is_parsed_without_what_isnt_as_expected():
         chat.saved_chats.Turn("Look", web_searches=[WebSearch("q", 0)]),
     ]
     assert parsed == Chat(
-        "Changed", picked_model=PickedModel(model="m"), search_is_allowed=False, compaction_summary=summary, turns=kept
+        "Changed",
+        picked_model=PickedModel(model="m"),
+        search_is_allowed=False,
+        compaction_summary="So far",
+        summary_cutoff=1,
+        turns=kept,
     )
     assert Chat.parse(parsed.dump()) == parsed
 
@@ -127,6 +132,7 @@ def test_a_session_is_parsed_without_what_isnt_as_expected():
         "unsandboxed",
         "added",
         "compaction_summary",
+        "summary_cutoff",
         "turns",
     ]
     assert list(dumped["turns"][0]) == [

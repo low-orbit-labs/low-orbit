@@ -866,13 +866,13 @@ def test_compacting_by_command_and_by_itself(qtbot, places):
     # The first request filled most of the context, so the next message waits for the session to be compacted.
     with qtbot.waitSignal(session.finished, timeout=5000):
         session.submit("Second")
-    assert session._compactor.summary == {"text": "A title", "turns": 1}
+    assert (session._compactor.summary, session._compactor.summary_cutoff) == ("A title", 1)
     assert "compacted to this summary:\n\nA title" in picked_backend.instructions[1]
     assert [message["content"] for message in picked_backend.asked[1]] == ["Second"]
     assert session.blocks.get(session._view.rows[1], "divider") == harness.conversation_view.DIVIDER
     assert session.run_command("compact", "")
     qtbot.waitUntil(lambda: not session.busy)
-    assert session._compactor.summary["turns"] == 2
+    assert session._compactor.summary_cutoff == 2
     with qtbot.waitSignal(session.finished, timeout=5000):
         session.submit("Third")
     assert [message["content"] for message in picked_backend.asked[2]] == ["Third"]

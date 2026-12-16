@@ -131,7 +131,9 @@ def test_compacting_by_command_and_by_itself(qtbot, chats):
     )
     send(qtbot, session, "First")
     assert session.run_command("compact", "")
-    qtbot.waitUntil(lambda: session._compactor.summary == {"text": "A title", "turns": 1}, timeout=5000)
+    qtbot.waitUntil(
+        lambda: (session._compactor.summary, session._compactor.summary_cutoff) == ("A title", 1), timeout=5000
+    )
     with pytest.raises(MetaCommandError, match="nothing new to compact"):
         session.run_command("compact", "")
     send(qtbot, session, "Second")
@@ -139,7 +141,7 @@ def test_compacting_by_command_and_by_itself(qtbot, chats):
     assert [message["content"] for message in accounts.picked_backend.asked[-1]] == ["Second"]
     accounts.picked_backend.answers.append(fakes.make_reply("Three."))
     send(qtbot, session, "Third")
-    assert session._compactor.summary["turns"] == 2
+    assert session._compactor.summary_cutoff == 2
     assert [message["content"] for message in accounts.picked_backend.asked[-1]] == ["Third"]
 
 
