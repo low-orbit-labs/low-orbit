@@ -1305,7 +1305,6 @@ class HarnessTab(QObject):
     def _build_session(self, turns: list[Turn]) -> Session:
         summary, cutoff = self._compactor.get_saved_summary(len(turns))
         session = Session(
-            workspace=self.key,
             name=self.name,
             picked_model=self._picked_backend.picked,
             picked_assistant=self._picked_assistant_backend.picked,
