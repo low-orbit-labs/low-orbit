@@ -184,8 +184,9 @@ def test_sessions_are_found_by_workspace(saved_sessions):
     assert dashed.folder == spaced.folder and dashed.paths == []
 
 
-# A workspace's sessions can all be deleted except the pinned ones, as chats can, each with its scratchpad. The
-# workspace's folder goes once it's empty. A session on another machine is found by the target its tab opens.
+# A workspace's sessions can all be deleted except the pinned ones, as chats can, each with its folder, even one that
+# holds a folder that can't be read, as an overlay leaves. A session on another machine is found by the target its tab
+# opens.
 def test_sessions_are_deleted_with_their_scratchpads(saved_sessions):
     sessions, others = SavedSessions("/a", fakes.Settings({})), SavedSessions("/b", fakes.Settings({}))
     named = {}
@@ -193,6 +194,7 @@ def test_sessions_are_deleted_with_their_scratchpads(saved_sessions):
         named[name] = store.make_path()
         store.save_session(named[name], Session(workspace, name), pin=name == "Kept")
         harness.saved_sessions.get_scratchpad(named[name]).mkdir(parents=True)
+    (named["Gone"].parent / "pending" / "work").mkdir(parents=True, mode=0)
     rows = sessions.find_sessions()
     assert [row["text"] for row in rows] == ["Kept", "Gone", "Delete all"]
     assert rows[-1]["action"] == "delete_all"
@@ -201,12 +203,12 @@ def test_sessions_are_deleted_with_their_scratchpads(saved_sessions):
     sessions.delete_all()
     assert deleted == [QUrl.fromLocalFile(str(named["Gone"])).toString()]
     assert [row["text"] for row in sessions.find_sessions()] == ["Kept"]
-    assert not harness.saved_sessions.get_scratchpad(named["Gone"]).exists()
+    assert not named["Gone"].parent.exists()
     assert harness.saved_sessions.get_scratchpad(named["Kept"]).exists() and named["Other"].exists()
     target = QUrl.fromLocalFile(str(named["Kept"])).toString()
     sessions.act("unpin", target)
     sessions.act("delete", target)
-    assert not harness.saved_sessions.get_workspace_folder("/a").exists()
+    assert not named["Kept"].parent.exists()
     key = shell.ssh.make_target(["me@box"], "/home/me/my proj")
     remote = SavedSessions(key, fakes.Settings({}))
     remote.save_session(remote.make_path(), Session(key, "Remote"))

@@ -6,7 +6,6 @@ from gui.saved_dialogues import Attachment, SavedDialogues
 from gui.settings import Settings
 from shell.ssh import SshHost
 
-import contextlib
 import dataclasses
 import json
 import re
@@ -16,7 +15,6 @@ import PySide6.QtCore
 import gui.saved_dialogues
 import gui.status
 import harness.pending_changes
-import harness.review
 import places
 import shell.ssh
 
@@ -290,11 +288,6 @@ class SavedSessions(SavedDialogues):
             super()._validate(data) and data.get("workspace") == self._workspace and isinstance(data.get("turns"), list)
         )
 
-    # A session's folder holds its scratchpad and its commands' pending changes, which can have read-only folders, and
-    # review worktrees git knows of. The workspace's folder goes too if nothing's left in it.
+    # A session's folder holds its commands' pending changes, which can have folders that can't be read or written.
     def _remove_folder(self, folder: Path):
-        harness.review.forget_worktrees(folder)
         harness.pending_changes.remove(folder)
-        for empty in (folder.parent, folder.parent.parent):
-            with contextlib.suppress(OSError):
-                empty.rmdir()

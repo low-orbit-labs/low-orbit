@@ -1064,10 +1064,8 @@ def test_commands_changes_are_the_sessions(qtbot, places, monkeypatch):
     with pytest.raises(MetaCommandError, match="hasn't changed any files"):
         session.run_command("git", "")
     session.close()
-    # The review outlives the tab. Deleting the session deletes it and removes its worktree from the repository.
+    # The review outlives the tab.
     assert folder.exists() and git("worktree", "list").count("\n") == 2
-    harness.review.forget_worktrees(folder.parent.parent)
-    assert not folder.exists() and git("worktree", "list").count("\n") == 1
 
 
 @needs_bubblewrap
