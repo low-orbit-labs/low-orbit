@@ -70,13 +70,21 @@ ApplicationWindow {
         tabBar.currentIndex = window.tabs.open_page(kind, tabBar.currentIndex + 1);
     }
 
-    // The current tab's session, or null with no tab or on a page, like Settings.
-    readonly property var session: tabBar.currentItem && tabBar.currentItem.kind === "session" ? tabBar.currentItem.session : null
+    // The current tab's session, or null with no tab or on a page, like Settings. It goes by the tab shown, since
+    // TabBar doesn't say its current item changed when the first tab closes while it's current.
+    readonly property var session: window.tab ? window.tab.session : null
     // Whether the window's own keys work in the tab. They don't while an interactive program, like vim or less, runs,
     // so the program gets them: Ctrl+F pages down in both.
     readonly property bool keysFree: !!session && !session.interactive
     // The session's tab that shows, or null on a page or with no tab.
     property Item tab: null
+
+    onSessionChanged: {
+        if (session && session.location) {
+            window.location = session.location;
+            window.workspace = session.new_tab_target;
+        }
+    }
 
     // Opens the find bar for the tab. If it's open already, selects its text to type over.
     function openFindBar() {
@@ -143,14 +151,7 @@ ApplicationWindow {
                         currentItem.checked = true;
                     window.tabs.show(currentIndex);
                 }
-                onCurrentItemChanged: {
-                    window.tabs.show(currentIndex);
-                    const session = currentItem ? currentItem.session : null;
-                    if (session && session.location) {
-                        window.location = session.location;
-                        window.workspace = session.new_tab_target;
-                    }
-                }
+                onCurrentItemChanged: window.tabs.show(currentIndex)
 
                 Repeater {
                     model: window.tabs
