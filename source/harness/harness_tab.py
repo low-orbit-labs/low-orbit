@@ -138,6 +138,8 @@ class HarnessTab(QObject):
     reach_changed = PySide6.QtCore.Signal()
     badges_changed = PySide6.QtCore.Signal()
     btw_changed = PySide6.QtCore.Signal()
+    # The files the user gave with messages may have changed, as when the session is saved.
+    sent_attachments_changed = PySide6.QtCore.Signal()
 
     # subagent is the dict _make_subagent makes. A subagent isn't saved, and its tab has no input. host is a connected
     # shell.ssh.SshHost, for a workspace on another machine.
@@ -537,7 +539,8 @@ class HarnessTab(QObject):
         # Waiting messages marked to send now go with the results, as steps of the turn. Their blocks move up to follow
         # the calls'.
         said = []
-        for item, row in self._queue.take_sent():
+        sent = self._queue.take_sent()
+        for item, row in sent:
             self._view.place_message(
                 self._conversation.tell(item["text"], item["attached"], item["included"], True), row
             )
@@ -555,6 +558,8 @@ class HarnessTab(QObject):
             said.append({"role": "user", "content": note["text"], "attachments": files})
         self._notes = []
         self._agent.give(results, said)
+        if sent:
+            self.sent_attachments_changed.emit()
 
     # A turn that already ended was saved without what a background command changed since, so it's saved again.
     def _on_commands_applied(self, turn: Turn):
@@ -572,7 +577,7 @@ class HarnessTab(QObject):
 
     def _on_namer_answered(self, title: str):
         title = ai.llm.clean_title(title)
-        if title and self._conversation.turns and self._name is None:
+        if title and self._name is None:
             self._name = title
             self._save()
 
@@ -666,6 +671,11 @@ class HarnessTab(QObject):
     @property
     def last_error(self) -> str | None:
         return self._conversation.last_error
+
+    # The files the user gave with messages, which the status bar lists.
+    @property
+    def sent_attachments(self) -> list[Attachment]:
+        return self._conversation.attachments
 
     def remove_folder(self, folder: str):
         self._add_folders([added for added in self.added if str(added) != folder])
@@ -788,6 +798,23 @@ class HarnessTab(QObject):
         self._name = name
         self._save()
 
+    # Takes a file out of every message of the user's that has it, and out of what the agent works on, which it would
+    # otherwise send again until the turn ends. Its file goes too, unless something else has it: a harness's note, or a
+    # message still to be sent.
+    def delete_attachment(self, file_name: str):
+        if all(file.file_name != file_name for file in self._conversation.attachments):
+            return
+        self._conversation.delete_attachment(file_name)
+        if self._conversation.replying is not None:
+            self._agent.drop_file(file_name)
+        self._view.show_attachments()
+        self._save()
+        queued = [file for item in self._queue.items for file in [*item["attached"], *item["included"]]]
+        noted = [file for note in self._notes for file in note["included"]]
+        kept = [*Session(turns=self._conversation.turns).attachments, *self._pending.items, *queued, *noted]
+        if all(file.file_name != file_name for file in kept):
+            (self._folder / gui.saved_dialogues.ATTACHMENTS / file_name).unlink(missing_ok=True)
+
     def close(self):
         self._stop()
         self._commands.close()
@@ -886,6 +913,7 @@ class HarnessTab(QObject):
         self._view.open(self._compactor.covered)
         self.name_changed.emit()
         self.target_changed.emit()
+        self.sent_attachments_changed.emit()
         self._show_usage()
 
     def _begin_turn(
@@ -969,7 +997,7 @@ class HarnessTab(QObject):
 
     # Attachments as the files a message is sent with, each {name, mime_type, data}, without any that are gone.
     def _read_files(self, attachments: list[Attachment]) -> list[dict]:
-        return gui.saved_dialogues.read_files([self._folder], attachments)
+        return gui.saved_dialogues.read_files(self._folder, attachments)
 
     # The model that checks commands in Auto mode: the tab's assistant, unless the AI page picks the main model. A
     # subagent uses its parent's.
@@ -1254,22 +1282,14 @@ class HarnessTab(QObject):
             self._forget_summary()
         if self._waiting is not None and self._waiting >= count:
             self._waiting = None
-        # The session's name no longer fits. A subagent keeps the one it was given.
-        if count == 0 and not self._subagent:
-            self._namer.cancel()
-            self._name = None
         del self._conversation.turns[count:]
         self._view.drop_turns(count)
 
+    # A session is first saved with its first turn. Rewinding all its turns leaves it saved, with none.
     def _save(self):
         self.name_changed.emit()
-        if self._deleted or self._subagent:
-            return
-        if not self._conversation.turns:
-            if self._path is not None:
-                self._sessions.delete(self._path)
-                self._path = None
-                self.target_changed.emit()
+        self.sent_attachments_changed.emit()
+        if self._deleted or self._subagent or (self._path is None and not self._conversation.turns):
             return
         if self._path is None:
             self._path = self._own_path

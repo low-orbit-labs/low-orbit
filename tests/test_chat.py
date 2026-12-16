@@ -8,6 +8,7 @@ from gui.meta_commands import MetaCommandError, MetaCommands
 from gui.sounds import SoundPlayer, Sounds
 
 import json
+import threading
 
 import fakes
 import pytest
@@ -15,6 +16,7 @@ import pytest
 import chat.chat_tab
 import chat.saved_chats
 import gui.meta_commands
+import gui.saved_dialogues
 import gui.settings
 import gui.sounds
 
@@ -85,6 +87,44 @@ def test_incognito_beside_a_chat_opens_a_new_tab(qtbot, chats):
     assert [turn.message for turn in session._turns] == ["Hi"]
 
 
+# A chat rewound to no turns is still saved, so /pin pins and unpins it as it's saved.
+def test_a_rewound_chat_is_pinned_where_its_saved(qtbot, chats):
+    session, _ = start_session(qtbot, chats, [fakes.make_reply("Hello.")])
+    send(qtbot, session, "Hi")
+    path = Path(session.target.toLocalFile())
+    assert session.run_command("rewind", "")
+    assert session.run_command("pin", "") and chats.is_pinned(path) and session.badges
+    assert session.run_command("pin", "") and not chats.is_pinned(path) and not session.badges
+
+
+# A title still coming when the tab opens another chat, like an incognito one after rewinding to no turns, isn't given
+# to that chat.
+def test_a_late_title_isnt_given_to_the_next_chat(qtbot, chats):
+    session, accounts = start_session(qtbot, chats, [fakes.make_reply("Hello.")])
+    titling = threading.Event()
+    accounts.assistant.answers = lambda messages, instructions: titling.wait(5) and fakes.make_reply("A title")
+    send(qtbot, session, "Hi")
+    assert session.run_command("rewind", "")
+    session.click("incognito")
+    titling.set()
+    qtbot.wait(300)
+    assert session.incognito and session.name == "New chat"
+
+
+# An incognito chat rewound to no turns doesn't give its title to the chat saved once incognito is off.
+def test_an_incognito_title_isnt_saved(qtbot, chats):
+    session, accounts = start_session(qtbot, chats, [fakes.make_reply("Hello."), fakes.make_reply("Again.")])
+    accounts.assistant.answers = [fakes.make_reply("Secret plan"), fakes.make_reply("")]
+    session.toggle_incognito()
+    send(qtbot, session, "My secret plan")
+    qtbot.waitUntil(lambda: session.name == "Secret plan", timeout=5000)
+    assert session.run_command("rewind", "")
+    session.toggle_incognito()
+    assert not session.incognito and session.name == "New chat"
+    send(qtbot, session, "Hi")
+    assert chats.get_name(Path(session.target.toLocalFile())) == "Hi"
+
+
 def test_compacting_by_command_and_by_itself(qtbot, chats):
     session, accounts = start_session(
         qtbot, chats, [fakes.make_reply("One."), fakes.make_reply("Two.", tokens=200_000)]
@@ -117,27 +157,61 @@ def test_attachments_go_with_the_next_message(qtbot, chats, tmp_path):
     assert "Remember this." in str(accounts.picked_backend.asked[-1])
 
 
-# A file waits in a temporary folder until its message is in a saved chat, whose folder then has it. Rewinding the
-# message takes the file back, and the temporary folder goes with the tab. An incognito chat's files never leave its
-# temporary folder, though its fork gets copies.
+# The status bar lists each file the messages have once. Deleting one takes it out of them and deletes it, unless a
+# message still to be sent has it, and a message left with neither text nor files is sent saying so. A chat the
+# assistant hasn't named is then named as a new one.
+def test_attachments_can_be_deleted(qtbot, chats, tmp_path):
+    answers = [fakes.make_reply("Read."), fakes.make_reply("Read both."), fakes.make_reply("Gone.")]
+    session, accounts = start_session(qtbot, chats, answers)
+    accounts.assistant.answers = [fakes.make_reply("")] * 5
+    note = tmp_path / "note.txt"
+    note.write_text("Remember this.")
+    other = tmp_path / "other.txt"
+    other.write_text("And this.")
+    session.attachments.attach([note.as_uri()])
+    send(qtbot, session, "")
+    session.attachments.attach([note.as_uri(), other.as_uri()])
+    send(qtbot, session, "Both")
+    rows = session.status.attachments
+    assert [row["text"] for row in rows] == ["note.txt", "other.txt"]
+    files = [segment for segment in session.status.left._segments if segment["action"] == "attachments"]
+    assert [segment["text"] for segment in files] == ["2"]
+    session.attachments.attach([note.as_uri()])
+    session.status.delete_attachment(rows[0]["target"])
+    assert [row["text"] for row in session.status.attachments] == ["other.txt"]
+    assert session.blocks.get(0, "attachments") == []
+    assert [chip["name"] for chip in session.blocks.get(1, "attachments")] == ["other.txt"]
+    assert session.name == "New chat" and chats.get_name(Path(session.target.toLocalFile())) == "New chat"
+    folder = Path(session.target.toLocalFile()).parent / "attachments"
+    assert sorted(file.read_text() for file in folder.iterdir()) == ["And this.", "Remember this."]
+    session.attachments.detach(0)
+    send(qtbot, session, "Third")
+    asked = accounts.picked_backend.asked[-1]
+    assert asked[0] == {"role": "user", "content": gui.saved_dialogues.NO_FILES, "attachments": []}
+    assert "Remember this." not in str(asked) and "And this." in str(asked)
+    session.status.delete_attachment(session.status.attachments[0]["target"])
+    assert session.status.attachments == [] and [file.read_text() for file in folder.iterdir()] == ["Remember this."]
+    assert not any(segment["action"] == "attachments" for segment in session.status.left._segments)
+
+
+# A file is kept in the chat's folder from when it's attached, and rewinding its message puts it back in the input. A
+# chat that's never saved, like an incognito one, leaves no folder once its tab closes, though its fork gets copies.
 def test_attachments_are_kept_as_files(qtbot, chats, tmp_path):
     session, accounts = start_session(qtbot, chats, [fakes.make_reply("Read."), fakes.make_reply("Read again.")])
     note = tmp_path / "note.txt"
     note.write_text("Remember this.")
     session.attachments.attach([note.as_uri()])
-    temporary = Path(session._temporary.name)
-    waiting = list((temporary / "attachments").iterdir())
-    assert len(waiting) == 1 and not chat.saved_chats.FOLDER.exists()
+    [kept] = chat.saved_chats.FOLDER.glob("*/attachments/*")
     send(qtbot, session, "Read it")
-    saved = Path(session.target.toLocalFile()).parent / "attachments" / waiting[0].name
-    assert saved.read_text() == "Remember this."
-    # Rewinding the only message deletes the chat, and its file waits for the next message again.
+    assert kept.parent.parent == Path(session.target.toLocalFile()).parent and kept.read_text() == "Remember this."
+    # Rewinding the only message leaves the chat saved without turns, and its file waits for the next message again.
     assert session.run_command("rewind", "")
-    assert not saved.exists() and [chip["name"] for chip in session.attachments.chips] == ["note.txt"]
+    assert kept.exists() and [chip["name"] for chip in session.attachments.chips] == ["note.txt"]
+    assert chats.load_chat(Path(session.target.toLocalFile())).turns == []
     send(qtbot, session, "Read it again")
-    assert "Remember this." in str(accounts.picked_backend.asked[-1]) and saved.exists()
+    assert "Remember this." in str(accounts.picked_backend.asked[-1])
     session.close()
-    assert not temporary.exists()
+    assert kept.exists()
     hidden, _ = start_session(qtbot, chats, [fakes.make_reply("Read.")])
     hidden.toggle_incognito()
     hidden.attachments.attach([note.as_uri()])
@@ -147,7 +221,22 @@ def test_attachments_are_kept_as_files(qtbot, chats, tmp_path):
     fork = Path(opened.args[0].toLocalFile())
     assert [file.read_text() for file in (fork.parent / "attachments").iterdir()] == ["Remember this."]
     assert len(list(chat.saved_chats.FOLDER.glob("*/dialogue.json"))) == 2
+    assert len(list(chat.saved_chats.FOLDER.iterdir())) == 3
     hidden.close()
+    assert len(list(chat.saved_chats.FOLDER.iterdir())) == 2
+
+
+# Turning incognito on in a chat rewound to nothing starts a new chat, and the files waiting in the input go with it.
+def test_waiting_files_go_with_a_new_incognito_chat(qtbot, chats, tmp_path):
+    session, accounts = start_session(qtbot, chats, [fakes.make_reply("Read."), fakes.make_reply("Read again.")])
+    note = tmp_path / "note.txt"
+    note.write_text("Remember this.")
+    session.attachments.attach([note.as_uri()])
+    send(qtbot, session, "Read it")
+    assert session.run_command("rewind", "")
+    session.toggle_incognito()
+    send(qtbot, session, "Read it again")
+    assert session.incognito and "Remember this." in str(accounts.picked_backend.asked[-1])
 
 
 def test_replies_are_read_aloud(qtbot, chats, said):

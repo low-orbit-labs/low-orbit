@@ -6,8 +6,12 @@ import chat
 Item {
     required property var bar
 
-    // Opens the list of chats, searched for the query if there is one, like from /resume.
+    // Opens the list of chats, searched for the query if there is one, like from /resume, or the list of files.
     function open(action, segment, query) {
+        if (action === "attachments") {
+            attachmentList.openAbove(segment);
+            return;
+        }
         if (action !== "chats")
             return;
         chatList.openAbove(segment);
@@ -37,5 +41,13 @@ Item {
             bar.openTab(row.target);
         }
         onActed: (row, name) => SavedChats.act(name, row.target)
+    }
+
+    // The files the chat's messages have, each with a button that deletes it from them.
+    StatusPopup {
+        id: attachmentList
+        width: Math.min(480, bar.width - 16)
+        rows: attachmentList.visible ? bar.status.attachments : []
+        onActed: (row, name) => bar.status.delete_attachment(row.target)
     }
 }

@@ -16,6 +16,7 @@ import typing
 
 import PySide6.QtCore
 
+import ai.attachments
 import gui.status
 
 # A saved dialogue's buttons in a list: Codicons' pin, and trash, which asks first. A pinned dialogue has no pin button,
@@ -28,7 +29,7 @@ PINNED_ICON = ""
 FILE_NAME = "dialogue.json"
 # The setting, saved in an app's own table, that deletes the dialogues left unchanged for KEEP_DAYS as they're read.
 # Pinned ones are kept.
-DELETE_OLD = "delete_old"
+AUTO_DELETE = "auto_delete"
 KEEP_DAYS = 30
 # The folder in a dialogue's own that holds the files attached to its messages.
 ATTACHMENTS = "attachments"
@@ -43,6 +44,12 @@ SUFFIXES = {
     "image/gif": ".gif",
     "image/webp": ".webp",
 }
+# Font Awesome's paperclip, as on the input's attach button, for the status bar's list of the files a dialogue's
+# messages have. Each file there has Codicons' trash, which asks first.
+ATTACHMENTS_ICON = ""
+DELETE_ATTACHMENT = DELETE | {"name": "delete_attachment"}
+# What a message with no text is sent as once its files are deleted, since a model takes no empty message.
+NO_FILES = "(The files attached to this message were deleted.)"
 
 
 @dataclasses.dataclass(frozen=True)
@@ -65,10 +72,15 @@ def parse_attachments(items) -> list[Attachment]:
     return attachments
 
 
+# The name of the file that keeps an attachment with this data.
+def make_file_name(mime_type: str, data: bytes) -> str:
+    return hashlib.sha256(data).hexdigest() + SUFFIXES[mime_type]
+
+
 # Keeps a file given with a message: writes its data among the attachments in a dialogue's folder, and returns the
-# attachment. The dialogue needn't be saved yet, and the folder can be a temporary one.
+# attachment. The dialogue needn't be saved yet.
 def keep_attachment(folder: Path, name: str, mime_type: str, data: bytes) -> Attachment:
-    file_name = hashlib.sha256(data).hexdigest() + SUFFIXES[mime_type]
+    file_name = make_file_name(mime_type, data)
     file = folder / ATTACHMENTS / file_name
     if not file.exists():
         file.parent.mkdir(parents=True, exist_ok=True)
@@ -78,16 +90,14 @@ def keep_attachment(folder: Path, name: str, mime_type: str, data: bytes) -> Att
     return Attachment(name, mime_type, file_name)
 
 
-# Attachments as the files a message is sent with, each {name, mime_type, data}. Each is read from the first of the
-# dialogues' folders that has it, and left out if none does.
-def read_files(folders: list[Path], attachments: list[Attachment]) -> list[dict]:
+# Attachments as the files a message is sent with, each {name, mime_type, data}, read from a dialogue's folder. One
+# that isn't there is left out.
+def read_files(folder: Path, attachments: list[Attachment]) -> list[dict]:
     files = []
     for attachment in attachments:
-        for folder in folders:
-            with contextlib.suppress(OSError):
-                data = (folder / ATTACHMENTS / attachment.file_name).read_bytes()
-                files.append({"name": attachment.name, "mime_type": attachment.mime_type, "data": data})
-                break
+        with contextlib.suppress(OSError):
+            data = (folder / ATTACHMENTS / attachment.file_name).read_bytes()
+            files.append({"name": attachment.name, "mime_type": attachment.mime_type, "data": data})
     return files
 
 
@@ -101,8 +111,26 @@ def copy_attachments(source: Path, folder: Path, attachments: list[Attachment]):
             shutil.copyfile(file, copy)
 
 
+# The files a dialogue's messages have as rows for the status bar's list, each file once, with a button that deletes it
+# from them.
+def make_attachment_rows(attachments: list[Attachment]) -> list[dict]:
+    distinct = {}
+    for attachment in attachments:
+        distinct.setdefault(attachment.file_name, attachment)
+    rows = []
+    for attachment in distinct.values():
+        confirm = {"text": f"Delete “{attachment.name}”? The model won't see it anymore.", "button": "Delete"}
+        icon = ai.attachments.get_icon(attachment.mime_type)
+        delete = DELETE_ATTACHMENT | {"confirm": confirm}
+        rows.append(
+            gui.status.make_row("item", attachment.name, icon, "muted", target=attachment.file_name, buttons=[delete])
+        )
+    return rows
+
+
 # What an app saves of its tabs. Each dialogue is a JSON file named FILE_NAME, in a folder of its own inside folder,
-# with its name and whether it's pinned. A subclass keeps more by overriding _validate, _on_deleted and _delete_old.
+# with its name and whether it's pinned. A subclass keeps more by overriding _validate and _remove_folder. Only the user
+# and the cleanup of old dialogues delete one: a dialogue with no turns left is still a dialogue.
 class SavedDialogues(QObject):
     changed = PySide6.QtCore.Signal()
     # The user deleted a dialogue from a list. Carries its target, so a tab showing it closes.
@@ -114,15 +142,15 @@ class SavedDialogues(QObject):
         # Each dialogue's name as {path: name}, the last changed first, and the paths of the pinned dialogues.
         self._names = {}
         self._pinned = set()
-        deletes_old = settings.get(DELETE_OLD) is True
+        auto_delete = settings.get(AUTO_DELETE) is True
         oldest = time.time() - KEEP_DAYS * 24 * 60 * 60
         for path in sorted(folder.glob(f"*/{FILE_NAME}"), key=lambda path: path.stat().st_mtime, reverse=True):
             if (data := self.load(path)) is None:
                 continue
             if data.get("pinned"):
                 self._pinned.add(path)
-            elif deletes_old and path.stat().st_mtime < oldest:
-                self._delete_old(path)
+            elif auto_delete and path.stat().st_mtime < oldest:
+                self.__delete(path)
                 continue
             self._names[path] = data["name"]
 
@@ -140,9 +168,17 @@ class SavedDialogues(QObject):
             self.__write(path, data)
             os.utime(path, (changed, changed))
             self.changed.emit()
-        elif name == "delete":
-            self.delete(path)
+        elif name == "delete" and path in self._names:
             self.deleted_by_user.emit(target)
+            self.__delete(path)
+
+    # Deletes every dialogue that isn't pinned, as the last row of a list does.
+    @PySide6.QtCore.Slot()
+    def delete_all(self):
+        unpinned = [path for path in self.paths if path not in self._pinned]
+        for path in unpinned:
+            self.deleted_by_user.emit(QUrl.fromLocalFile(str(path)).toString())
+            self.__delete(path)
 
     # The dialogues' paths: the pinned first, then the rest, each group with the last changed first.
     @typing.final
@@ -174,15 +210,6 @@ class SavedDialogues(QObject):
         self._names = {path: data["name"]} | {other: name for other, name in self._names.items() if other != path}
         self.changed.emit()
 
-    # Deletes a dialogue without emitting deleted_by_user, like when it has nothing left, so a tab showing it stays.
-    @typing.final
-    def delete(self, path: Path):
-        path.unlink(missing_ok=True)
-        self._pinned.discard(path)
-        self._on_deleted(path)
-        if self._names.pop(path, None) is not None:
-            self.changed.emit()
-
     @typing.final
     def is_pinned(self, path: Path) -> bool:
         return path in self._pinned
@@ -209,12 +236,8 @@ class SavedDialogues(QObject):
     def _validate(self, data) -> bool:
         return isinstance(data, dict) and isinstance(data.get("name"), str)
 
-    def _on_deleted(self, path: Path):
-        pass
-
-    # Deletes a dialogue left unchanged for KEEP_DAYS, as it's read, before any tab can be showing it.
-    def _delete_old(self, path: Path):
-        self.delete(path)
+    def _remove_folder(self, folder: Path):
+        shutil.rmtree(folder, ignore_errors=True)
 
     def __write(self, path: Path, data: dict):
         path.parent.mkdir(parents=True, exist_ok=True)
@@ -223,3 +246,12 @@ class SavedDialogues(QObject):
             json.dumps(data | {"pinned": path in self._pinned}, indent=1, ensure_ascii=False), encoding="utf-8"
         )
         written.replace(path)
+
+    # A dialogue goes with its folder. One opened from elsewhere isn't in a folder of its own here, so only its file goes.
+    def __delete(self, path: Path):
+        path.unlink(missing_ok=True)
+        if path.parent.parent == self.folder:
+            self._remove_folder(path.parent)
+        self._pinned.discard(path)
+        if self._names.pop(path, None) is not None:
+            self.changed.emit()

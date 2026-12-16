@@ -61,8 +61,8 @@ ColumnLayout {
             }
 
             SettingsSwitch {
-                checked: RecentWorkspaces.deletes_old
-                onToggled: RecentWorkspaces.set_deletes_old(checked)
+                checked: RecentWorkspaces.auto_delete
+                onToggled: RecentWorkspaces.set_auto_delete(checked)
             }
         }
     }

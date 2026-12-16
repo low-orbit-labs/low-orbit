@@ -5,6 +5,8 @@ from ai.picked_backend import PickedBackend
 
 import PySide6.QtCore
 
+import gui.saved_dialogues
+
 
 # A model in a tool loop: it answers, and while an answer calls tools, it's given their results and asked again. Its
 # owner runs the tools when called is emitted, and passes their results to give.
@@ -69,6 +71,24 @@ class Agent(QObject):
         self._messages.append({"role": "tool", "results": list(results)})
         self._messages += said
         self._ask()
+
+    # Takes the attachment kept as file_name out of the messages, so the next requests don't send it. A message left
+    # with neither text nor files says so, since a model takes no empty message. The changed messages are new dicts,
+    # since a request still on its way reads the old ones.
+    def drop_file(self, file_name: str):
+        messages = []
+        for message in self._messages:
+            files = message.get("attachments") or []
+            kept = [
+                file
+                for file in files
+                if gui.saved_dialogues.make_file_name(file["mime_type"], file["data"]) != file_name
+            ]
+            if len(kept) < len(files):
+                content = message["content"] or ("" if kept else gui.saved_dialogues.NO_FILES)
+                message = message | {"content": content, "attachments": kept}
+            messages.append(message)
+        self._messages = messages
 
     def cancel(self):
         self._llm.cancel()
