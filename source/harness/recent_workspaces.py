@@ -42,7 +42,7 @@ def find_reopened(folder: str) -> list[QUrl]:
 # its SavedSessions, so what one changes shows in the others.
 class RecentWorkspaces(QObject):
     folders_changed = PySide6.QtCore.Signal()
-    deletes_old_changed = PySide6.QtCore.Signal()
+    auto_delete_changed = PySide6.QtCore.Signal()
 
     def __init__(self, settings: Settings, parent: QObject | None = None):
         super().__init__(parent)
@@ -63,14 +63,14 @@ class RecentWorkspaces(QObject):
 
     # Whether sessions left unchanged for 30 days are deleted as their workspace's are first read, for the Settings
     # page.
-    @PySide6.QtCore.Property(bool, notify=deletes_old_changed)
-    def deletes_old(self) -> bool:
-        return self._settings.get(gui.saved_dialogues.DELETE_OLD) is True
+    @PySide6.QtCore.Property(bool, notify=auto_delete_changed)
+    def auto_delete(self) -> bool:
+        return self._settings.get(gui.saved_dialogues.AUTO_DELETE) is True
 
     @PySide6.QtCore.Slot(bool)
-    def set_deletes_old(self, deletes_old: bool):
-        self._settings.set(gui.saved_dialogues.DELETE_OLD, deletes_old, own=True)
-        self.deletes_old_changed.emit()
+    def set_auto_delete(self, auto_delete: bool):
+        self._settings.set(gui.saved_dialogues.AUTO_DELETE, auto_delete, own=True)
+        self.auto_delete_changed.emit()
 
     # The recent folders as rows for the start screen: those on this machine that can still be worked in, and all those
     # on other machines.

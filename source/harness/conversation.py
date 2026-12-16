@@ -3,6 +3,8 @@ from gui.markdown import WebSearch
 from gui.saved_dialogues import Attachment
 from harness.saved_sessions import MessageStep, TextStep, ToolCallStep, Turn
 
+import gui.saved_dialogues
+
 STOPPED = "The user stopped this."
 
 
@@ -30,6 +32,19 @@ class Conversation:
     @property
     def last_error(self) -> str | None:
         return next((turn.error for turn in reversed(self.turns) if turn.error), None)
+
+    # The files the user gave with messages, those sent while the agent worked included. The harness's notes' files
+    # aren't among them.
+    @property
+    def attachments(self) -> list[Attachment]:
+        attachments = []
+        for turn in self.turns:
+            if not turn.note:
+                attachments += [*turn.attached, *turn.included]
+            for step in turn.steps:
+                if isinstance(step, MessageStep) and step.user:
+                    attachments += [*step.attached, *step.included]
+        return attachments
 
     def load(self, turns: list[Turn]):
         self.turns = turns
@@ -180,7 +195,8 @@ class Conversation:
     ) -> list[dict]:
         def build_user_message(earlier: Turn) -> dict:
             attachments = read_files([*earlier.attached, *earlier.included])
-            return {"role": "user", "content": earlier.message, "attachments": attachments}
+            content = earlier.message or ("" if attachments else gui.saved_dialogues.NO_FILES)
+            return {"role": "user", "content": content, "attachments": attachments}
 
         # An earlier turn's messages. Those sent while the agent worked get their attachments back from their steps.
         def build_followups(earlier: Turn) -> list[dict]:
@@ -199,6 +215,19 @@ class Conversation:
         if index < len(self.turns):
             messages.append(build_user_message(self.turns[index]))
         return messages
+
+    # Takes a file out of every message of the user's that has it.
+    def delete_attachment(self, file_name: str):
+        def keep(files: list[Attachment]) -> list[Attachment]:
+            kept = [file for file in files if file.file_name != file_name]
+            return kept
+
+        for turn in self.turns:
+            if not turn.note:
+                turn.attached, turn.included = keep(turn.attached), keep(turn.included)
+            for step in turn.steps:
+                if isinstance(step, MessageStep) and step.user:
+                    step.attached, step.included = keep(step.attached), keep(step.included)
 
     def _start_text(self) -> TextStep:
         if self.text is None:

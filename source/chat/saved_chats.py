@@ -1,12 +1,11 @@
 from pathlib import Path
-from PySide6.QtCore import QObject, QUrl
+from PySide6.QtCore import QObject
 from ai.picked_backend import PickedModel
 from gui.markdown import WebSearch
 from gui.saved_dialogues import Attachment, SavedDialogues
 from gui.settings import Settings
 
 import dataclasses
-import shutil
 
 import PySide6.QtCore
 
@@ -98,7 +97,7 @@ class Chat:
 class SavedChats(SavedDialogues):
     # Repeats changed for rows, because a property can't be notified by a signal inherited from the base class.
     rows_changed = PySide6.QtCore.Signal()
-    deletes_old_changed = PySide6.QtCore.Signal()
+    auto_delete_changed = PySide6.QtCore.Signal()
 
     def __init__(self, settings: Settings, parent: QObject | None = None):
         super().__init__(FOLDER, settings, parent)
@@ -106,14 +105,14 @@ class SavedChats(SavedDialogues):
         self.changed.connect(self.rows_changed)
 
     # Whether chats left unchanged for 30 days are deleted as the chat starts, for the Settings page.
-    @PySide6.QtCore.Property(bool, notify=deletes_old_changed)
-    def deletes_old(self) -> bool:
-        return self._settings.get(gui.saved_dialogues.DELETE_OLD) is True
+    @PySide6.QtCore.Property(bool, notify=auto_delete_changed)
+    def auto_delete(self) -> bool:
+        return self._settings.get(gui.saved_dialogues.AUTO_DELETE) is True
 
     @PySide6.QtCore.Slot(bool)
-    def set_deletes_old(self, deletes_old: bool):
-        self._settings.set(gui.saved_dialogues.DELETE_OLD, deletes_old, own=True)
-        self.deletes_old_changed.emit()
+    def set_auto_delete(self, auto_delete: bool):
+        self._settings.set(gui.saved_dialogues.AUTO_DELETE, auto_delete, own=True)
+        self.auto_delete_changed.emit()
 
     # The saved chats as rows for a list, like the start screen's: the pinned first, then the rest, both with the last
     # changed first. The last row deletes all but the pinned.
@@ -143,33 +142,14 @@ class SavedChats(SavedDialogues):
             rows.append(gui.status.make_row("item", "Delete all", "", "red", action="delete_all", confirm=confirm))
         return rows
 
-    # Deletes every chat that isn't pinned, as the last row of a list does.
-    @PySide6.QtCore.Slot()
-    def delete_all(self):
-        unpinned = [path for path in self.paths if not self.is_pinned(path)]
-        for path in unpinned:
-            self.delete(path)
-            self.deleted_by_user.emit(QUrl.fromLocalFile(str(path)).toString())
-
     # The chat saved at path, or None if it isn't there, can't be read or isn't valid.
     def load_chat(self, path: Path) -> Chat | None:
         data = self.load(path)
         return Chat.parse(data) if data is not None else None
 
-    # The chat's attachments are to be in its folder already. Those there that it no longer has are deleted.
+    # The chat's attachments are to be in its folder already.
     def save_chat(self, path: Path, chat: Chat, pin: bool = False):
         self.save(path, chat.dump(), pin)
-        used = {attachment.file_name for attachment in chat.attachments}
-        folder = path.parent / gui.saved_dialogues.ATTACHMENTS
-        if folder.is_dir():
-            for file in folder.iterdir():
-                if file.name not in used:
-                    file.unlink()
 
     def _validate(self, data) -> bool:
         return super()._validate(data) and isinstance(data.get("turns"), list)
-
-    # A chat's folder goes with it. A file opened from elsewhere isn't in a chat's folder, so nothing more goes.
-    def _on_deleted(self, path: Path):
-        if path.parent.parent == self.folder:
-            shutil.rmtree(path.parent, ignore_errors=True)

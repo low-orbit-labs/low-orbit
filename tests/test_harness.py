@@ -18,6 +18,7 @@ import pytest
 
 import ai.picked_backend
 import gui.meta_commands
+import gui.saved_dialogues
 import gui.settings
 import harness.bubblewrap
 import harness.conversation
@@ -774,6 +775,52 @@ def test_messages_include_and_attach_files(qtbot, places, tmp_path):
     ]
     assert session.attachments.chips == []
     assert [chip["name"] for chip in session.blocks.get(0, "attachments")] == ["picked.txt", "AGENTS.md"]
+
+
+# Deleting a file from the status bar's list takes it out of the messages, and deletes it unless a message still to be
+# sent has it.
+def test_attachments_can_be_deleted(qtbot, places, tmp_path):
+    outside = tmp_path / "picked.txt"
+    outside.write_text("Picked by you.")
+    answers = [fakes.make_reply("Read them."), fakes.make_reply("Without them.")]
+    session, picked_backend, _ = start_session(qtbot, places, answers)
+    session.attachments.attach([QUrl.fromLocalFile(str(outside))])
+    with qtbot.waitSignal(session.finished, timeout=5000):
+        session.submit("Follow @[AGENTS.md]")
+    rows = session.status.attachments
+    assert [row["text"] for row in rows] == ["picked.txt", "AGENTS.md"]
+    folder = session._folder / "attachments"
+    picked = folder / rows[0]["target"]
+    session.attachments.attach([QUrl.fromLocalFile(str(outside))])
+    session.status.act("delete_attachment", rows[0]["target"])
+    assert [row["text"] for row in session.status.attachments] == ["AGENTS.md"]
+    assert [chip["name"] for chip in session.blocks.get(0, "attachments")] == ["AGENTS.md"]
+    assert picked.exists()
+    session.attachments.detach(0)
+    session.status.act("delete_attachment", session.status.attachments[0]["target"])
+    assert session.status.attachments == [] and list(folder.iterdir()) == [picked]
+    with qtbot.waitSignal(session.finished, timeout=5000):
+        session.submit("Go on")
+    assert picked_backend.asked[-1][0]["attachments"] == []
+
+
+# A file deleted while the agent works on its message isn't sent with the agent's next requests either. A message left
+# with neither text nor files says so.
+def test_a_file_deleted_mid_turn_isnt_sent_again(qtbot, places, tmp_path):
+    outside = tmp_path / "picked.txt"
+    outside.write_text("Picked by you.")
+    answers = [
+        fakes.make_reply("", fakes.make_call(1, "write_file", path="a.txt", content="a")),
+        fakes.make_reply("Done."),
+    ]
+    session, picked_backend, _ = start_session(qtbot, places, answers, mode="ask")
+    session.attachments.attach([QUrl.fromLocalFile(str(outside))])
+    with qtbot.waitSignal(session.needs_you, timeout=5000):
+        session.submit("")
+    session.status.act("delete_attachment", session.status.attachments[0]["target"])
+    with qtbot.waitSignal(session.finished, timeout=5000):
+        session.act("approve", session.blocks.rowCount() - 1)
+    assert picked_backend.asked[-1][0] == {"role": "user", "content": gui.saved_dialogues.NO_FILES, "attachments": []}
 
 
 def test_a_missing_include_isnt_sent(qtbot, places):

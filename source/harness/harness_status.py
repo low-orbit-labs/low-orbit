@@ -12,6 +12,7 @@ import PySide6.QtCore
 import shiboken6
 
 import gui.response_blocks
+import gui.saved_dialogues
 import gui.status
 import harness.saved_sessions
 import harness.subagents
@@ -56,6 +57,7 @@ class HarnessStatus(QObject):
         commands.changed.connect(self._show_left)
         subagents.changed.connect(self._show_left)
         session.reach_changed.connect(self._show_left)
+        session.sent_attachments_changed.connect(self._show_left)
         session.picked_backend.changed.connect(self._show_left)
         sessions.changed.connect(self.sessions_changed)
         session.target_changed.connect(self.sessions_changed)
@@ -134,6 +136,11 @@ class HarnessStatus(QObject):
             for folder in self._session.added
         ]
 
+    # The files the user gave with messages, each with a button that deletes it from them.
+    @PySide6.QtCore.Property(list, notify=left_changed)
+    def attachments(self) -> list[dict]:
+        return gui.saved_dialogues.make_attachment_rows(self._session.sent_attachments)
+
     # The running commands, each under the name the assistant gave it, or as typed until it has one, with a button
     # that kills it.
     @PySide6.QtCore.Property(list, notify=running_changed)
@@ -198,6 +205,8 @@ class HarnessStatus(QObject):
             self._session.remove_folder(target)
         elif name == "kill":
             self._commands.kill(target)
+        elif name == "delete_attachment":
+            self._session.delete_attachment(target)
         elif name == "stop_subagent":
             subagent = harness.subagents.SUBAGENTS.get(QUrl(target).path())
             if subagent is not None:
@@ -221,6 +230,16 @@ class HarnessStatus(QObject):
         if added := self._session.added:
             segments.append(
                 gui.status.make_segment(FOLDER_ICON, str(len(added)) if len(added) > 1 else "", "accent", "folders")
+            )
+        # The same for the files the user gave with messages, with the paperclip.
+        if files := gui.saved_dialogues.make_attachment_rows(self._session.sent_attachments):
+            segments.append(
+                gui.status.make_segment(
+                    gui.saved_dialogues.ATTACHMENTS_ICON,
+                    str(len(files)) if len(files) > 1 else "",
+                    "accent3",
+                    "attachments",
+                )
             )
         # The same for running commands.
         if running := self._commands.running:

@@ -17,8 +17,8 @@ PageSection {
         }
 
         SettingsSwitch {
-            checked: SavedChats.deletes_old
-            onToggled: SavedChats.set_deletes_old(checked)
+            checked: SavedChats.auto_delete
+            onToggled: SavedChats.set_auto_delete(checked)
         }
     }
 }

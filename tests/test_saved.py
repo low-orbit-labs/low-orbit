@@ -33,11 +33,8 @@ def test_chats_save_pin_find_and_delete(qtbot, tmp_path, monkeypatch):
     attachment = gui.saved_dialogues.keep_attachment(first.parent, "a.txt", "text/plain", data)
     file_name = attachment.file_name
     chats.save_chat(first, make_chat("First", attachment))
-    # A file in a chat's folder that none of its messages has, like one taken back, is deleted when the chat is saved.
     second = chats.make_path()
-    dropped = gui.saved_dialogues.keep_attachment(second.parent, "b.txt", "text/plain", b"dropped")
     chats.save_chat(second, make_chat("Second"))
-    assert not (second.parent / "attachments" / dropped.file_name).exists()
     assert first.parent.parent == tmp_path and first.name == "dialogue.json"
     assert (first.parent / "attachments" / file_name).read_bytes() == data
     assert chats.load_chat(first) == make_chat("First", attachment)
@@ -55,16 +52,16 @@ def test_chats_save_pin_find_and_delete(qtbot, tmp_path, monkeypatch):
     # A new SavedChats reads the pin and the attachment back from disk.
     again = SavedChats(fakes.Settings({}))
     saved = Attachment("a.txt", "text/plain", file_name)
-    assert again.is_pinned(first) and gui.saved_dialogues.read_files([first.parent], [saved])[0]["data"] == data
+    assert again.is_pinned(first) and gui.saved_dialogues.read_files(first.parent, [saved])[0]["data"] == data
     with qtbot.waitSignal(chats.deleted_by_user):
         chats.delete_all()
     assert not second.parent.exists() and first.exists()
     chats.act("delete", target)
     assert not first.parent.exists()
-    # A file that isn't in a chat's folder, like one opened from elsewhere, is deleted alone.
+    # A chat that isn't in a folder of its own, like one opened from elsewhere, is deleted alone.
     loose = tmp_path / "loose.json"
-    loose.write_text("{}")
-    chats.delete(loose)
+    chats.save_chat(loose, make_chat("Loose"))
+    chats.act("delete", QUrl.fromLocalFile(str(loose)).toString())
     assert not loose.exists() and tmp_path.exists()
 
 
@@ -164,7 +161,7 @@ def test_a_sessions_attachments_are_kept_as_files(saved_sessions):
     # A new SavedSessions reads the session back, and its attachments come from their files.
     loaded = SavedSessions("/a", fakes.Settings({})).load_session(path)
     assert loaded == Session("/a", "Files", turns=[turn])
-    files = gui.saved_dialogues.read_files([path.parent], loaded.attachments)
+    files = gui.saved_dialogues.read_files(path.parent, loaded.attachments)
     assert [file["data"] for file in files] == [b"asked", b"told"]
     fork = sessions.make_path()
     gui.saved_dialogues.copy_attachments(path.parent, fork.parent, [asked])
@@ -206,9 +203,6 @@ def test_sessions_are_deleted_with_their_scratchpads(saved_sessions):
     assert [row["text"] for row in sessions.find_sessions()] == ["Kept"]
     assert not harness.saved_sessions.get_scratchpad(named["Gone"]).exists()
     assert harness.saved_sessions.get_scratchpad(named["Kept"]).exists() and named["Other"].exists()
-    # A session deleted because nothing is left in it, rather than by the user, keeps its folder.
-    others.delete(named["Other"])
-    assert harness.saved_sessions.get_scratchpad(named["Other"]).exists()
     target = QUrl.fromLocalFile(str(named["Kept"])).toString()
     sessions.act("unpin", target)
     sessions.act("delete", target)
@@ -237,7 +231,7 @@ def test_old_dialogues_are_deleted_with_the_setting_on(saved_sessions, tmp_path,
         os.utime(path, (month_ago, month_ago))
     assert len(SavedChats(fakes.Settings({})).paths) == 3
     assert SavedSessions("/a", fakes.Settings({})).paths == [old_session]
-    deleting = fakes.Settings({"delete_old": True})
+    deleting = fakes.Settings({"auto_delete": True})
     assert SavedChats(deleting).paths == [pinned, new] and not old.parent.exists()
     assert SavedSessions("/a", deleting).paths == [] and not old_session.parent.exists()
 

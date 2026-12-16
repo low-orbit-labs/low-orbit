@@ -4,6 +4,7 @@ from PySide6.QtCore import QObject, QTimer
 from gui.fonts import Fonts
 from gui.markdown import ToolCallLine, WebSearch
 from gui.response_blocks import ResponseBlocks
+from gui.saved_dialogues import Attachment
 from gui.theme import Theme
 from harness.conversation import Conversation
 from harness.saved_sessions import MessageStep, TextStep, ToolCallStep
@@ -20,8 +21,8 @@ import harness.tools
 import harness.transcript
 
 # A waiting call's buttons, with Codicons' check and close, and a message's, with refresh, discard and repo-forked.
-APPROVE = {"name": "approve", "icon": "", "tip": "Allow", "shown": True, "style": "green"}
-DENY = {"name": "deny", "icon": "", "tip": "Don't allow", "shown": True, "style": "red"}
+APPROVE = {"name": "approve", "icon": "\ueab2", "tip": "Allow", "shown": True, "style": "green"}
+DENY = {"name": "deny", "icon": "\uea76", "tip": "Don't allow", "shown": True, "style": "red"}
 MESSAGE_BUTTONS = [
     {"name": "retry", "icon": "", "tip": "Retry"},
     {"name": "rewind", "icon": "", "tip": "Rewind this message"},
@@ -219,6 +220,21 @@ class ConversationView(QObject):
             self.blocks.update(row, "command_actions", MESSAGE_BUTTONS)
         if turn.error:
             self.add(make_block(output=html.escape(turn.error), status=1))
+
+    # Shows the files of the user's messages again, as after one was deleted.
+    def show_attachments(self):
+        def show(row: int, files: list[Attachment]):
+            chips = ai.attachments.make_chips(files)
+            if self.blocks.get(row, "attachments") != chips:
+                self.blocks.update(row, "attachments", chips)
+
+        for turn, row in zip(self._conversation.turns, self.rows):
+            if not turn.note:
+                show(row, [*turn.attached, *turn.included])
+            for step in turn.steps:
+                place = self._places.get(id(step))
+                if isinstance(step, MessageStep) and step.user and place is not None and place["row"] is not None:
+                    show(place["row"], [*step.attached, *step.included])
 
     # The turn at index is asked again, with this message and these chips. The blocks after its own are removed.
     def retry_turn(self, index: int, message: str, chips: list[dict]):

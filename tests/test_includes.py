@@ -44,7 +44,7 @@ def test_collect_reads_files_and_folders(files, tmp_path):
         ("src/", "text/plain"),
         ("notes file.md", "text/plain"),
     ]
-    assert gui.saved_dialogues.read_files([tmp_path], [included[1]])[0]["data"] == b"src/main.py"
+    assert gui.saved_dialogues.read_files(tmp_path, [included[1]])[0]["data"] == b"src/main.py"
 
 
 def test_collect_says_why_it_cant(files):

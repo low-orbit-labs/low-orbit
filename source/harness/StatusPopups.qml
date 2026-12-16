@@ -6,7 +6,7 @@ Item {
     required property var bar
 
     function open(action, segment, query) {
-        const popup = ({ sessions: sessionList, sandbox: sandbox, commands: commands, subagents: subagents, folders: folders, git: changes })[action];
+        const popup = ({ sessions: sessionList, sandbox: sandbox, commands: commands, subagents: subagents, folders: folders, attachments: attachmentList, git: changes })[action];
         if (!popup)
             return;
         if (action === "commands")
@@ -45,6 +45,14 @@ Item {
         id: folders
         width: Math.min(480, bar.width - 16)
         rows: folders.visible ? bar.status.folders : []
+        onActed: (row, name) => bar.status.act(name, row.target)
+    }
+
+    // The files the user gave with messages, each with a button that deletes it from them.
+    StatusPopup {
+        id: attachmentList
+        width: Math.min(480, bar.width - 16)
+        rows: attachmentList.visible ? bar.status.attachments : []
         onActed: (row, name) => bar.status.act(name, row.target)
     }
 

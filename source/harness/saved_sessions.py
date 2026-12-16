@@ -277,25 +277,6 @@ class SavedSessions(SavedDialogues):
             rows.append(row)
         return rows
 
-    # One of a session's buttons in a list was clicked. Deleting a session deletes its folder, with its scratchpad and
-    # its commands' pending changes, and then the workspace's folder if nothing's left in it. Only this and deleting old
-    # sessions delete them.
-    @PySide6.QtCore.Slot(str, str)
-    def act(self, name: str, target: str):
-        if name == "delete":
-            path = Path(QUrl(target).toLocalFile())
-            if path in self._names:
-                self._delete_for_user(path)
-        else:
-            super().act(name, target)
-
-    # Deletes every session here that isn't pinned, as the last row of a list does.
-    @PySide6.QtCore.Slot()
-    def delete_all(self):
-        unpinned = [path for path in self.paths if not self.is_pinned(path)]
-        for path in unpinned:
-            self._delete_for_user(path)
-
     # The session saved at path, or None if it isn't there, can't be read or isn't valid.
     def load_session(self, path: Path) -> Session | None:
         data = self.load(path)
@@ -309,18 +290,11 @@ class SavedSessions(SavedDialogues):
             super()._validate(data) and data.get("workspace") == self._workspace and isinstance(data.get("turns"), list)
         )
 
-    def _delete_old(self, path: Path):
-        self.delete(path)
-        self._delete_folder(path)
-
-    def _delete_for_user(self, path: Path):
-        self.delete(path)
-        self.deleted_by_user.emit(QUrl.fromLocalFile(str(path)).toString())
-        self._delete_folder(path)
-
-    def _delete_folder(self, path: Path):
-        harness.review.forget_worktrees(path.parent)
-        harness.pending_changes.remove(path.parent)
-        for empty in (path.parent.parent, path.parent.parent.parent):
+    # A session's folder holds its scratchpad and its commands' pending changes, which can have read-only folders, and
+    # review worktrees git knows of. The workspace's folder goes too if nothing's left in it.
+    def _remove_folder(self, folder: Path):
+        harness.review.forget_worktrees(folder)
+        harness.pending_changes.remove(folder)
+        for empty in (folder.parent, folder.parent.parent):
             with contextlib.suppress(OSError):
                 empty.rmdir()
