@@ -201,7 +201,7 @@ TextArea {
         input.cursorPosition = text.length;
     }
 
-    // Puts back a meta-command that couldn't be done, like /rename with no name, to fix.
+    // Puts back a meta-command that couldn't be done, like /name without a name, to fix.
     function reject(text) {
         input.fill(text);
         input.rejected = true;

@@ -15,6 +15,7 @@ import re
 import PySide6.QtCore
 
 import ai.attachments
+import ai.markdown
 
 # A file or folder included in a message, as @[its path in the workspace].
 INCLUDE = re.compile(r"@\[([^\]\n]*)\]")
@@ -44,10 +45,14 @@ def collect_included(
                 mime_type, data = "text/plain", ("\n".join(listed) or "(It has no files.)").encode()
                 path = path.rstrip("/") + "/"
             elif size > ai.attachments.FILE_LIMIT:
-                raise AttachmentError(f"{path} is too big to include.")
+                raise AttachmentError(f"The file {ai.markdown.make_code_span(path)} is too big to include.")
             else:
                 mime_type, data = ai.attachments.prepare_file(path, files.read_data(path))
-        except (ToolError, AttachmentError) as error:
+        # A tool's error is plain text, written for the agent. An attachment's is Markdown already.
+        except ToolError as error:
+            problems.append(ai.markdown.escape(str(error)))
+            continue
+        except AttachmentError as error:
             problems.append(str(error))
             continue
         included.append(keep(path, mime_type, data))

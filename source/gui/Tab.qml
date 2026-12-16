@@ -52,7 +52,7 @@ FocusScope {
         inputBox.forceActiveFocus();
     }
 
-    // Runs a meta-command from its keybinding. One that needs more, like /rename's name, goes in the input box instead.
+    // Runs a meta-command from its keybinding. One that needs an argument, like /name, goes in the input box instead.
     function runCommand(name) {
         const text = MetaCommands.press(tab.session, name);
         if (text !== "") {
@@ -282,8 +282,8 @@ FocusScope {
             modeStyle: tab.session.mode_style ?? ""
             history: tab.session.history
             completion: completion
-            // Meta-commands, like /rename, are the same in every app. Anything else goes to the session. A failed
-            // meta-command stays in the input to fix, unless its session said why, which a popup shows.
+            // Meta-commands, like /name, are the same in every app. Anything else goes to the session. A failed
+            // meta-command stays in the input to fix, and a refused one goes through. Either way, a popup says why.
             onSubmitted: text => {
                 const result = MetaCommands.run(tab.session, text);
                 if (result === "other")
@@ -370,8 +370,8 @@ FocusScope {
                 focusPolicy: Qt.NoFocus
                 text: voiceState === "listening" ? "\uec1c" : "\uec12"
                 palette.buttonText: voiceState === "listening" || problem !== "" ? Theme.red : hovered ? Theme.text : Theme.muted
-                ToolTip.text: problem || (voiceState === "listening" ? "Stop listening"
-                    : voiceState === "hearing" ? "Hearing what was said…" : "Voice input")
+                ToolTip.text: problem ? Markdown.render(problem) : voiceState === "listening" ? "Stop listening"
+                    : voiceState === "hearing" ? "Hearing what was said…" : "Voice input"
                 ToolTip.visible: hovered
                 ToolTip.delay: 500
                 onClicked: tab.toggleVoice()

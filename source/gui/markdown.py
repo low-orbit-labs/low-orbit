@@ -22,6 +22,8 @@ import dataclasses
 import itertools
 import re
 
+import PySide6.QtCore
+
 import gui.code_blocks
 import gui.fonts
 import gui.latex
@@ -227,6 +229,18 @@ class ToolCallLine:
     at: int
     style: str = ""
     href: str = ""
+
+
+# Renders Markdown for QML, like the app's notices and errors in a popup.
+class MarkdownRenderer(QObject):
+    def __init__(self, theme: Theme, fonts: Fonts, parent: QObject | None = None):
+        super().__init__(parent)
+        self._theme = theme
+        self._fonts = fonts
+
+    @PySide6.QtCore.Slot(str, result=str)
+    def render(self, markdown: str) -> str:
+        return render(markdown, self._theme, self._fonts)
 
 
 # Markdown as rich text in the theme's colors. Each of searches adds a muted line at its place in the markdown.

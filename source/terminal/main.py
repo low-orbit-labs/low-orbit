@@ -35,7 +35,7 @@ def main() -> int:
     # to that machine with the same arguments.
     def make_session(target: QUrl, parent: QObject) -> TerminalTab:
         directory = Path(target.toLocalFile()) if target.isLocalFile() else Path.home()
-        session = TerminalTab(directory, apps, app.theme, app.accounts, parent)
+        session = TerminalTab(directory, apps, app.theme, app.fonts, app.accounts, parent)
         if target.scheme() == "ssh":
             encoded = target.path(QUrl.ComponentFormattingOption.FullyEncoded)
             with contextlib.suppress(OSError, ValueError):

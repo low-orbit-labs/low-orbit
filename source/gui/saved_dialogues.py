@@ -19,6 +19,7 @@ import PySide6.QtCore
 import tomlkit
 
 import ai.attachments
+import ai.markdown
 import gui.status
 
 # A saved dialogue's buttons in a list: Codicons' pin, and trash, which asks first. A pinned dialogue has no pin button,
@@ -137,7 +138,10 @@ def make_attachment_rows(attachments: list[Attachment]) -> list[dict]:
         distinct.setdefault(attachment.file_name, attachment)
     rows = []
     for attachment in distinct.values():
-        confirm = {"text": f"Delete “{attachment.name}”? The model won't see it anymore.", "button": "Delete"}
+        confirm = {
+            "text": f"Delete {ai.markdown.make_code_span(attachment.name)}? The model won't see it anymore.",
+            "button": "Delete",
+        }
         icon = ai.attachments.get_icon(attachment.mime_type)
         delete = DELETE_ATTACHMENT | {"confirm": confirm}
         rows.append(
@@ -308,7 +312,7 @@ class SavedDialogues(QObject):
         pinned = path in self._pinned
         name = self._names[path]
         target = QUrl.fromLocalFile(str(path)).toString()
-        delete = DELETE | {"confirm": {"text": f"Delete “{name}”?", "button": "Delete"}}
+        delete = DELETE | {"confirm": {"text": f"Delete “{ai.markdown.escape(name)}”?", "button": "Delete"}}
         icon, style = (PINNED_ICON, "accent2") if pinned else (icon, style)
         buttons = [delete] if pinned else [PIN, delete]
         unpin = UNPIN if pinned else None

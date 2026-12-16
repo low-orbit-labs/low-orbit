@@ -1,8 +1,6 @@
 from collections.abc import Iterable
 from PySide6.QtCore import QAbstractListModel, QModelIndex, QObject, QPersistentModelIndex, Qt
 
-import html
-
 
 def format_duration(seconds: float) -> str:
     if round(seconds, 1) < 10:
@@ -14,12 +12,6 @@ def format_duration(seconds: float) -> str:
         return f"{minutes}m {seconds}s"
     hours, minutes = divmod(minutes, 60)
     return f"{hours}h {minutes}m"
-
-
-# A notice as rich text that keeps its line breaks and spacing.
-def format_notice(text: str) -> str:
-    lines = "<br>".join(html.escape(line) for line in text.split("\n"))
-    return f'<div style="white-space: pre-wrap">{lines}</div>'
 
 
 class ResponseBlocks(QAbstractListModel):

@@ -8,6 +8,7 @@ import keyring
 import PySide6.QtCore
 
 import ai.backends.router
+import ai.markdown
 
 SERVICE = "low-orbit"
 
@@ -34,7 +35,7 @@ class BackendAccounts(QObject):
                 self._keys[provider] = keyring.get_password(SERVICE, provider) or ""
             except KeyringError as error:
                 self._keys[provider] = ""
-                self._problems[provider] = f"Couldn't read the system keyring: {error}"
+                self._problems[provider] = f"Couldn't read the system keyring: {ai.markdown.escape(str(error))}"
         main = ("claude-sonnet-5-5", "medium") if assistant else ("claude-haiku-5-5", "low")
         self._main = PickedBackend(self, "ai", main, parent=self)
         self._assistant = (

@@ -11,12 +11,13 @@ import typing
 
 import PySide6.QtCore
 
+import ai.markdown
 import gui.fonts
 
 # Each meta-command as (usage, what it does). An app adds its own when it starts. They're listed by name.
 COMMANDS = {
     "close": ("/close", "Close the tab"),
-    "rename": ("/rename <name>", "Rename the tab"),
+    "name": ("/name <name>", "Name the tab"),
     "copy": ("/copy", "Copy the last output"),
     "stop": ("/stop", "Stop what's running, like the stop button"),
     "model": ("/model [name]", "Pick the tab's model, or use the one named"),
@@ -41,39 +42,49 @@ def find_command_name(text: str) -> tuple[tuple[int, int], str] | None:
     return match.span(1), match.group(2)
 
 
-# Raised by a session's run_command when it can't do a meta-command, to say why, like "No changes". The command still
-# goes through, and a popup shows the reason. Returning False instead fails it without one, and it stays in the input
-# to fix.
+# Raised by a session's run_command when it can't do a meta-command, to say why: a full sentence of Markdown that names
+# the meta-command as code, like "The meta-command `/compact` has nothing new to compact." The command still goes
+# through, and a popup shows the reason.
 class MetaCommandError(Exception):
+    pass
+
+
+# Raised instead when the meta-command's text is what's wrong, like a path that isn't there. The text stays in the
+# input, outlined red, to fix, and the popup says why.
+class MetaCommandInputError(MetaCommandError):
     pass
 
 
 # Meta-commands work the same in every app's tabs. They act through the tab's session, which provides last_output,
 # rename, kill, picked_backend, popup, run_command and history.
 class MetaCommands(QObject):
-    # A session said why it couldn't do a meta-command: the session and the reason, which its tab shows in a popup.
+    # Why a meta-command couldn't be done: the session and the reason, which its tab shows in a popup.
     refused = PySide6.QtCore.Signal(QObject, str)
 
-    def __init__(self, tabs: Tabs, sounds: Sounds, parent: QObject | None = None):
+    def __init__(self, tabs: Tabs, sounds: Sounds, theme: Theme, fonts: Fonts, parent: QObject | None = None):
         super().__init__(parent)
         self._tabs = tabs
         self._sounds = sounds
+        self._theme = theme
+        self._fonts = fonts
 
     # Runs text if it's a meta-command, which prints nothing and only acts. Returns "done", or "other" if text isn't
-    # one. Returns "failed" if it couldn't be done, like /rename with no name, or if the app has no such meta-command,
-    # like /voice outside the chat. The tab keeps failed text in the input to fix. Returns "refused" if its session
-    # said why it couldn't be done, which refused carries.
+    # one. Returns "failed" if its text is what's wrong, like /name without a name or a meta-command the app hasn't
+    # got, like /voice outside the chat: the tab keeps it in the input to fix. Returns "refused" if it can't be done,
+    # like /stop with nothing running, and the text goes through. Either way, refused says why.
     @PySide6.QtCore.Slot(QObject, str, result=str)
     def run(self, session, text: str) -> str:
         text = text.strip()
         if find_name_span(text) is None:
-            return "other" if find_command_name(text) is None else "failed"
+            if (found := find_command_name(text)) is None:
+                return "other"
+            self.refused.emit(session, f"There's no meta-command `/{found[1]}`.")
+            return "failed"
         session.history.add(text)
         return self._run(session, text)
 
-    # Runs the meta-command bound to a key, as if typed but kept out of the history. A failure does nothing, unless its
-    # session says why. One that needs an argument, like /rename, isn't run: its text is returned for the user to
-    # finish in the input box.
+    # Runs the meta-command bound to a key, as if typed but kept out of the history. A failure shows only its popup. One
+    # that needs an argument, like /name, isn't run: its text is returned for the user to finish in the input box.
     @PySide6.QtCore.Slot(QObject, str, result=str)
     def press(self, session, name: str) -> str:
         if "<" in COMMANDS[name][0]:
@@ -81,49 +92,72 @@ class MetaCommands(QObject):
         self._run(session, f"/{name}")
         return ""
 
-    def _run(self, session, text: str) -> str:
-        def refuse(reason: str) -> str:
-            self.refused.emit(session, reason)
-            return "refused"
+    # The reason as Markdown with each meta-command it names as code, like `/name`, in green and the code font, as the
+    # input shows it. Other code, like a file's name, is left as it is.
+    @PySide6.QtCore.Slot(str, result=str)
+    def color_commands(self, reason: str) -> str:
 
+        def color(match: re.Match) -> str:
+            if match.group(1) not in COMMANDS:
+                return match.group(0)
+            font = self._fonts.code
+            style = f"color: {self._theme.get_color('green').name()}; font-family: '{font.family()}'"
+            return f'<span style="{style}; font-size: {font.pointSizeF()}pt">/{match.group(1)}</span>'
+
+        return re.sub(r"`/([\w-]+)`", color, reason)
+
+    def _run(self, session, text: str) -> str:
         name, *arguments = text[1:].split()
-        if name == "close":
-            self._sounds.play("closed")
-            # Later, so the tab isn't removed while the key that submitted this is still being handled.
-            QTimer.singleShot(0, lambda: self._tabs.close(self._tabs.sessions.index(session)))
-        elif name == "rename" and arguments:
-            session.rename(" ".join(arguments))
-        elif name == "rename":
+        try:
+            if "<" in COMMANDS[name][0] and not arguments:
+                raise MetaCommandInputError(f"The meta-command `/{name}` needs an argument.")
+            if name == "close":
+                self._sounds.play("closed")
+                # Later, so the tab isn't removed while the key that submitted this is still being handled.
+                QTimer.singleShot(0, lambda: self._tabs.close(self._tabs.sessions.index(session)))
+            elif name == "name":
+                session.rename(" ".join(arguments))
+            elif name == "copy":
+                if not (output := session.last_output):
+                    raise MetaCommandError("The meta-command `/copy` has nothing to copy yet.")
+                QGuiApplication.clipboard().setText(output)
+            elif name == "stop":
+                if not session.kill():
+                    raise MetaCommandError("The meta-command `/stop` found nothing running.")
+            elif name == "model" and arguments:
+                words = " ".join(arguments)
+                if not session.picked_backend.pick_model(words):
+                    raise MetaCommandInputError(
+                        f"The meta-command `/model` found no single model matching {ai.markdown.make_code_span(words)}."
+                    )
+            elif name == "effort" and arguments:
+                if not (efforts := session.picked_backend.efforts):
+                    raise MetaCommandError(
+                        "The meta-command `/effort` can't set an effort, since the model picked has no effort levels."
+                    )
+                if arguments[0] not in efforts:
+                    *others, last = [f"`{effort}`" for effort in efforts]
+                    listed = f"{', '.join(others)} or {last}" if others else last
+                    given = ai.markdown.make_code_span(arguments[0])
+                    raise MetaCommandInputError(f"The meta-command `/effort` takes {listed}, not {given}.")
+                session.picked_backend.set_effort(arguments[0])
+            # With no argument, both open the status bar's model picker, which has the efforts too.
+            elif name in ("model", "effort"):
+                session.popup.emit("model", "")
+            # When this turns sound on, a sound plays to confirm it.
+            elif name == "sound":
+                self._sounds.set_enabled(not self._sounds.enabled)
+                self._sounds.play("done")
+            # Anything else is the app's own, like the chat's /retry. The session runs it with the text after the name
+            # and returns whether it could.
+            elif not session.run_command(name, text[1 + len(name) :].strip()):
+                return "failed"
+        except MetaCommandInputError as error:
+            self.refused.emit(session, str(error))
             return "failed"
-        elif name == "copy":
-            if not (output := session.last_output):
-                return refuse("There's nothing to copy yet.")
-            QGuiApplication.clipboard().setText(output)
-        elif name == "stop":
-            if not session.kill():
-                return refuse("Nothing is running.")
-        elif name == "model" and arguments:
-            if not session.picked_backend.pick_model(" ".join(arguments)):
-                return "failed"
-        elif name == "effort" and arguments:
-            if arguments[0] not in session.picked_backend.efforts:
-                return "failed"
-            session.picked_backend.set_effort(arguments[0])
-        # With no argument, both open the status bar's model picker, which has the efforts too.
-        elif name in ("model", "effort"):
-            session.popup.emit("model", "")
-        # When this turns sound on, a sound plays to confirm it.
-        elif name == "sound":
-            self._sounds.set_enabled(not self._sounds.enabled)
-            self._sounds.play("done")
-        # Anything else is the app's own, like the chat's /retry. The session runs it with the text after the name and
-        # returns whether it could.
-        else:
-            try:
-                if not session.run_command(name, text[1 + len(name) :].strip()):
-                    return "failed"
-            except MetaCommandError as error:
-                return refuse(str(error))
+        except MetaCommandError as error:
+            self.refused.emit(session, str(error))
+            return "refused"
         return "done"
 
 

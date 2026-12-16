@@ -8,7 +8,7 @@ from ai.llm import LLM, TokenUsage
 from ai.picked_backend import PickedBackend
 from gui.fonts import Fonts
 from gui.history import History
-from gui.meta_commands import MetaCommandError
+from gui.meta_commands import MetaCommandError, MetaCommandInputError
 from gui.response_blocks import ResponseBlocks
 from gui.saved_dialogues import Attachment
 from gui.settings import Settings
@@ -40,6 +40,7 @@ import PySide6.QtCore
 
 import ai.attachments
 import ai.llm
+import ai.markdown
 import gui.markdown
 import gui.response_blocks
 import gui.saved_dialogues
@@ -448,7 +449,7 @@ class HarnessTab(QObject):
             self._history.add(text)
         included, problems = harness.includes.collect_included(self._files, text, self._keep_attachment)
         if problems:
-            self.show_notice("\n".join(problems))
+            self.show_notice("\n\n".join(problems))
             self.fill.emit(text)
             return
         attached = self._pending.take()
@@ -688,7 +689,7 @@ class HarnessTab(QObject):
 
     def run_command(self, name: str, argument: str) -> bool:
         if name in ("retry", "rewind", "fork") and not self._conversation.turns:
-            raise MetaCommandError(f"There's nothing to {name} yet.")
+            raise MetaCommandError(f"The meta-command `/{name}` has nothing to {name} yet.")
         # A fork holds only turns that have ended, so it leaves out the one being worked on.
         if name == "fork":
             last = (
@@ -697,18 +698,17 @@ class HarnessTab(QObject):
                 else self._conversation.replying - 1
             )
             if last < 0:
-                raise MetaCommandError("The first turn hasn't ended yet.")
+                raise MetaCommandError("The meta-command `/fork` has to wait for the first turn to end.")
             if (error := self._fork(last)) is not None:
-                raise MetaCommandError(error)
+                raise MetaCommandError(f"The meta-command `/fork` failed. {error}")
             return True
         if name == "git":
-            return self._show_changes()
+            self._show_changes()
+            return True
         # A side question, asked on top of everything the agent has been told and has done, even while it works, and
         # answered in a popup. An answer's calls need results before another message, so calls still running get a
         # result that says so.
         if name == "btw":
-            if not argument:
-                return False
             if self._conversation.replying is None:
                 told, messages = self._build_context(len(self._conversation.turns))
             else:
@@ -727,12 +727,14 @@ class HarnessTab(QObject):
             return True
         if name == "add-dir":
             if self._host is not None:
-                raise MetaCommandError("A workspace on another machine has no folders to add.")
+                raise MetaCommandError(
+                    "The meta-command `/add-dir` can't add folders to a workspace on another machine."
+                )
             if not argument:
                 self.pick_folder.emit("Add a folder")
                 return True
             if (problem := self._add_folder(argument)) is not None:
-                raise MetaCommandError(problem)
+                raise MetaCommandError(f"The meta-command `/add-dir` failed. {problem}")
             return True
         if name == "confine":
             self._reach(not self._files.outside)
@@ -741,7 +743,7 @@ class HarnessTab(QObject):
         # Without bubblewrap, there's no sandbox to turn on.
         if name == "sandbox":
             if self._commands.problem:
-                raise MetaCommandError(self._commands.problem)
+                raise MetaCommandError(f"The meta-command `/sandbox` failed. {self._commands.problem}")
             self._commands.unsandboxed = not self._commands.unsandboxed
             self.reach_changed.emit()
             self._save()
@@ -762,9 +764,9 @@ class HarnessTab(QObject):
             return True
         if name == "compact":
             if self.busy:
-                raise MetaCommandError("The session is busy, so it can't be compacted now.")
+                raise MetaCommandError("The meta-command `/compact` can't run while the session is busy.")
             if len(self._conversation.turns) <= self._compactor.summary_cutoff:
-                raise MetaCommandError("There's nothing new to compact.")
+                raise MetaCommandError("The meta-command `/compact` has nothing new to compact.")
             self._compact(len(self._conversation.turns), asked=True)
             return True
         if name in ("retry", "rewind"):
@@ -776,17 +778,21 @@ class HarnessTab(QObject):
             elif rows:
                 self.popup.emit("sessions", argument)
             else:
-                return False
+                raise MetaCommandInputError(
+                    "The meta-command `/resume` found no session of this folder matching "
+                    f"{ai.markdown.make_code_span(argument)}."
+                )
         elif name == "resume":
             self.popup.emit("sessions", "")
         # The file is given relative to the workspace, or with ~. This works only for a workspace on this machine.
         elif name == "attach" and argument:
             if self._host is not None:
                 raise MetaCommandError(
-                    "With a workspace on another machine, /attach takes no path: it picks a file from this one."
+                    "The meta-command `/attach` takes no path with a workspace on another machine: it picks a file "
+                    "from this one."
                 )
             if (error := self._pending.add_file(self._workspace / Path(argument).expanduser())) is not None:
-                raise MetaCommandError(error)
+                raise MetaCommandError(f"The meta-command `/attach` failed. {error}")
         elif name == "attach":
             self.pick_files.emit()
         return True
@@ -841,15 +847,19 @@ class HarnessTab(QObject):
     def _add_folder(self, given: str) -> str | None:
         folder = (self._workspace / Path(given).expanduser()).resolve()
         if not folder.is_dir():
-            return f"{given} isn't a folder."
+            return f"The path {ai.markdown.make_code_span(given)} isn't a folder."
         if problem := harness.sandbox.find_workspace_problem(folder):
             return problem
         if folder.is_relative_to(self._workspace) or self._workspace.is_relative_to(folder):
-            return f"{folder} is the workspace, or in it, or holds it."
+            return f"The folder {ai.markdown.make_code_span(str(folder))} is the workspace, or in it, or holds it."
         if any(folder.is_relative_to(other) or other.is_relative_to(folder) for other in self.added):
-            return f"{folder} is added already, or in one added, or holds one."
+            return (
+                f"The folder {ai.markdown.make_code_span(str(folder))} is added already, or in one added, or holds one."
+            )
         if harness.saved_sessions.FOLDER.resolve().is_relative_to(folder):
-            return f"{folder} holds the app's own files, so it can't be added."
+            return (
+                f"The folder {ai.markdown.make_code_span(str(folder))} holds the app's own files, so it can't be added."
+            )
         self._add_folders([*self.added, folder])
         self._save()
         return None
@@ -885,7 +895,7 @@ class HarnessTab(QObject):
         self._remembered = None
         if saved is None:
             saved = Session()
-        # The name from /rename or from the assistant, or None while it has neither.
+        # The name from /name or from the assistant, or None while it has neither.
         self._name = None
         if saved.search_is_allowed is not None:
             self._search_is_allowed = saved.search_is_allowed
@@ -1169,9 +1179,9 @@ class HarnessTab(QObject):
             self.fill.emit("\n\n".join(messages))
 
     # Opens the session's changes in the diff app the settings pick: as a review worktree, or as before and after
-    # folders for an app that can't stage. Returns whether the app started, or raises MetaCommandError with why there's
-    # nothing to open it on.
-    def _show_changes(self) -> bool:
+    # folders for an app that can't stage. Raises MetaCommandError with why it can't.
+    def _show_changes(self):
+
         # A changed file that was since put back, or a new one that was since deleted, doesn't count.
         def has_changed(path: str, change: dict) -> bool:
             try:
@@ -1181,27 +1191,40 @@ class HarnessTab(QObject):
 
         # A diff app can only show files on this machine.
         if self._host is not None:
-            raise MetaCommandError("A diff app can only show files on this machine.")
+            raise MetaCommandError("The meta-command `/git` works only with this machine's files.")
         before = {
             path: change["before"]
             for path, change in self._conversation.collect_changes().items()
             if has_changed(path, change)
         }
         if not before:
-            raise MetaCommandError("The session hasn't changed any files.")
+            raise MetaCommandError(
+                "The meta-command `/git` has nothing to show, since the session hasn't changed any files."
+            )
         app = DiffApps(self._settings)
         if not app.program:
-            raise MetaCommandError("No diff app is set or installed. Pick one under Settings, in the gear menu.")
+            raise MetaCommandError(
+                "The meta-command `/git` needs a diff app, and none is set or installed. Pick one under Settings, in "
+                "the gear menu."
+            )
         if app.compares:
-            return app.open(*harness.diffs.make_copies(self._folder / "diff", self._workspace, before, self.name))
-        paths = [path for path in before if not os.path.isabs(path)]
-        if not paths:
-            raise MetaCommandError("The session hasn't changed any files in the workspace.")
-        changes = self._conversation.collect_changes()
-        made = self._review.make_worktree(
-            self._folder / "review", changes, self._workspace, paths, self.name, self._files
-        )
-        return app.open(made)
+            folders = harness.diffs.make_copies(self._folder / "diff", self._workspace, before, self.name)
+        else:
+            paths = [path for path in before if not os.path.isabs(path)]
+            if not paths:
+                raise MetaCommandError(
+                    "The meta-command `/git` has nothing to show, since the session hasn't changed any files in the "
+                    "workspace."
+                )
+            changes = self._conversation.collect_changes()
+            folders = [
+                self._review.make_worktree(
+                    self._folder / "review", changes, self._workspace, paths, self.name, self._files
+                )
+            ]
+        if not app.open(*folders):
+            program = ai.markdown.make_code_span(os.path.basename(app.program))
+            raise MetaCommandError(f"The meta-command `/git` couldn't start {program}.")
 
     # Retrying or rewinding the turn at index drops what came after it. If the turns from index on changed files, or
     # still have work in the background, the user is first asked whether to undo the changes.
@@ -1218,7 +1241,8 @@ class HarnessTab(QObject):
             self._go_back(action, index, False)
             return
         paths = sorted(changes)
-        listed = "\n".join(paths[:8]) + (f"\n… and {len(paths) - 8} more" if len(paths) > 8 else "")
+        listed = "\n".join(f"- {ai.markdown.make_code_span(path)}" for path in paths[:8])
+        listed += f"\n\n… and {len(paths) - 8} more" if len(paths) > 8 else ""
         count = "1 file" if len(paths) == 1 else f"{len(paths)} files"
         text = f"Undo the changes the agent made to {count} since then?\n\n{listed}" if paths else ""
         if working:
@@ -1266,7 +1290,8 @@ class HarnessTab(QObject):
             self._refill_input([message, *waiting])
         if skipped:
             self.show_notice(
-                "These files changed since the agent changed them, so they were left alone:\n" + "\n".join(skipped)
+                "These files changed since the agent changed them, so they were left alone:\n\n"
+                + "\n".join(f"- {ai.markdown.make_code_span(path)}" for path in skipped)
             )
 
     # Stops the background commands and subagents these turns started, without telling the agent. What they wrote so

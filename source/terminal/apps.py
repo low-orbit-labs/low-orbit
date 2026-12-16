@@ -1,6 +1,6 @@
 from pathlib import Path
 from PySide6.QtCore import QObject, QProcess, QUrl
-from gui.meta_commands import MetaCommandError
+from gui.meta_commands import MetaCommandError, MetaCommandInputError
 from gui.settings import Settings
 
 import os
@@ -11,6 +11,7 @@ import urllib.parse
 
 import PySide6.QtCore
 
+import ai.markdown
 import shell.shell
 import terminal.shells
 
@@ -24,9 +25,10 @@ HARNESSES = {"claude-desktop": "Claude", "chatgpt": "Codex", "grok-build": "Grok
 LINKS = {"claude-desktop": "claude://code/new?folder={}", "chatgpt": "codex://threads/new?path={}"}
 
 
-def start(program: list[str], folder: Path):
+def start(meta_command: str, program: list[str], folder: Path):
     if not QProcess.startDetached(program[0], program[1:], str(folder))[0]:
-        raise MetaCommandError(f"Couldn't start {Path(program[0]).name}.")
+        name = ai.markdown.make_code_span(Path(program[0]).name)
+        raise MetaCommandError(f"The meta-command `/{meta_command}` couldn't start {name}.")
 
 
 # A setting's program as its full path when it's a bare name found on PATH, like code. Otherwise as it's set.
@@ -128,35 +130,42 @@ class Apps(QObject):
     def open_editor(self, path: Path) -> bool:
         # A file that isn't there yet is made when the editor saves it.
         if not path.parent.is_dir():
-            return False
+            raise MetaCommandInputError(
+                f"The meta-command `/editor` found no folder at {ai.markdown.make_code_span(str(path.parent))}."
+            )
         found = (shutil.which(command) for _, commands in EDITORS for command in commands)
         program = self.editor or next((candidate for candidate in found if candidate), "")
         if not program:
-            raise MetaCommandError("No editor is set or installed. Pick one under Settings, in the gear menu.")
-        start([program, str(path)], path if path.is_dir() else path.parent)
+            raise MetaCommandError(
+                "The meta-command `/editor` needs an editor, and none is set or installed. Pick one under Settings, in "
+                "the gear menu."
+            )
+        start("editor", [program, str(path)], path if path.is_dir() else path.parent)
         return True
 
     # Claude asks each time whether to trust a folder its link gives it.
     def open_harness(self, folder: Path) -> bool:
         if not folder.is_dir():
-            return False
+            raise MetaCommandInputError(
+                f"The meta-command `/harness` found no folder at {ai.markdown.make_code_span(str(folder))}."
+            )
         folder = folder.resolve()
         if self.harness:
             link = LINKS.get(Path(self.harness).name.lower())
             argument = link.format(urllib.parse.quote(str(folder), safe="")) if link else str(folder)
-            start([self.harness, argument], folder)
+            start("harness", [self.harness, argument], folder)
         # A built terminal has none of the harness's code, so it starts the installed harness. -P keeps the folder it
         # starts in off the module path.
         elif "__compiled__" in globals():
-            start(["lo-harness", str(folder)], folder)
+            start("harness", ["lo-harness", str(folder)], folder)
         else:
-            start([sys.executable, "-P", "-m", "harness.main", str(folder)], folder)
+            start("harness", [sys.executable, "-P", "-m", "harness.main", str(folder)], folder)
         return True
 
     # Low-Orbit's harness on a folder on another machine, logged in to with ssh's arguments.
     def open_remote_harness(self, arguments: list[str], folder: Path):
         given = ["--ssh", shlex.join(arguments), os.path.normpath(folder)]
         if "__compiled__" in globals():
-            start(["lo-harness", *given], Path.home())
+            start("harness", ["lo-harness", *given], Path.home())
         else:
-            start([sys.executable, "-P", "-m", "harness.main", *given], Path.home())
+            start("harness", [sys.executable, "-P", "-m", "harness.main", *given], Path.home())

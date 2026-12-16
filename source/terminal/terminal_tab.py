@@ -5,8 +5,9 @@ from PySide6.QtQuick import QQuickTextDocument
 from ai.backend_accounts import BackendAccounts
 from ai.llm import LLM, TokenUsage
 from ai.picked_backend import PickedBackend
+from gui.fonts import Fonts
 from gui.history import History
-from gui.meta_commands import MetaCommandError
+from gui.meta_commands import MetaCommandError, MetaCommandInputError
 from gui.response_blocks import ResponseBlocks
 from gui.theme import Theme
 from shell.output import Output
@@ -27,7 +28,9 @@ import urllib.parse
 import PySide6.QtCore
 
 import ai.llm
+import ai.markdown
 import gui.code_blocks
+import gui.markdown
 import gui.response_blocks
 import gui.status
 import shell.output
@@ -72,12 +75,13 @@ class TerminalTab(QObject):
         directory: Path,
         apps: Apps,
         theme: Theme,
+        fonts: Fonts,
         accounts: BackendAccounts,
         parent: QObject | None = None,
     ):
         super().__init__(parent)
         self._apps = apps
-        # The tab is named for the shell's folder until /rename gives it a name.
+        # The tab is named for the shell's folder until /name gives it a name.
         self._folder = directory
         # _remote is the machine /ssh put the shell on, as user@host, or "" for this one. _remote_home is the home
         # folder there. _ssh holds the arguments /ssh logged in with, which a new tab opened from this one reuses.
@@ -132,6 +136,7 @@ class TerminalTab(QObject):
         # When the running command started, by time.monotonic.
         self._started = 0.0
         self._theme = theme
+        self._fonts = fonts
         self._colors = shell.output.make_palette(theme)
         theme.changed.connect(self._on_theme_changed)
         # The size in characters that the window last gave. Until it gives one, the pseudo-terminal's default.
@@ -404,7 +409,7 @@ class TerminalTab(QObject):
         self.mode_changed.emit()
         self.fill.emit(self._original)
         # Shown as a failed command's output is.
-        self._blocks.append(make_block(output=html.escape(message), status=1))
+        self._blocks.append(make_block(output=gui.markdown.render(message, self._theme, self._fonts), status=1))
 
     def _on_shell_started(self):
         self._running = self._queued.popleft() if self._queued else None
@@ -478,15 +483,22 @@ class TerminalTab(QObject):
 
         def cat(path: Path) -> bool:
             if not path.is_file():
-                return False
+                raise MetaCommandInputError(
+                    f"The meta-command `/cat` found no file at {ai.markdown.make_code_span(argument)}."
+                )
             if path.stat().st_size > CAT_LIMIT:
-                raise MetaCommandError(f"{argument} is too big to show: /cat takes files up to {CAT_LIMIT // 1000} kB.")
+                raise MetaCommandError(
+                    f"The meta-command `/cat` shows files up to {CAT_LIMIT // 1000} kB, and "
+                    f"{ai.markdown.make_code_span(argument)} is bigger."
+                )
             try:
                 text = path.read_text(encoding="utf-8")
             except UnicodeDecodeError:
                 text = None
             if text is None or "\0" in text:
-                raise MetaCommandError(f"{argument} isn't text.")
+                raise MetaCommandError(
+                    f"The meta-command `/cat` can't show {ai.markdown.make_code_span(argument)}, since it isn't text."
+                )
 
             # Expands tabs as a terminal shows them. This comes after coloring, since some languages, like make's, are
             # recognized by their tabs.
@@ -523,13 +535,19 @@ class TerminalTab(QObject):
             # /ssh takes no argument: its popup lists the machines logged in to, and a new connection.
             if name == "ssh":
                 if words:
-                    return False
+                    raise MetaCommandInputError(
+                        "The meta-command `/ssh` takes no argument: it lists the machines to log in to."
+                    )
                 if self._shell is not self._local:
-                    raise MetaCommandError("The tab is on another machine already.")
+                    raise MetaCommandError(
+                        "The meta-command `/ssh` can't run in a tab that's on another machine already."
+                    )
                 self.popup.emit("ssh", "")
                 return True
-            if len(words) > 1 or (name == "cat" and not words):
-                return False
+            if len(words) > 1:
+                raise MetaCommandInputError(
+                    f"The meta-command `/{name}` takes one path, so put quotes around a path with spaces."
+                )
             if self._remote:
                 # Low-Orbit's own harness works on another machine, through the same login. The folder is relative to
                 # the shell's folder, or with ~ to the home folder there.
@@ -542,13 +560,23 @@ class TerminalTab(QObject):
                     self._apps.open_remote_harness(self._ssh, folder)
                     return True
                 if name == "harness":
-                    raise MetaCommandError(f"{self._apps.harness_name} can't open a folder on another machine.")
-                raise MetaCommandError(f"/{name} works only with this machine's files.")
+                    raise MetaCommandError(
+                        "The meta-command `/harness` can't open a folder on another machine in "
+                        f"{ai.markdown.escape(self._apps.harness_name)}."
+                    )
+                raise MetaCommandError(f"The meta-command `/{name}` works only with this machine's files.")
             path = self._folder / Path(*words).expanduser()
             return {"cat": cat, "harness": self._apps.open_harness, "editor": self._apps.open_editor}[name](path)
         # shlex.split fails on a quote left open, and expanduser on a ~ before a name that isn't a user's.
-        except OSError, ValueError, RuntimeError:
-            return False
+        except ValueError, RuntimeError:
+            raise MetaCommandInputError(
+                f"The meta-command `/{name}` can't read {ai.markdown.make_code_span(argument)} as a path."
+            )
+        except OSError as error:
+            raise MetaCommandError(
+                f"The meta-command `/{name}` couldn't read {ai.markdown.make_code_span(argument)}: "
+                f"{ai.markdown.escape(error.strerror or str(error))}."
+            )
 
     def close(self):
         self._llm.cancel()

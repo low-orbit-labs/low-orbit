@@ -11,6 +11,7 @@ from gui.code_blocks import CodeBlocks
 from gui.editing import Editing
 from gui.fonts import Fonts, Glyphs
 from gui.keybindings import Keybindings
+from gui.markdown import MarkdownRenderer
 from gui.meta_commands import MetaCommandCompletion, MetaCommands
 from gui.search import Search, SearchHighlighter
 from gui.settings import Settings
@@ -52,6 +53,8 @@ class App:
         PySide6.QtQml.qmlRegisterSingletonInstance(Theme, "gui", 1, 0, "Theme", self.theme)
         self.fonts: Final = Fonts(self.settings, app)
         PySide6.QtQml.qmlRegisterSingletonInstance(Fonts, "gui", 1, 0, "Fonts", self.fonts)
+        self._markdown = MarkdownRenderer(self.theme, self.fonts, app)
+        PySide6.QtQml.qmlRegisterSingletonInstance(MarkdownRenderer, "gui", 1, 0, "Markdown", self._markdown)
         self._editing = Editing(app)
         PySide6.QtQml.qmlRegisterSingletonInstance(Editing, "gui", 1, 0, "Editing", self._editing)
         self.accounts: Final = BackendAccounts(self.settings, assistant, app)
@@ -106,7 +109,7 @@ class App:
         PySide6.QtQml.qmlRegisterSingletonInstance(Keybindings, "gui", 1, 0, "Keybindings", keybindings)
 
         self.tabs = Tabs(new_session, targets, self._sounds)
-        commands = MetaCommands(self.tabs, self._sounds, self._app)
+        commands = MetaCommands(self.tabs, self._sounds, self.theme, self.fonts, self._app)
         PySide6.QtQml.qmlRegisterSingletonInstance(MetaCommands, "gui", 1, 0, "MetaCommands", commands)
 
         engine = QQmlApplicationEngine()

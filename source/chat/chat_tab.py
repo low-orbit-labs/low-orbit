@@ -12,13 +12,12 @@ from chat.saved_chats import Chat, SavedChats, Turn
 from gui.fonts import Fonts
 from gui.history import History
 from gui.markdown import MarkdownHighlighter, WebSearch
-from gui.meta_commands import MetaCommandError
+from gui.meta_commands import MetaCommandError, MetaCommandInputError
 from gui.response_blocks import ResponseBlocks
 from gui.saved_dialogues import Attachment
 from gui.status import Segments
 from gui.theme import Theme
 
-import html
 import shutil
 import time
 
@@ -26,6 +25,7 @@ import PySide6.QtCore
 
 import ai.attachments
 import ai.llm
+import ai.markdown
 import ai.output_speech
 import gui.markdown
 import gui.response_blocks
@@ -243,7 +243,7 @@ class ChatTab(QObject):
     def attachments(self) -> PendingAttachments:
         return self._pending
 
-    # The name from /rename or from the assistant, or else the start of the first message, or its first file's name. A
+    # The name from /name or from the assistant, or else the start of the first message, or its first file's name. A
     # first message whose files were deleted can have neither.
     @PySide6.QtCore.Property(str, notify=name_changed)
     def name(self) -> str:
@@ -436,22 +436,22 @@ class ChatTab(QObject):
     def run_command(self, name: str, argument: str) -> bool:
         last = len(self._turns) - 1
         if name in ("retry", "rewind", "fork") and not self._turns:
-            raise MetaCommandError(f"There's nothing to {name} yet.")
+            raise MetaCommandError(f"The meta-command `/{name}` has nothing to {name} yet.")
         elif name == "retry":
             self._retry(last)
         elif name == "rewind":
             self._rewind(last - 1)
         # A fork holds only finished replies, so it stops before one that's still coming.
         elif name == "fork" and self._replying == 0:
-            raise MetaCommandError("The first reply hasn't come yet.")
+            raise MetaCommandError("The meta-command `/fork` has to wait for the first reply.")
         elif name == "fork":
             if (error := self._fork(last if self._replying is None else self._replying - 1)) is not None:
-                raise MetaCommandError(error)
+                raise MetaCommandError(f"The meta-command `/fork` failed. {error}")
         elif name == "compact":
             if self.busy:
-                raise MetaCommandError("The chat is busy, so it can't be compacted now.")
+                raise MetaCommandError("The meta-command `/compact` can't run while the chat is busy.")
             if len(self._turns) <= self._compactor.summary_cutoff:
-                raise MetaCommandError("There's nothing new to compact.")
+                raise MetaCommandError("The meta-command `/compact` has nothing new to compact.")
             # The /compact's block shows as the divider while the chat is being compacted.
             row = self._blocks.rowCount()
             self._append_block("", "", -1)
@@ -468,7 +468,7 @@ class ChatTab(QObject):
         elif name == "incognito":
             self.toggle_incognito()
         elif name == "pin" and self._incognito:
-            raise MetaCommandError("An incognito chat isn't saved, so it can't be pinned.")
+            raise MetaCommandError("The meta-command `/pin` can't pin an incognito chat, since it isn't saved.")
         # The tab's icon shows the pin, so /pin prints nothing. A new chat isn't saved yet, so it's pinned later, once
         # it's saved. One rewound to no turns is still saved.
         elif name == "pin" and self._path is not None:
@@ -486,12 +486,14 @@ class ChatTab(QObject):
             elif rows:
                 self.popup.emit("chats", argument)
             else:
-                return False
+                raise MetaCommandInputError(
+                    f"The meta-command `/resume` found no chat matching {ai.markdown.make_code_span(argument)}."
+                )
         elif name == "resume":
             self.popup.emit("chats", "")
         elif name == "attach" and argument:
             if (error := self._pending.add_file(Path.home() / Path(argument).expanduser())) is not None:
-                raise MetaCommandError(error)
+                raise MetaCommandError(f"The meta-command `/attach` failed. {error}")
         elif name == "attach":
             self.pick_files.emit()
         elif name == "read" and self._speaker.is_reading(self):
@@ -499,13 +501,13 @@ class ChatTab(QObject):
         elif name == "read":
             replies = [index for index, turn in enumerate(self._turns) if turn.reply and not turn.error]
             if not replies:
-                raise MetaCommandError("There's no reply to read yet.")
+                raise MetaCommandError("The meta-command `/read` has no reply to read yet.")
             if error := self._read_aloud(replies[-1]):
-                raise MetaCommandError(error)
+                raise MetaCommandError(f"The meta-command `/read` failed. {error}")
         # Turning voice on while a reply is coming reads that reply from its start. It can't be turned on while the
         # picked voice can't be used, like without its provider's key.
         elif name == "voice" and not self._voice and (problem := self._speaker.find_voice_problem()):
-            raise MetaCommandError(problem)
+            raise MetaCommandError(f"The meta-command `/voice` failed. {problem}")
         elif name == "voice":
             self._voice = not self._voice
             self.voice_changed.emit()
@@ -517,7 +519,7 @@ class ChatTab(QObject):
 
     # Shows what went wrong, like a dropped file that can't be attached. Meta-commands don't use it: they print nothing.
     def show_notice(self, text: str):
-        self._append_block("", gui.response_blocks.format_notice(text), 1)
+        self._append_block("", self._render(text), 1)
 
     def rename(self, name: str):
         self._name = name
@@ -580,7 +582,7 @@ class ChatTab(QObject):
         self._pin = False
         if opened is None:
             opened = Chat()
-        # The name from /rename or from the assistant, or None while it has neither. A name still coming from the
+        # The name from /name or from the assistant, or None while it has neither. A name still coming from the
         # assistant is for the chat the tab showed before.
         self._name = None
         self._namer.cancel()
@@ -810,7 +812,7 @@ class ChatTab(QObject):
             self._divider_row = row
         elif row is not None:
             self._blocks.update(row, "divider", "")
-            self._blocks.update(row, "output", gui.response_blocks.format_notice(text))
+            self._blocks.update(row, "output", self._render(text))
             self._blocks.update(row, "status", status)
         elif status:
             self.show_notice(text)
@@ -938,7 +940,7 @@ class ChatTab(QObject):
 
     def _render_output(self, turn: Turn) -> str:
         if turn.error:
-            return html.escape(turn.error)
+            return self._render(turn.error)
         return self._render(turn.reply, turn.web_searches, truncated=turn.truncated)
 
     # Replies are rendered again in a new theme's colors, or with their math in a new font's size.
