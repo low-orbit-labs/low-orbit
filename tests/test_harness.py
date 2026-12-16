@@ -12,11 +12,11 @@ from harness.tool_calls import ToolCalls
 
 import subprocess
 
-import fakes
 import PySide6.QtCore
 import pytest
 
 import ai.picked_backend
+import fakes
 import gui.meta_commands
 import gui.saved_dialogues
 import gui.settings

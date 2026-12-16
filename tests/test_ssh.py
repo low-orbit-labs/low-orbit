@@ -10,9 +10,9 @@ from shell.ssh import SshHost
 import os
 import subprocess
 
-import fakes
 import pytest
 
+import fakes
 import harness.prompts
 import harness.sandbox
 import shell.ssh

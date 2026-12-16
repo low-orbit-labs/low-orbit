@@ -22,8 +22,6 @@ import html
 import shutil
 import time
 
-import gui.saved_dialogues
-
 import PySide6.QtCore
 
 import ai.attachments
@@ -31,6 +29,7 @@ import ai.llm
 import ai.output_speech
 import gui.markdown
 import gui.response_blocks
+import gui.saved_dialogues
 import gui.status
 
 INSTRUCTIONS = (

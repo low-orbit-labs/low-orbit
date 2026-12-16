@@ -12,9 +12,8 @@ import json
 import os
 import time
 
-import fakes
-
 import chat.saved_chats
+import fakes
 import gui.saved_dialogues
 import harness.recent_workspaces
 import harness.saved_sessions

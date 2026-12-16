@@ -1,16 +1,17 @@
-import dataclasses
 from pathlib import Path
-
-import PySide6.QtCore
 from PySide6.QtCore import QObject
-
-import gui.saved_dialogues
-import gui.status
-import places
 from ai.picked_backend import PickedModel
 from gui.markdown import WebSearch
 from gui.saved_dialogues import Attachment, DialogueFiles, SavedDialogues
 from gui.settings import Settings
+
+import dataclasses
+
+import PySide6.QtCore
+
+import gui.saved_dialogues
+import gui.status
+import places
 
 FOLDER = places.DATA / "chats"
 
