@@ -528,7 +528,7 @@ ApplicationWindow {
         onActivated: window.tab.toggleVoice()
     }
 
-    // Meta-commands bound to keys, like /rename's.
+    // Meta-commands bound to keys, like /name's.
     Instantiator {
         model: Keybindings.commands
 

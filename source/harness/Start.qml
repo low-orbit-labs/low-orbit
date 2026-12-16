@@ -122,6 +122,7 @@ Item {
             id: problemLabel
             Layout.fillWidth: true
             visible: text !== ""
+            textFormat: Text.RichText
             wrapMode: Text.Wrap
             horizontalAlignment: Text.AlignHCenter
             color: Theme.red
@@ -163,8 +164,9 @@ Item {
         id: folderDialog
         title: "Open Folder"
         onAccepted: {
-            problemLabel.text = RecentWorkspaces.find_workspace_problem(selectedFolder);
-            if (problemLabel.text === "")
+            const problem = RecentWorkspaces.find_workspace_problem(selectedFolder);
+            problemLabel.text = problem ? Markdown.render(problem) : "";
+            if (problem === "")
                 start.newTab(selectedFolder);
         }
     }

@@ -14,6 +14,7 @@ import PySide6.QtCore
 
 import ai.backends.router
 import ai.backends.wav
+import ai.markdown
 
 # Anthropic has no speech, so it isn't listed.
 INPUTS = {
@@ -140,6 +141,6 @@ class InputSpeech(QObject):
             except AIError as error:
                 self._heard.emit(done, "", str(error))
             except Exception as error:  # noqa: BLE001
-                self._heard.emit(done, "", f"Couldn't hear it: {error}")
+                self._heard.emit(done, "", f"Couldn't hear it: {ai.markdown.escape(str(error))}")
 
         Thread(target=work, daemon=True).start()

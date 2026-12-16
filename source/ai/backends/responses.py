@@ -6,6 +6,7 @@ import json
 import re
 
 import ai.backends.exchange
+import ai.markdown
 
 
 # Asks one of OpenAI's or xAI's models through the Responses API, and fills reply with the answer. These models link
@@ -105,7 +106,7 @@ def ask(request: ModelRequest, reply: ModelReply):
                 raise AIError("The request was declined.")
             elif event.type == "response.failed":
                 problem = event.response.error.message if event.response.error else "the answer failed"
-                raise AIError(f"{request.source} returned an error: {problem}")
+                raise AIError(f"{request.source} returned an error: {ai.markdown.escape(problem)}")
             elif event.type in ("response.completed", "response.incomplete"):
                 if event.response.usage:
                     request.spend(event.response.usage.total_tokens)

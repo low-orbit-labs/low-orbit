@@ -145,7 +145,7 @@ class Review(QObject):
         found = run_git(workspace, "rev-parse", "--show-toplevel", "--show-prefix")
         lines = os.fsdecode(found.stdout).split("\n")
         if found.returncode != 0 or len(lines) < 2:
-            raise MetaCommandError("The workspace isn't in a git repository.")
+            raise MetaCommandError("The meta-command `/git` needs the workspace to be in a git repository.")
         root, prefix = Path(lines[0]), lines[1]
         given = [prefix + path for path in paths]
         before = {path: change["before"] for path, change in changes.items()}
@@ -166,7 +166,7 @@ class Review(QObject):
             not base
             or run_git(root, "worktree", "add", "--no-checkout", "--detach", str(worktree), base).returncode != 0
         ):
-            raise MetaCommandError("Couldn't make a worktree for the review.")
+            raise MetaCommandError("The meta-command `/git` couldn't make a worktree for the review.")
         # Its index holds everything in its commit, but only the session's files are in its working tree. The others
         # are marked skip-worktree, so git doesn't look for them.
         run_git(worktree, "read-tree", base)

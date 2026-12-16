@@ -10,7 +10,6 @@ from harness.conversation import Conversation
 from harness.saved_sessions import MessageStep, TextStep, ToolCallStep
 from harness.workspace_files import WorkspaceFiles
 
-import html
 import time
 
 import ai.attachments
@@ -101,7 +100,7 @@ class ConversationView(QObject):
         return row
 
     def show_notice(self, text: str):
-        self.add(make_block(output=gui.response_blocks.format_notice(text), status=1))
+        self.add(make_block(output=gui.markdown.render(text, self._theme, self._fonts), status=1))
 
     # Shows the conversation from its start, as when a session is opened. The first summary_cutoff turns are compacted.
     def open(self, summary_cutoff: int):
@@ -138,7 +137,9 @@ class ConversationView(QObject):
             for row in {self._places[id(step)]["row"] for step in turn.steps if not isinstance(step, MessageStep)}:
                 self._show_reply(row)
             if turn.error:
-                self.blocks.append(make_block(output=html.escape(turn.error), status=1))
+                self.blocks.append(
+                    make_block(output=gui.markdown.render(turn.error, self._theme, self._fonts), status=1)
+                )
         if 0 < summary_cutoff < len(self.rows):
             self.blocks.update(self.rows[summary_cutoff], "divider", DIVIDER)
 
@@ -219,7 +220,7 @@ class ConversationView(QObject):
             self.blocks.update(row, "duration", turn.duration)
             self.blocks.update(row, "command_actions", MESSAGE_BUTTONS)
         if turn.error:
-            self.add(make_block(output=html.escape(turn.error), status=1))
+            self.add(make_block(output=gui.markdown.render(turn.error, self._theme, self._fonts), status=1))
 
     # Shows the files of the user's messages again, as after one was deleted.
     def show_attachments(self):
@@ -275,7 +276,7 @@ class ConversationView(QObject):
             self._divider_row = row
         elif row is not None:
             self.blocks.update(row, "divider", "")
-            self.blocks.update(row, "output", html.escape(text))
+            self.blocks.update(row, "output", gui.markdown.render(text, self._theme, self._fonts))
             self.blocks.update(row, "status", status)
         elif status:
             if count < len(self.rows):

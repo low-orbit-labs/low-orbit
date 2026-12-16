@@ -274,7 +274,7 @@ def test_sound_turns_sound_effects_off_and_on(qtbot, chats, tmp_path, monkeypatc
     monkeypatch.setattr(SoundPlayer, "play", lambda player, pcm, rate: played.append(rate))
     session, _ = start_session(qtbot, chats, [])
     sounds = Sounds(gui.settings.Settings(tmp_path / "settings.toml", "chat"))
-    commands = MetaCommands(None, sounds)
+    commands = MetaCommands(None, sounds, Theme(), Fonts())
     assert commands.run(session, "/sound") == "done"
     assert not sounds.enabled
     assert played == []
@@ -284,18 +284,44 @@ def test_sound_turns_sound_effects_off_and_on(qtbot, chats, tmp_path, monkeypatc
     assert played == [gui.sounds.RATE]
 
 
-# A line that looks like a meta-command but isn't one of the app's isn't sent: it stays in the input to fix. Paths
-# aren't mistaken for meta-commands.
+# A line that looks like a meta-command but isn't one of the app's isn't sent: it stays in the input to fix, and the
+# popup says so. Paths aren't mistaken for meta-commands.
 def test_meta_commands_the_app_hasnt_got_are_kept(qtbot, chats, tmp_path):
     session, _ = start_session(qtbot, chats, [])
-    commands = MetaCommands(None, Sounds(gui.settings.Settings(tmp_path / "s.toml", "chat")))
+    commands = MetaCommands(None, Sounds(gui.settings.Settings(tmp_path / "s.toml", "chat")), Theme(), Fonts())
+    reasons = []
+    commands.refused.connect(lambda refusing, reason: reasons.append(reason))
     assert "nonsense" not in gui.meta_commands.COMMANDS
-    assert commands.run(session, "/nonsense") == "failed"
+    assert commands.run(session, "/nonsense") == "failed" and reasons == ["There's no meta-command `/nonsense`."]
     assert commands.run(session, "/nonsense with words") == "failed"
     assert commands.run(session, "/usr/bin/ls -l") == "other"
     assert commands.run(session, "/tmp is full") == "other"
-    assert commands.run(session, "/rename A name") == "done"
+    assert commands.run(session, "/name A name") == "done"
     assert session.blocks.rowCount() == 0
+
+
+# /effort with a level the model hasn't got lists the ones it has, and stays in the input to fix. With a model that has
+# none, it can't be done at all.
+def test_effort_says_which_levels_there_are(qtbot, chats, tmp_path):
+    session, accounts = start_session(qtbot, chats, [])
+    commands = MetaCommands(None, Sounds(gui.settings.Settings(tmp_path / "s.toml", "chat")), Theme(), Fonts())
+    reasons = []
+    commands.refused.connect(lambda refusing, reason: reasons.append(reason))
+    accounts.picked_backend.efforts = ["low", "medium", "high"]
+    assert commands.run(session, "/effort extreme") == "failed"
+    assert reasons == ["The meta-command `/effort` takes `low`, `medium` or `high`, not `extreme`."]
+    accounts.picked_backend.efforts = []
+    assert commands.run(session, "/effort high") == "refused"
+    assert reasons[1] == "The meta-command `/effort` can't set an effort, since the model picked has no effort levels."
+
+
+# A popup's reason shows the meta-commands it names in green and the code font, as the input does. Other code, like a
+# path, is left as Markdown code.
+def test_a_reason_colors_its_meta_commands(qtbot, tmp_path):
+    commands = MetaCommands(None, Sounds(gui.settings.Settings(tmp_path / "s.toml", "chat")), Theme(), Fonts())
+    colored = commands.color_commands("The meta-command `/name` found no file at `/tmp`.")
+    span = "<span style=\"color: #808080; font-family: 'monospace'; font-size: 10.0pt\">/name</span>"
+    assert colored == f"The meta-command {span} found no file at `/tmp`."
 
 
 # Kokoro reads aloud until another is picked. A saved voice that Kokoro no longer has falls back to its default.

@@ -5,6 +5,8 @@ from PySide6.QtGui import QGuiApplication, QImage, QImageReader
 
 import PySide6.QtCore
 
+import ai.markdown
+
 # Size limits in bytes. FILE_LIMIT applies to any file before it's read. An image whose longer side passes LONGEST
 # pixels is scaled down to it.
 TEXT_LIMIT = 1_000_000
@@ -30,7 +32,9 @@ def get_icon(mime_type: str) -> str:
 def prepare_file(name: str, data: bytes) -> tuple[str, bytes]:
     if data.startswith(b"%PDF-"):
         if len(data) > PDF_LIMIT:
-            raise AttachmentError(f"{name} is too big: PDFs can be up to 30 MB.")
+            raise AttachmentError(
+                f"The file {ai.markdown.make_code_span(name)} is too big because PDFs can't be over 30 MB."
+            )
         return "application/pdf", data
     buffer = QBuffer()
     buffer.setData(data)
@@ -44,7 +48,7 @@ def prepare_file(name: str, data: bytes) -> tuple[str, bytes]:
             return IMAGE_TYPES[form], data
         image = reader.read()
         if image.isNull():
-            raise AttachmentError(f"{name} can't be read as an image.")
+            raise AttachmentError(f"The file {ai.markdown.make_code_span(name)} can't be read as an image.")
         if max(image.width(), image.height()) > LONGEST:
             image = image.scaled(
                 LONGEST,
@@ -61,15 +65,17 @@ def prepare_file(name: str, data: bytes) -> tuple[str, bytes]:
             image.save(output, encoding, quality)
             if encoded.size() <= IMAGE_LIMIT:
                 return mime_type, bytes(encoded.data())
-        raise AttachmentError(f"{name} is too big, even made smaller.")
+        raise AttachmentError(f"The file {ai.markdown.make_code_span(name)} is too big, even made smaller.")
     try:
         text = data.decode("utf-8-sig")
     except UnicodeDecodeError:
         text = None
     if text is None or "\0" in text:
-        raise AttachmentError(f"{name} isn't a text file, an image or a PDF.")
+        raise AttachmentError(f"The file {ai.markdown.make_code_span(name)} isn't a text file, an image or a PDF.")
     if len(data) > TEXT_LIMIT:
-        raise AttachmentError(f"{name} is too long: text files can be up to 1 MB.")
+        raise AttachmentError(
+            f"The file {ai.markdown.make_code_span(name)} is too long because text files can't be over 1 MB."
+        )
     return "text/plain", text.encode()
 
 
@@ -104,7 +110,9 @@ class PendingAttachments(QObject):
         for url in urls:
             url = QUrl(url)
             if not url.isLocalFile():
-                self.failed.emit(f"Only files on this computer can be attached, not {url.toString()}")
+                self.failed.emit(
+                    f"Only files on this computer can be attached, not {ai.markdown.make_code_span(url.toString())}"
+                )
             elif (error := self.add_file(Path(url.toLocalFile()))) is not None:
                 self.failed.emit(error)
 
@@ -144,10 +152,10 @@ class PendingAttachments(QObject):
     def add_file(self, path: Path) -> str | None:
         try:
             if path.stat().st_size > FILE_LIMIT:
-                raise AttachmentError(f"{path.name} is too big to attach.")
+                raise AttachmentError(f"The file {ai.markdown.make_code_span(path.name)} is too big to attach.")
             self.add(path.name, path.read_bytes())
         except OSError as error:
-            return f"Couldn't read {path.name}: {error.strerror}"
+            return f"Couldn't read {ai.markdown.make_code_span(path.name)}: {error.strerror}"
         except AttachmentError as error:
             return str(error)
         return None

@@ -56,7 +56,7 @@ def test_collect_says_why_it_cant(files):
 def test_collect_keeps_the_name_of_what_it_cant_send(files):
     (files.policy.workspace / "attached.bin").write_bytes(b"\0\1")
     _, problems = harness.includes.collect_included(files, "@[attached.bin]", None)
-    assert problems == ["attached.bin isn't a text file, an image or a PDF."]
+    assert problems == ["The file `attached.bin` isn't a text file, an image or a PDF."]
 
 
 def complete(files, typed):

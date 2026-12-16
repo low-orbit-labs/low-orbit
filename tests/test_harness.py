@@ -479,7 +479,6 @@ def test_btw_asks_aside_while_working_and_idle(qtbot, places):
         fakes.make_reply("Done."),
     ]
     session, picked_backend, _ = start_session(qtbot, places, answers, mode="ask")
-    assert not session.run_command("btw", "")
     session.submit("Write a.txt")
     qtbot.waitUntil(lambda: len(get_rows(session)) == 2 and get_rows(session)[1]["output_actions"] != [])
     with qtbot.waitSignal(session.popup) as opened:
@@ -1357,20 +1356,29 @@ def test_git_segment_shows_the_sessions_files(qtbot, places, monkeypatch):
     session.close()
 
 
-# A meta-command that can't be done says why, for a popup to show.
+# A meta-command that can't be done says why, naming itself, for a popup to show.
 def test_a_failed_meta_command_says_why(qtbot, places, tmp_path, monkeypatch):
     monkeypatch.setattr(gui.meta_commands, "COMMANDS", gui.meta_commands.COMMANDS | harness.harness_tab.COMMANDS)
     session, _, _ = start_session(qtbot, places, [])
-    commands = MetaCommands(None, Sounds(gui.settings.Settings(tmp_path / "s.toml", "harness")))
-    refused = []
-    commands.refused.connect(lambda refusing, reason: refused.append((refusing, reason)))
-    assert commands.run(session, "/git") == "refused" and refused == [
-        (session, "The session hasn't changed any files.")
+    commands = MetaCommands(None, Sounds(gui.settings.Settings(tmp_path / "s.toml", "harness")), Theme(), Fonts())
+    reasons = []
+    commands.refused.connect(lambda refusing, reason: reasons.append(reason))
+    assert commands.run(session, "/git") == "refused" and reasons == [
+        "The meta-command `/git` has nothing to show, since the session hasn't changed any files."
     ]
-    assert commands.run(session, "/retry") == "refused" and refused[1] == (session, "There's nothing to retry yet.")
-    assert commands.run(session, "/copy") == "refused" and refused[2] == (session, "There's nothing to copy yet.")
-    # One that needs fixing, like /btw with no question, stays in the input, and nothing is shown for it.
-    assert commands.run(session, "/btw") == "failed" and len(refused) == 3
+    assert commands.run(session, "/retry") == "refused" and reasons[1] == (
+        "The meta-command `/retry` has nothing to retry yet."
+    )
+    assert (
+        commands.run(session, "/copy") == "refused"
+        and reasons[2] == "The meta-command `/copy` has nothing to copy yet."
+    )
+    # One whose text is wrong stays in the input to fix, and says why too.
+    assert commands.run(session, "/btw") == "failed" and reasons[3] == "The meta-command `/btw` needs an argument."
+    assert commands.run(session, "/name") == "failed" and reasons[4] == "The meta-command `/name` needs an argument."
+    assert commands.run(session, "/resume no such words") == "failed" and reasons[5] == (
+        "The meta-command `/resume` found no session of this folder matching `no such words`."
+    )
     session.close()
 
 

@@ -12,6 +12,7 @@ import ai.backends.gemini
 import ai.backends.openaispeech
 import ai.backends.responses
 import ai.backends.xai
+import ai.markdown
 
 PROVIDERS = {"anthropic": "Anthropic", "openai": "OpenAI", "gemini": "Gemini", "grok": "Grok", "custom": "Custom"}
 # The backend that asks each provider's models. OpenAI and xAI use the Responses API, and a custom server uses Chat
@@ -49,17 +50,19 @@ def call(provider: str, function: Callable):
     except (anthropic.APIStatusError, openai.APIStatusError) as error:
         # An error partway through a streamed answer comes with the answer's status, 200.
         status = f" ({error.status_code})" if error.status_code != 200 else ""
-        raise AIError(f"{starting} returned an error{status}: {error.message}") from None
+        raise AIError(f"{starting} returned an error{status}: {ai.markdown.escape(error.message)}") from None
     except anthropic.APIConnectionError, openai.APIConnectionError:
         raise AIError(f"Couldn't reach {source}. Check the internet connection.") from None
     # OpenAI's errors partway through a streamed answer have no status at all.
     except (anthropic.APIError, openai.APIError) as error:
-        raise AIError(f"{starting} returned an error: {error.message}") from None
+        raise AIError(f"{starting} returned an error: {ai.markdown.escape(error.message)}") from None
     # Google answers a wrong key with a 400, like any request it can't take, so the error shows Google's own message.
     except google.genai.errors.APIError as error:
         if error.code == 429:
             raise AIError(f"{starting}'s rate limit was reached. Try again shortly.") from None
-        raise AIError(f"{starting} returned an error ({error.code}): {error.message or error.status}") from None
+        raise AIError(
+            f"{starting} returned an error ({error.code}): {ai.markdown.escape(str(error.message or error.status))}"
+        ) from None
     # Google's library doesn't wrap connection errors.
     except TransportError:
         raise AIError(f"Couldn't reach {source}. Check the internet connection.") from None

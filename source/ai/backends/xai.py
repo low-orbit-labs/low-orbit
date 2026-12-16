@@ -7,6 +7,7 @@ import base64
 import httpx2
 
 import ai.backends.wav
+import ai.markdown
 
 URL = "https://api.x.ai/v1"
 
@@ -26,7 +27,7 @@ def call(send: Callable[[], Response]) -> Response:
             message = response.json().get("error") or response.text
         except ValueError:
             message = response.text
-        raise AIError(f"xAI returned an error ({response.status_code}): {str(message)[:300]}")
+        raise AIError(f"xAI returned an error ({response.status_code}): {ai.markdown.escape(str(message)[:300])}")
     return response
 
 

@@ -140,7 +140,8 @@ PageView {
                     Layout.fillWidth: true
                     Layout.leftMargin: name.width + 8
                     visible: row.problem !== ""
-                    text: row.problem
+                    text: Markdown.render(row.problem)
+                    textFormat: Text.RichText
                     wrapMode: Text.Wrap
                     color: Theme.red
                 }

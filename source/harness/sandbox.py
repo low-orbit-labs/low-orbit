@@ -8,6 +8,7 @@ import os
 import re
 import sys
 
+import ai.markdown
 import harness.bubblewrap
 import places
 import shell.shell
@@ -362,7 +363,8 @@ def is_secret_file(path: Path) -> bool:
 def find_workspace_problem(folder: Path | str) -> str | None:
     folder = Path(folder).resolve()
     if Path.home().resolve().is_relative_to(folder):
-        return f"{folder} holds your home folder, so it can't be worked in. Pick a folder inside it."
+        name = ai.markdown.make_code_span(str(folder))
+        return f"The folder {name} holds your home folder, so it can't be worked in. Pick a folder inside it."
     return None
 
 

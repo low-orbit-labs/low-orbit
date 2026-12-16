@@ -7,6 +7,8 @@ import os
 import shutil
 import subprocess
 
+import ai.markdown
+
 
 # Why bubblewrap can't run here, worded for the status bar, or None if it can.
 @functools.cache
@@ -25,7 +27,7 @@ def find_sandbox_problem() -> str | None:
         return "bubblewrap couldn't start, so commands can't be sandboxed."
     if result.returncode != 0:
         reason = result.stderr.strip().removeprefix("bwrap: ")
-        return f"bubblewrap couldn't start, so commands can't be sandboxed: {reason}"
+        return f"bubblewrap couldn't start, so commands can't be sandboxed: {ai.markdown.escape(reason)}"
     return None
 
 

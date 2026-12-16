@@ -14,6 +14,7 @@ import PySide6.QtCore
 import ai.backends.kokoro
 import ai.backends.router
 import ai.backends.xai
+import ai.markdown
 
 # OpenAI's voices are shut down on 2027-01-06, so it isn't listed. Kokoro, the default, and the system's voices speak
 # on this computer.
@@ -306,7 +307,9 @@ class OutputSpeech(QObject):
                 if state == QTextToSpeech.State.Error and self._owner is not None:
                     owner = self._owner
                     self.stop()
-                    self.failed.emit(owner, f"The system's voice couldn't speak: {self._system.errorString()}")
+                    self.failed.emit(
+                        owner, f"The system's voice couldn't speak: {ai.markdown.escape(self._system.errorString())}"
+                    )
                 else:
                     self._end_if_done()
 

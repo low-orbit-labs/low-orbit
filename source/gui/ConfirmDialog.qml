@@ -70,8 +70,8 @@ Popup {
 
         Label {
             Layout.fillWidth: true
-            text: dialog.text
-            textFormat: Text.PlainText
+            text: Markdown.render(dialog.text)
+            textFormat: Text.RichText
             wrapMode: Text.Wrap
         }
 
