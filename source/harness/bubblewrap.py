@@ -139,9 +139,8 @@ def build_confined(policy) -> list[str]:
             arguments += ["--tmpfs", str(path)]
         else:
             arguments += ["--ro-bind", "/dev/null", str(path)]
-    # A protected file that's also hidden, like .envrc, stays hidden.
     for path in policy.protected:
-        if path.exists() and not path.is_symlink() and path not in policy.hidden:
+        if path.exists() and not path.is_symlink():
             arguments += ["--ro-bind", str(path), str(path)]
     return arguments
 

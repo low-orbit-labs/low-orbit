@@ -313,6 +313,19 @@ def test_commands_that_only_read_arent_checked(qtbot, command, cleared):
     calls.stop("Stopped")
 
 
+# Approving code to run in the user's own shell is turned down even in Dangerous mode.
+@pytest.mark.parametrize(
+    ("command", "refused"), [("direnv allow", True), ("cd sub && mise trust", True), ("direnv status", False)]
+)
+def test_commands_that_approve_code_arent_run(qtbot, command, refused):
+    ran = []
+    calls = ToolCalls(lambda: fakes.PickedBackend([]), "dangerous", ran.append, lambda step: command, lambda: False)
+    step = ToolCallStep("call_1", "run", {"command": command})
+    calls.take([step])
+    assert ran == ([] if refused else [step]) and (step.content == harness.tool_calls.TRUSTING) == refused
+    calls.stop("Stopped")
+
+
 def test_sandbox_can_be_turned_off(qtbot, places):
     answers = [fakes.make_reply("", fakes.make_call(1, "run", command="touch hi")), fakes.make_reply("Ok.")]
     session, picked_backend, sessions = start_session(qtbot, places, answers)

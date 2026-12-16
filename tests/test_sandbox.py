@@ -112,10 +112,16 @@ def test_files_leave_hooks_alone(places):
 
 def test_files_leave_nested_repositories_alone(places):
     (places.workspace / "vendor" / "lib" / ".git").mkdir(parents=True)
-    for path in ["vendor/lib/.git/config", "vendor/lib/.envrc", "sub/.git"]:
+    for path in ["vendor/lib/.git/config", "sub/.git"]:
         with pytest.raises(ToolError, match="outside the sandbox"):
             harness.tools.run_tool(make_files(places), "write_file", {"path": path, "content": "x"})
     assert not (places.workspace / "vendor" / "lib" / ".git" / "config").exists()
+
+
+# direnv won't load an .envrc until the user allows it, so the agent may write one.
+def test_files_can_write_an_envrc(places):
+    harness.tools.run_tool(make_files(places), "write_file", {"path": "sub/.envrc", "content": "export A=1\n"})
+    assert (places.workspace / "sub" / ".envrc").read_text() == "export A=1\n"
 
 
 def test_links_and_pipes_dont_get_past_the_checks(places):
@@ -141,19 +147,19 @@ def test_links_and_pipes_dont_get_past_the_checks(places):
 
 
 def test_files_never_show_secrets_in_the_workspace(places):
-    for name in [".env", ".env.local", ".envrc", "server.pem", "id_ed25519", ".env.example"]:
+    for name in ["server.pem", "id_ed25519", ".env"]:
         (places.workspace / name).write_text(f"{name} holds TOKEN=x\n")
     tools = make_files(places)
-    for name in [".env", ".env.local", ".envrc", "server.pem", "id_ed25519"]:
+    for name in ["server.pem", "id_ed25519"]:
         with pytest.raises(ToolError, match="secrets"):
             harness.tools.run_tool(tools, "read_file", {"path": name})
     with pytest.raises(ToolError, match="secrets"):
-        harness.tools.run_tool(tools, "write_file", {"path": "config/.env", "content": "TOKEN=y"})
-    assert "TOKEN=x" in harness.tools.run_tool(tools, "read_file", {"path": ".env.example"})["content"]
+        harness.tools.run_tool(tools, "write_file", {"path": "config/server.pem", "content": "TOKEN=y"})
+    assert "TOKEN=x" in harness.tools.run_tool(tools, "read_file", {"path": ".env"})["content"]
     found = harness.tools.run_tool(tools, "search_files", {"pattern": "TOKEN"})["content"].splitlines()
-    assert [line.split(":")[0] for line in found] == [".env.example"]
+    assert [line.split(":")[0] for line in found] == [".env"]
     listed = harness.tools.run_tool(tools, "list_files", {"pattern": "**/*"})["content"].splitlines()
-    assert ".env" not in listed and ".env.example" in listed
+    assert "server.pem" not in listed and ".env" in listed
 
 
 def test_home_and_above_cant_be_worked_in(tmp_path):
@@ -180,6 +186,10 @@ def test_outside_mode_reaches_files_outside_but_not_what_runs_code(places):
     for path in [str(places.home / ".ssh" / "id_ed25519"), "/proc/self/environ"]:
         with pytest.raises(ToolError, match="secrets"):
             harness.tools.run_tool(tools, "read_file", {"path": path})
+    # direnv's setup and its list of allowed files are hidden like secrets.
+    for path in [".local/share/direnv/allow/x", ".config/direnv/direnv.toml", ".direnvrc"]:
+        with pytest.raises(ToolError, match="secrets"):
+            harness.tools.run_tool(tools, "write_file", {"path": str(places.home / path), "content": "x"})
 
 
 def test_edits_keep_bytes_that_arent_utf8(places):
@@ -247,28 +257,31 @@ def run_sandboxed(policy, script):
 @needs_bubblewrap
 def test_commands_never_read_secrets(places, tmp_path):
     workspace = places.workspace
+    (workspace / "server.pem").write_text("KEY\n")
     (workspace / ".env").write_text("TOKEN=x\n")
-    (workspace / ".envrc").write_text("export TOKEN=x\n")
-    (workspace / ".env.example").write_text("TOKEN=\n")
 
     def run(policy, script):
         environment = os.environ | {"LOW_ORBIT_TEST_TOKEN": "secret", "HOME": str(policy.home)}
         command = harness.sandbox.build_command(policy, ["sh", "-c", script])
         return subprocess.run(command, check=False, capture_output=True, text=True, env=environment, timeout=30)
 
-    assert run(places, "cat .env .envrc; echo -; cat .env.example").stdout == "-\nTOKEN=\n"
-    # With the sandbox off, the workspace's secrets are still hidden, and so are the home folder's.
+    assert run(places, "cat server.pem; echo -; cat .env").stdout == "-\nTOKEN=x\n"
+    # With the sandbox off, the workspace's secrets are still hidden, and so are the home folder's. So is direnv's list
+    # of allowed files, which a command can't add to.
     if not harness.bubblewrap.can_layer(workspace, tmp_path / "trial"):
         pytest.skip("bubblewrap can't mount a layer here")
     upper, work = tmp_path / "upper", tmp_path / "work"
     upper.mkdir()
     work.mkdir()
+    allowed = places.home / ".local" / "share" / "direnv" / "allow"
+    allowed.mkdir(parents=True)
     policy = dataclasses.replace(harness.sandbox.unconfine(places), layer=(upper, work))
-    script = f'cat .env {places.home}/.ssh/id_ed25519; echo "$LOW_ORBIT_TEST_TOKEN"; cat {places.home}/notes.txt'
-    result = run(policy, script)
+    script = f'cat server.pem {places.home}/.ssh/id_ed25519; echo "$LOW_ORBIT_TEST_TOKEN"; cat {places.home}/notes.txt'
+    result = run(policy, f"{script}; mkdir -p {allowed} && touch {allowed}/x")
     for path in work.iterdir():
         path.chmod(0o700)
     assert result.stdout.split() == ["private"], result.stderr
+    assert not (allowed / "x").exists()
 
 
 @needs_bubblewrap

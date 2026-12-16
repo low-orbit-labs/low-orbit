@@ -64,7 +64,7 @@ def test_the_file_tools_work_on_the_host(tmp_path, host):
     (workspace / ".git").mkdir(parents=True)
     (workspace / "node_modules").mkdir()
     (workspace / "node_modules" / "skipped.js").write_text("")
-    (workspace / ".env").write_text("KEY=1")
+    (workspace / "server.pem").write_text("KEY=1")
     (tmp_path / "outside.txt").write_text("outside")
     (workspace / "out").symlink_to(tmp_path)
     real = host.connect(workspace)
@@ -82,7 +82,7 @@ def test_the_file_tools_work_on_the_host(tmp_path, host):
         files.get_kind("missing.txt")
     local = WorkspaceFiles(harness.sandbox.make_policy(workspace))
     assert list(files.walk()) == list(local.walk()) == ["data.bin", "a/b.txt"]
-    for path, said in (("../outside.txt", "outside"), ("out/outside.txt", "outside"), (".env", "secrets")):
+    for path, said in (("../outside.txt", "outside"), ("out/outside.txt", "outside"), ("server.pem", "secrets")):
         with pytest.raises(ToolError, match=said):
             files.read_text(path)
     with pytest.raises(ToolError, match="read-only"):
