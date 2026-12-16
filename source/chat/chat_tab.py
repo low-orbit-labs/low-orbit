@@ -586,7 +586,6 @@ class ChatTab(QObject):
         self._name = None
         self._namer.cancel()
         self._divider_row = None
-        self._instructions = opened.instructions
         self._compactor.restore(opened.compaction_summary, opened.summary_cutoff)
         self._saved_picked_models = None
         self._picked_backend.restore(opened.picked_model)
@@ -664,7 +663,7 @@ class ChatTab(QObject):
         self._save()
         # Sends the earlier turns whose replies came, then this turn's message. Compacted turns are left out, since the
         # instructions carry their summary.
-        instructions = (self._instructions or INSTRUCTIONS) + self._compactor.format_summary("chat")
+        instructions = INSTRUCTIONS + self._compactor.format_summary("chat")
         start = self._compactor.summary_cutoff
 
         # A turn's message with its attachments' data, without any that are gone.
@@ -891,7 +890,6 @@ class ChatTab(QObject):
         summary, cutoff = self._compactor.get_saved_summary(len(turns))
         built = Chat(
             name=self.name,
-            instructions=self._instructions,
             picked_model=self._picked_backend.picked,
             picked_assistant=self._picked_assistant_backend.picked,
             num_tokens=self._usage.total,
@@ -909,7 +907,7 @@ class ChatTab(QObject):
         if self._deleted or self._incognito or (self._path is None and not self._turns):
             return
         if self._path is None:
-            self._path = self._folder / gui.saved_dialogues.FILE_NAME
+            self._path = self._folder / gui.saved_dialogues.TURNS
             self.target_changed.emit()
         pin, self._pin = self._pin, False
         try:

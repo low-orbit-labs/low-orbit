@@ -9,7 +9,7 @@ import gui.status
 import places
 from ai.picked_backend import PickedModel
 from gui.markdown import WebSearch
-from gui.saved_dialogues import Attachment, SavedDialogues
+from gui.saved_dialogues import Attachment, DialogueFiles, SavedDialogues
 from gui.settings import Settings
 
 FOLDER = places.DATA / "chats"
@@ -32,7 +32,6 @@ class Turn:
 class Chat:
     name: str | None = None
     turns: list[Turn] = dataclasses.field(default_factory=list)
-    instructions: str | None = None
     picked_model: PickedModel = dataclasses.field(default_factory=PickedModel)
     picked_assistant: PickedModel = dataclasses.field(default_factory=PickedModel)
     num_tokens: int = 0
@@ -55,12 +54,12 @@ class Chat:
         text = "\n".join(texts).casefold()
         return text
 
-    # The chat that a saved file's data holds. The file may have been changed by hand, so whatever in its turns isn't
+    # The chat that its saved files hold. They may have been changed by hand, so whatever in its turns or settings isn't
     # as expected is left out.
     @classmethod
-    def parse(cls, data: dict) -> Chat:
+    def parse(cls, files: DialogueFiles) -> Chat:
         turns = []
-        for saved in data["turns"]:
+        for saved in files.turns:
             if not isinstance(saved, dict):
                 continue
             known = {field.name: saved[field.name] for field in dataclasses.fields(Turn) if field.name in saved}
@@ -72,26 +71,36 @@ class Chat:
                     turn.web_searches.append(WebSearch(item["query"], item["at"]))
             turn.attachments = gui.saved_dialogues.parse_attachments(turn.attachments)
             turns.append(turn)
-        num_tokens = data.get("num_tokens")
-        search_is_allowed = data.get("search_is_allowed")
-        compaction_summary = data.get("compaction_summary")
-        summary_cutoff = data.get("summary_cutoff")
+        ai = files.settings.get("ai")
+        ai = ai if isinstance(ai, dict) else {}
+        search_is_allowed = ai.get("search")
         chat = cls(
-            name=data["name"],
-            instructions=data.get("instructions"),
-            picked_model=PickedModel.parse(data.get("picked_model")),
-            picked_assistant=PickedModel.parse(data.get("picked_assistant")),
-            num_tokens=num_tokens if isinstance(num_tokens, int) else 0,
+            name=files.name,
+            picked_model=PickedModel.parse(ai),
+            picked_assistant=PickedModel.parse(ai.get("assistant")),
+            num_tokens=files.num_tokens,
             search_is_allowed=search_is_allowed if isinstance(search_is_allowed, bool) else None,
-            compaction_summary=compaction_summary if isinstance(compaction_summary, str) else None,
-            summary_cutoff=summary_cutoff if isinstance(summary_cutoff, int) else 0,
+            compaction_summary=files.compaction_summary,
+            summary_cutoff=files.summary_cutoff,
             turns=turns,
         )
         return chat
 
-    # The chat as the data its file holds.
-    def dump(self) -> dict:
-        return dataclasses.asdict(self)
+    # The chat as its files hold it. Its settings have only what was picked.
+    def dump(self) -> DialogueFiles:
+        ai = dataclasses.asdict(self.picked_model) | {
+            "search": self.search_is_allowed,
+            "assistant": dataclasses.asdict(self.picked_assistant),
+        }
+        files = DialogueFiles(
+            name=self.name,
+            turns=[dataclasses.asdict(turn) for turn in self.turns],
+            settings={"ai": ai},
+            compaction_summary=self.compaction_summary,
+            summary_cutoff=self.summary_cutoff,
+            num_tokens=self.num_tokens,
+        )
+        return files
 
 
 # The saved chats, kept as gui.saved_dialogues keeps them: each in a folder of its own, which also holds the files
@@ -152,6 +161,3 @@ class SavedChats(SavedDialogues):
     # The chat's attachments are to be in its folder already.
     def save_chat(self, path: Path, chat: Chat, pin: bool = False):
         self.save(path, chat.dump(), pin)
-
-    def _validate(self, data) -> bool:
-        return super()._validate(data) and isinstance(data.get("turns"), list)

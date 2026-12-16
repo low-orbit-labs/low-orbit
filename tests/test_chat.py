@@ -57,10 +57,10 @@ def test_a_chat_is_named_counted_and_saved(qtbot, chats):
     session, _ = start_session(qtbot, chats, [fakes.make_reply("Hello.", tokens=7)])
     send(qtbot, session, "Hi")
     qtbot.waitUntil(lambda: session.name == "A title", timeout=5000)
-    saved = json.loads(next(chat.saved_chats.FOLDER.glob("*/dialogue.json")).read_text())
-    assert saved["turns"][0]["reply"] == "Hello."
+    path = next(chat.saved_chats.FOLDER.glob("*/turns.json"))
+    assert json.loads(path.read_text())[0]["reply"] == "Hello."
     # The reply's tokens plus the title's.
-    assert saved["num_tokens"] == 8
+    assert (path.parent / "tokens.txt").read_text() == "8"
 
 
 # A fork is saved as a chat of its own, even an incognito chat's, which itself stays unsaved.
@@ -68,13 +68,13 @@ def test_a_fork_is_saved_under_its_own_name(qtbot, chats):
     session, _ = start_session(qtbot, chats, [fakes.make_reply("Hello.")])
     session.toggle_incognito()
     send(qtbot, session, "Hi")
-    assert not list(chat.saved_chats.FOLDER.glob("*/dialogue.json"))
+    assert not list(chat.saved_chats.FOLDER.glob("*/turns.json"))
     with qtbot.waitSignal(session.open) as opened:
         assert session.run_command("fork", "")
     fork = chats.load_chat(Path(opened.args[0].toLocalFile()))
     assert fork.name.endswith(" (Fork)")
     assert [(turn.message, turn.reply) for turn in fork.turns] == [("Hi", "Hello.")]
-    assert len(list(chat.saved_chats.FOLDER.glob("*/dialogue.json"))) == 1
+    assert len(list(chat.saved_chats.FOLDER.glob("*/turns.json"))) == 1
 
 
 # /incognito in a tab with a chat leaves that chat as it is, and opens the incognito chat in a new tab.
@@ -222,7 +222,7 @@ def test_attachments_are_kept_as_files(qtbot, chats, tmp_path):
         assert hidden.run_command("fork", "")
     fork = Path(opened.args[0].toLocalFile())
     assert [file.read_text() for file in (fork.parent / "attachments").iterdir()] == ["Remember this."]
-    assert len(list(chat.saved_chats.FOLDER.glob("*/dialogue.json"))) == 2
+    assert len(list(chat.saved_chats.FOLDER.glob("*/turns.json"))) == 2
     assert len(list(chat.saved_chats.FOLDER.iterdir())) == 3
     hidden.close()
     assert len(list(chat.saved_chats.FOLDER.iterdir())) == 2

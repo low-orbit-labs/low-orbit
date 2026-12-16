@@ -2,12 +2,11 @@ from pathlib import Path, PurePath
 from PySide6.QtCore import QObject, QUrl
 from ai.picked_backend import PickedModel
 from gui.markdown import WebSearch
-from gui.saved_dialogues import Attachment, SavedDialogues
+from gui.saved_dialogues import Attachment, DialogueFiles, SavedDialogues
 from gui.settings import Settings
 from shell.ssh import SshHost
 
 import dataclasses
-import json
 import re
 
 import PySide6.QtCore
@@ -20,6 +19,7 @@ import shell.ssh
 
 # Holds a folder for each workspace, named by get_workspace_folder.
 FOLDER = places.DATA / "harness"
+WORKSPACE = "workspace.txt"
 
 
 def describe_folder(folder: PurePath | str) -> str:
@@ -35,11 +35,17 @@ def describe_folder(folder: PurePath | str) -> str:
 
 
 # A workspace's own folder. It holds sessions, with a folder per session for its scratchpad and layers, the agents'
-# memories, and a settings.toml that overrides the shared settings in its sessions. It's named for the workspace's
-# path, and for the host too if the workspace is on another machine.
+# memories, a settings.toml that overrides the shared settings in its sessions, and the workspace's key in WORKSPACE.
+# It's named for the workspace's path, and for the host too if the workspace is on another machine, with a number after
+# that if another workspace's folder has the name.
 def get_workspace_folder(key: str) -> Path:
-    name = describe_folder(key) if shell.ssh.parse_target(key) is not None else key
-    return FOLDER / (re.sub(r"[^\w.@]+", "-", name).strip("-") or "root")
+    described = describe_folder(key) if shell.ssh.parse_target(key) is not None else key
+    name = re.sub(r"[^\w.@]+", "-", described).strip("-") or "root"
+    folder, number = FOLDER / name, 1
+    while (owner := gui.saved_dialogues.read_text(folder / WORKSPACE)) is not None and owner != key:
+        number += 1
+        folder = FOLDER / f"{name}-{number}"
+    return folder
 
 
 # The key a workspace's sessions are saved under, from the target a tab opens it by. For a workspace on another
@@ -51,14 +57,9 @@ def get_key(target: QUrl) -> str:
     return shell.ssh.make_target(*found) if found is not None else target.toString()
 
 
-# The workspace of the session saved at path, or None if the file can't be read as one.
+# The workspace of the session saved at path, as its workspace's folder has it, or None if it's not in one.
 def read_workspace(path: Path) -> str | None:
-    try:
-        data = json.loads(path.read_text(encoding="utf-8"))
-    except OSError, ValueError:
-        return None
-    workspace = data.get("workspace") if isinstance(data, dict) else None
-    return workspace if isinstance(workspace, str) else None
+    return gui.saved_dialogues.read_text(path.parent.parent.parent / WORKSPACE)
 
 
 # A session's scratchpad, given the file the session is or will be saved in.
@@ -147,12 +148,11 @@ class Turn:
         return tool_calls
 
 
-# A session as it's saved. workspace is the key its workspace's sessions are saved under. Its name is None until then.
-# search_is_allowed is whether the agent can search the web, or None in a session that doesn't say. added is the
-# folders /add-dir added. compaction_summary and summary_cutoff are as ai.compactor.Compactor keeps them.
+# A session as it's saved. Its name is None until it's saved. search_is_allowed is whether the agent can search the web,
+# or None in a session that doesn't say. added is the folders /add-dir added. compaction_summary and summary_cutoff are
+# as ai.compactor.Compactor keeps them.
 @dataclasses.dataclass
 class Session:
-    workspace: str = ""
     name: str | None = None
     picked_model: PickedModel = dataclasses.field(default_factory=PickedModel)
     picked_assistant: PickedModel = dataclasses.field(default_factory=PickedModel)
@@ -176,10 +176,10 @@ class Session:
                     attachments += [*step.attached, *step.included]
         return attachments
 
-    # The session that a saved file's data holds. The file may have been changed by hand, so a turn or a file that
+    # The session that its saved files hold. They may have been changed by hand, so a turn, a file or a setting that
     # isn't as expected is left out.
     @classmethod
-    def parse(cls, data: dict) -> Session:
+    def parse(cls, files: DialogueFiles) -> Session:
         def parse_steps(items) -> list[TextStep | ToolCallStep | MessageStep]:
             classes = {"text": TextStep, "call": ToolCallStep, "message": MessageStep}
             steps = []
@@ -205,7 +205,7 @@ class Session:
             return steps
 
         turns = []
-        for saved in data["turns"]:
+        for saved in files.turns:
             if not isinstance(saved, dict):
                 continue
             known = {field.name: saved[field.name] for field in dataclasses.fields(Turn) if field.name in saved}
@@ -214,34 +214,50 @@ class Session:
             turn.included = gui.saved_dialogues.parse_attachments(turn.included)
             turn.steps = parse_steps(turn.steps)
             turns.append(turn)
-        num_tokens = data.get("num_tokens")
-        search_is_allowed = data.get("search_is_allowed")
-        compaction_summary = data.get("compaction_summary")
-        summary_cutoff = data.get("summary_cutoff")
+        ai = files.settings.get("ai")
+        ai = ai if isinstance(ai, dict) else {}
+        search_is_allowed = ai.get("search")
+        added = files.settings.get("added")
         session = cls(
-            workspace=data["workspace"],
-            name=data["name"],
-            picked_model=PickedModel.parse(data.get("picked_model")),
-            picked_assistant=PickedModel.parse(data.get("picked_assistant")),
-            num_tokens=num_tokens if isinstance(num_tokens, int) else 0,
+            name=files.name,
+            picked_model=PickedModel.parse(ai),
+            picked_assistant=PickedModel.parse(ai.get("assistant")),
+            num_tokens=files.num_tokens,
             search_is_allowed=search_is_allowed if isinstance(search_is_allowed, bool) else None,
-            outside=bool(data.get("outside", False)),
-            unsandboxed=bool(data.get("unsandboxed", False)),
-            added=[folder for folder in data.get("added", []) if isinstance(folder, str)],
-            compaction_summary=compaction_summary if isinstance(compaction_summary, str) else None,
-            summary_cutoff=summary_cutoff if isinstance(summary_cutoff, int) else 0,
+            outside=files.settings.get("outside") is True,
+            unsandboxed=files.settings.get("unsandboxed") is True,
+            added=[folder for folder in added if isinstance(folder, str)] if isinstance(added, list) else [],
+            compaction_summary=files.compaction_summary,
+            summary_cutoff=files.summary_cutoff,
             turns=turns,
         )
         return session
 
-    # The session as the data its file holds.
-    def dump(self) -> dict:
-        return dataclasses.asdict(self)
+    # The session as its files hold it. Its settings have only what was picked or turned on.
+    def dump(self) -> DialogueFiles:
+        ai = dataclasses.asdict(self.picked_model) | {
+            "search": self.search_is_allowed,
+            "assistant": dataclasses.asdict(self.picked_assistant),
+        }
+        settings = {
+            "outside": self.outside or None,
+            "unsandboxed": self.unsandboxed or None,
+            "added": self.added or None,
+            "ai": ai,
+        }
+        files = DialogueFiles(
+            name=self.name,
+            turns=[dataclasses.asdict(turn) for turn in self.turns],
+            settings=settings,
+            compaction_summary=self.compaction_summary,
+            summary_cutoff=self.summary_cutoff,
+            num_tokens=self.num_tokens,
+        )
+        return files
 
 
-# The sessions saved in one workspace, each in a folder of its own with its workspace and turns. Two workspaces whose
-# paths give their folders the same name share that folder, so a session there that the other one saved isn't among
-# these.
+# The sessions saved in one workspace, each in a folder of its own. The first one saved writes the workspace's key in
+# its folder, so another workspace whose path gives the folder the same name gets a folder of its own.
 class SavedSessions(SavedDialogues):
     # Repeats changed for rows, because a property can't be notified by a signal inherited from the base class.
     rows_changed = PySide6.QtCore.Signal()
@@ -286,11 +302,9 @@ class SavedSessions(SavedDialogues):
 
     def save_session(self, path: Path, session: Session, pin: bool = False):
         self.save(path, session.dump(), pin)
-
-    def _validate(self, data) -> bool:
-        return (
-            super()._validate(data) and data.get("workspace") == self._workspace and isinstance(data.get("turns"), list)
-        )
+        file = self.folder.parent / WORKSPACE
+        if not file.exists():
+            file.write_text(self._workspace, encoding="utf-8")
 
     # A session's folder holds its commands' pending changes, which can have folders that can't be read or written.
     def _remove_folder(self, folder: Path):

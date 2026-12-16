@@ -89,8 +89,9 @@ def test_the_agent_writes_and_runs(qtbot, places):
     session.act("details:call_2", 1)
     assert "hello" in session.blocks.get(1, "output")
     assert "Use tabs." in picked_backend.instructions[0] and str(places) in picked_backend.instructions[0]
-    saved = sessions.load_session(Path(session.target.toLocalFile()))
-    assert saved.workspace == str(places) and len(saved.turns) == 1
+    path = Path(session.target.toLocalFile())
+    saved = sessions.load_session(path)
+    assert harness.saved_sessions.read_workspace(path) == str(places) and len(saved.turns) == 1
     session.close()
 
 
@@ -853,8 +854,9 @@ def test_fork(qtbot, places):
         session.submit("Change it")
     with qtbot.waitSignal(session.open) as opened:
         session.act("fork", 0)
-    fork = sessions.load_session(Path(opened.args[0].toLocalFile()))
-    assert fork.name.endswith("(Fork)") and fork.workspace == str(places)
+    path = Path(opened.args[0].toLocalFile())
+    fork = sessions.load_session(path)
+    assert fork.name.endswith("(Fork)") and harness.saved_sessions.read_workspace(path) == str(places)
     assert len(fork.turns) == 1 and fork.turns[0].changes == {}
 
 
@@ -885,7 +887,7 @@ def test_pin_and_search(qtbot, places):
     with qtbot.waitSignal(session.finished, timeout=5000):
         session.submit("First")
     saved = Path(session.target.toLocalFile())
-    assert sessions.is_pinned(saved) and sessions.load(saved)["pinned"]
+    assert sessions.is_pinned(saved) and sessions.load(saved).settings["pinned"]
     assert sessions.find_sessions()[0]["icon_button"]["name"] == "unpin"
     assert session.run_command("pin", "") and not sessions.is_pinned(saved) and not session.badges
     assert session.search_is_allowed
