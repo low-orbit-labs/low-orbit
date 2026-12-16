@@ -149,7 +149,7 @@ class Turn:
 
 # A session as it's saved. workspace is the key its workspace's sessions are saved under. Its name is None until then.
 # search_is_allowed is whether the agent can search the web, or None in a session that doesn't say. added is the
-# folders /add-dir added. compaction_summary is as ai.compactor.Compactor keeps it.
+# folders /add-dir added. compaction_summary and summary_cutoff are as ai.compactor.Compactor keeps them.
 @dataclasses.dataclass
 class Session:
     workspace: str = ""
@@ -161,7 +161,8 @@ class Session:
     outside: bool = False
     unsandboxed: bool = False
     added: list[str] = dataclasses.field(default_factory=list)
-    compaction_summary: dict | None = None
+    compaction_summary: str | None = None
+    summary_cutoff: int = 0
     turns: list[Turn] = dataclasses.field(default_factory=list)
 
     # The files given with its messages, those sent while the agent worked included.
@@ -215,6 +216,8 @@ class Session:
             turns.append(turn)
         num_tokens = data.get("num_tokens")
         search_is_allowed = data.get("search_is_allowed")
+        compaction_summary = data.get("compaction_summary")
+        summary_cutoff = data.get("summary_cutoff")
         session = cls(
             workspace=data["workspace"],
             name=data["name"],
@@ -225,7 +228,8 @@ class Session:
             outside=bool(data.get("outside", False)),
             unsandboxed=bool(data.get("unsandboxed", False)),
             added=[folder for folder in data.get("added", []) if isinstance(folder, str)],
-            compaction_summary=data.get("compaction_summary"),
+            compaction_summary=compaction_summary if isinstance(compaction_summary, str) else None,
+            summary_cutoff=summary_cutoff if isinstance(summary_cutoff, int) else 0,
             turns=turns,
         )
         return session

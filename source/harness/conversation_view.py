@@ -103,8 +103,8 @@ class ConversationView(QObject):
     def show_notice(self, text: str):
         self.add(make_block(output=gui.response_blocks.format_notice(text), status=1))
 
-    # Shows the conversation from its start, as when a session is opened. Covered is how many turns are compacted.
-    def open(self, covered: int):
+    # Shows the conversation from its start, as when a session is opened. The first summary_cutoff turns are compacted.
+    def open(self, summary_cutoff: int):
         self._divider_row = None
         self._places = {}
         self._unshown = {}
@@ -139,8 +139,8 @@ class ConversationView(QObject):
                 self._show_reply(row)
             if turn.error:
                 self.blocks.append(make_block(output=html.escape(turn.error), status=1))
-        if 0 < covered < len(self.rows):
-            self.blocks.update(self.rows[covered], "divider", DIVIDER)
+        if 0 < summary_cutoff < len(self.rows):
+            self.blocks.update(self.rows[summary_cutoff], "divider", DIVIDER)
 
     # The agent started on the turn at index, asked at this time, by time.monotonic.
     def start_turn(self, index: int, asked: float):
@@ -282,10 +282,10 @@ class ConversationView(QObject):
                 self.blocks.update(self.rows[count], "divider", "")
             self.show_notice(text)
 
-    # The summary that covered this many turns no longer stands, so nothing shows the divider.
-    def forget_summary(self, covered: int):
-        if covered < len(self.rows):
-            self.blocks.update(self.rows[covered], "divider", "")
+    # The summary of the first summary_cutoff turns no longer stands, so nothing shows the divider.
+    def forget_summary(self, summary_cutoff: int):
+        if summary_cutoff < len(self.rows):
+            self.blocks.update(self.rows[summary_cutoff], "divider", "")
         if self._divider_row is not None and self._divider_row < self.blocks.rowCount():
             self.blocks.update(self._divider_row, "divider", "")
         self._divider_row = None

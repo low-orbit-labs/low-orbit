@@ -37,7 +37,8 @@ class Chat:
     picked_assistant: PickedModel = dataclasses.field(default_factory=PickedModel)
     num_tokens: int = 0
     search_is_allowed: bool | None = None
-    compaction_summary: dict | None = None
+    compaction_summary: str | None = None
+    summary_cutoff: int = 0
 
     @property
     def attachments(self) -> list[Attachment]:
@@ -73,6 +74,8 @@ class Chat:
             turns.append(turn)
         num_tokens = data.get("num_tokens")
         search_is_allowed = data.get("search_is_allowed")
+        compaction_summary = data.get("compaction_summary")
+        summary_cutoff = data.get("summary_cutoff")
         chat = cls(
             name=data["name"],
             instructions=data.get("instructions"),
@@ -80,7 +83,8 @@ class Chat:
             picked_assistant=PickedModel.parse(data.get("picked_assistant")),
             num_tokens=num_tokens if isinstance(num_tokens, int) else 0,
             search_is_allowed=search_is_allowed if isinstance(search_is_allowed, bool) else None,
-            compaction_summary=data.get("compaction_summary"),
+            compaction_summary=compaction_summary if isinstance(compaction_summary, str) else None,
+            summary_cutoff=summary_cutoff if isinstance(summary_cutoff, int) else 0,
             turns=turns,
         )
         return chat

@@ -451,7 +451,7 @@ class ChatTab(QObject):
         elif name == "compact":
             if self.busy:
                 raise MetaCommandError("The chat is busy, so it can't be compacted now.")
-            if len(self._turns) <= self._compactor.covered:
+            if len(self._turns) <= self._compactor.summary_cutoff:
                 raise MetaCommandError("There's nothing new to compact.")
             # The /compact's block shows as the divider while the chat is being compacted.
             row = self._blocks.rowCount()
@@ -587,7 +587,7 @@ class ChatTab(QObject):
         self._namer.cancel()
         self._divider_row = None
         self._instructions = opened.instructions
-        self._compactor.restore(opened.compaction_summary)
+        self._compactor.restore(opened.compaction_summary, opened.summary_cutoff)
         self._saved_picked_models = None
         self._picked_backend.restore(opened.picked_model)
         self._picked_assistant_backend.restore(opened.picked_assistant)
@@ -641,7 +641,7 @@ class ChatTab(QObject):
         previous = self._turns[index]
         turn = Turn(previous.message, error=CUT_OFF, attachments=previous.attachments)
         self._turns[index] = turn
-        if index < self._compactor.covered:
+        if index < self._compactor.summary_cutoff:
             self._forget_summary()
         self._replying = index
         self._reply = ""
@@ -665,7 +665,7 @@ class ChatTab(QObject):
         # Sends the earlier turns whose replies came, then this turn's message. Compacted turns are left out, since the
         # instructions carry their summary.
         instructions = (self._instructions or INSTRUCTIONS) + self._compactor.format_summary("chat")
-        start = self._compactor.covered
+        start = self._compactor.summary_cutoff
 
         # A turn's message with its attachments' data, without any that are gone.
         def build_user_message(asked: Turn) -> dict:
@@ -793,7 +793,7 @@ class ChatTab(QObject):
     # the /compact that asked, which shows the divider. Without one, the first waiting message shows it.
     def _compact(self, row: int | None = None):
         parts = []
-        for turn in self._turns[self._compactor.covered :]:
+        for turn in self._turns[self._compactor.summary_cutoff :]:
             if not turn.error and turn.reply:
                 parts += [f"The user:\n\n{self._format_message(turn)}", f"The reply:\n\n{turn.reply}"]
         self._compact_row = row
@@ -820,17 +820,17 @@ class ChatTab(QObject):
 
     # A summary no longer stands once a turn it covers is asked again or dropped.
     def _forget_summary(self):
-        covered = self._compactor.covered
+        cutoff = self._compactor.summary_cutoff
         self._compactor.forget()
-        if covered < len(self._rows):
-            self._blocks.update(self._rows[covered], "divider", "")
+        if cutoff < len(self._rows):
+            self._blocks.update(self._rows[cutoff], "divider", "")
         if self._divider_row is not None and self._divider_row < self._blocks.rowCount():
             self._blocks.update(self._divider_row, "divider", "")
         self._divider_row = None
 
     # The first turn after the summary shows the divider, unless a /compact's block shows it already.
     def _get_divider(self, index: int) -> str:
-        return DIVIDER if 0 < index == self._compactor.covered and self._divider_row is None else ""
+        return DIVIDER if 0 < index == self._compactor.summary_cutoff and self._divider_row is None else ""
 
     # Puts messages back in the input, like those that were waiting, to send again or change.
     def _refill_input(self, messages: list[str]):
@@ -877,7 +877,7 @@ class ChatTab(QObject):
 
     # Keeps only the first count turns, and only the blocks before the next turn's, like a notice.
     def _drop_turns(self, count: int):
-        if count < self._compactor.covered:
+        if count < self._compactor.summary_cutoff:
             self._forget_summary()
         if count < len(self._turns) and self._divider_row is not None and self._divider_row >= self._rows[count]:
             self._divider_row = None
@@ -888,6 +888,7 @@ class ChatTab(QObject):
 
     # The chat as it's saved, with only the given turns.
     def _build_chat(self, turns: list[Turn]) -> Chat:
+        summary, cutoff = self._compactor.get_saved_summary(len(turns))
         built = Chat(
             name=self.name,
             instructions=self._instructions,
@@ -895,7 +896,8 @@ class ChatTab(QObject):
             picked_assistant=self._picked_assistant_backend.picked,
             num_tokens=self._usage.total,
             search_is_allowed=self._search_is_allowed,
-            compaction_summary=self._compactor.get_saved_summary(len(turns)),
+            compaction_summary=summary,
+            summary_cutoff=cutoff,
             turns=list(turns),
         )
         return built

@@ -588,7 +588,7 @@ class HarnessTab(QObject):
             QTimer.singleShot(0, self.ended.emit)
 
     def _on_compactor_finished(self):
-        count = self._compactor.covered
+        count = self._compactor.summary_cutoff
         self._files.seen.clear()
         self._end_compacting(count, "", 0)
         self._save()
@@ -763,7 +763,7 @@ class HarnessTab(QObject):
         if name == "compact":
             if self.busy:
                 raise MetaCommandError("The session is busy, so it can't be compacted now.")
-            if len(self._conversation.turns) <= self._compactor.covered:
+            if len(self._conversation.turns) <= self._compactor.summary_cutoff:
                 raise MetaCommandError("There's nothing new to compact.")
             self._compact(len(self._conversation.turns), asked=True)
             return True
@@ -906,11 +906,11 @@ class HarnessTab(QObject):
         # The saved name is kept unless it's only the start of the first message, which the assistant can still name.
         if saved.name != self.name:
             self._name = saved.name
-        self._compactor.restore(saved.compaction_summary)
+        self._compactor.restore(saved.compaction_summary, saved.summary_cutoff)
         # The agent must read files again before changing them, since not all it read before is in what it's sent now.
         # The same holds after going back or compacting.
         self._files.seen.clear()
-        self._view.open(self._compactor.covered)
+        self._view.open(self._compactor.summary_cutoff)
         self.name_changed.emit()
         self.target_changed.emit()
         self.sent_attachments_changed.emit()
@@ -939,7 +939,7 @@ class HarnessTab(QObject):
             if folder is not None and not self._subagent:
                 with contextlib.suppress(OSError):
                     folder.mkdir(parents=True, exist_ok=True)
-        if index < self._compactor.covered:
+        if index < self._compactor.summary_cutoff:
             self._forget_summary()
         self._conversation.start_turn(index)
         self._asked = time.monotonic()
@@ -989,7 +989,7 @@ class HarnessTab(QObject):
             self._remembered = harness.memories.search_memories(self._memories)
         told += f"\n\n{harness.prompts.MEMORIES}\n\n{self._remembered}"
         told += self._compactor.format_summary("session")
-        return told, self._conversation.build_messages(self._compactor.covered, index, self._read_files)
+        return told, self._conversation.build_messages(self._compactor.summary_cutoff, index, self._read_files)
 
     # Keeps a file given with a message among the attachments in the session's folder.
     def _keep_attachment(self, name: str, mime_type: str, data: bytes) -> Attachment:
@@ -1278,7 +1278,7 @@ class HarnessTab(QObject):
                 self._subagents.drop(step)
 
     def _drop_turns(self, count: int):
-        if count < self._compactor.covered:
+        if count < self._compactor.summary_cutoff:
             self._forget_summary()
         if self._waiting is not None and self._waiting >= count:
             self._waiting = None
@@ -1303,6 +1303,7 @@ class HarnessTab(QObject):
 
     # The session as it's saved, with only the given turns.
     def _build_session(self, turns: list[Turn]) -> Session:
+        summary, cutoff = self._compactor.get_saved_summary(len(turns))
         session = Session(
             workspace=self.key,
             name=self.name,
@@ -1313,7 +1314,8 @@ class HarnessTab(QObject):
             outside=self._files.outside,
             unsandboxed=self._commands.unsandboxed,
             added=[str(folder) for folder in self.added],
-            compaction_summary=self._compactor.get_saved_summary(len(turns)),
+            compaction_summary=summary,
+            summary_cutoff=cutoff,
             turns=list(turns),
         )
         return session
@@ -1349,7 +1351,7 @@ class HarnessTab(QObject):
     # Asks the assistant to summarize the turns before count that the last summary doesn't cover, together with that
     # summary. asked is whether /compact asked for it.
     def _compact(self, count: int, asked: bool = False):
-        turns = self._conversation.turns[self._compactor.covered : count]
+        turns = self._conversation.turns[self._compactor.summary_cutoff : count]
         parts = harness.transcript.summarize_turns(turns, self._read_files)
         self._view.show_compacting(count, asked)
         self._compactor.start(count, parts)
@@ -1381,7 +1383,7 @@ class HarnessTab(QObject):
 
     # A summary no longer stands once a turn it covers is asked again or dropped.
     def _forget_summary(self):
-        self._view.forget_summary(self._compactor.covered)
+        self._view.forget_summary(self._compactor.summary_cutoff)
         self._compactor.forget()
 
     def _show_usage(self):
