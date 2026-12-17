@@ -1,6 +1,6 @@
 from collections.abc import Callable
 from PySide6.QtCore import QObject
-from harness.saved_sessions import ToolCallStep, Turn
+from harness.saved_sessions import SessionTurn, ToolCallStep
 
 import secrets
 
@@ -51,7 +51,7 @@ class Subagents(QObject):
 
     # Hands the step's work to a subagent, which starts at once. The call's line opens the subagent's transcript, and
     # the files the subagent changes count as the turn's changes.
-    def start(self, step: ToolCallStep, turn: Turn):
+    def start(self, step: ToolCallStep, turn: SessionTurn):
         arguments = step.arguments
         name, prompt = arguments.get("description"), arguments.get("prompt")
         if not isinstance(name, str) or not isinstance(prompt, str) or not prompt.strip():

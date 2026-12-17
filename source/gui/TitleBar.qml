@@ -64,14 +64,14 @@ Rectangle {
         preferredRendererType: VectorImage.CurveRenderer
     }
 
-    // Kept clear of the buttons' width on both sides, so it stays centered. A long location is elided in the middle.
+    // Kept clear of the buttons' width on both sides, so it stays centered.
     Label {
         anchors.centerIn: parent
         width: Math.min(implicitWidth, parent.width - 2 * (buttons.width + 16))
         visible: titleBar.location !== ""
         text: titleBar.location
         color: Theme.muted
-        elide: Text.ElideMiddle
+        elide: Text.ElideRight
         horizontalAlignment: Text.AlignHCenter
     }
 
@@ -127,11 +127,6 @@ Rectangle {
                 Action {
                     text: "Keybindings"
                     onTriggered: titleBar.openPage("keybindings")
-                }
-
-                Action {
-                    text: "AI"
-                    onTriggered: titleBar.openPage("ai")
                 }
             }
         }

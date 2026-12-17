@@ -25,7 +25,7 @@ OUTPUTS = {
     "grok": "Grok",
     "custom": "Custom",
 }
-# Each provider's speech model, unless speech.output_models names another.
+# Each provider's speech model, unless ai.speech.output_models names another.
 OUTPUT_MODELS = {"gemini": "gemini-3.8-flash-tts", "custom": "tts-1"}
 VOICES = {
     "gemini": ai.backends.gemini.VOICES,
@@ -73,13 +73,13 @@ def split_pieces(markdown: str) -> list[str]:
 
 # The provider that speaks replies, as the settings pick it.
 def get_output_provider(settings) -> str:
-    provider = settings.get("speech.output", "kokoro")
+    provider = settings.get("ai.speech.output", "kokoro")
     return provider if provider in OUTPUTS else "kokoro"
 
 
 # The voice picked for a provider, or its default if the provider no longer has that voice.
 def get_voice(settings, provider: str) -> str:
-    picked = settings.get(f"speech.voices.{provider}", "")
+    picked = settings.get(f"ai.speech.voices.{provider}", "")
     return picked if picked in VOICES.get(provider, ()) else DEFAULT_VOICES.get(provider, "")
 
 
@@ -91,18 +91,18 @@ def make_synthesizer(settings, accounts: BackendAccounts, kokoro: Kokoro) -> Cal
     if provider == "system":
         return None
     if provider == "kokoro":
-        return functools.partial(kokoro.synthesize, settings.get("speech.voices.kokoro", ""))
+        return functools.partial(kokoro.synthesize, settings.get("ai.speech.voices.kokoro", ""))
     client = accounts.connect(provider)
-    model = settings.get(f"speech.output_models.{provider}", "") or OUTPUT_MODELS.get(provider, "")
+    model = settings.get(f"ai.speech.output_models.{provider}", "") or OUTPUT_MODELS.get(provider, "")
     spoken = get_voice(settings, provider)
     key = accounts.keys.get(provider, "")
 
     return functools.partial(ai.backends.router.say, provider, client, key, model, spoken)
 
 
-# Reads replies aloud, one at a time across the chat's tabs, in the voice picked on the AI page. add gives it pieces to
-# read, or follow reads a reply as it comes, and end says the reply is over. player plays mono 16-bit samples at a
-# rate: it has play, stop and playing, and emits finished once it's done.
+# Reads replies aloud, one at a time across the chat's tabs, in the voice picked on the Settings page. add gives it
+# pieces to read, or follow reads a reply as it comes, and end says the reply is over. player plays mono 16-bit samples
+# at a rate: it has play, stop and playing, and emits finished once it's done.
 class OutputSpeech(QObject):
     changed = PySide6.QtCore.Signal()
     voices_changed = PySide6.QtCore.Signal()
@@ -141,7 +141,7 @@ class OutputSpeech(QObject):
         # The listing depends on which providers are set up.
         accounts.changed.connect(self.voices_changed)
 
-    # What reads aloud, as the AI page shows it, like "Kokoro · Heart".
+    # What reads aloud, as the Settings page shows it, like "Kokoro · Heart".
     @PySide6.QtCore.Property(str, notify=voices_changed)
     def summary(self) -> str:
         provider = get_output_provider(self._settings)
@@ -149,8 +149,8 @@ class OutputSpeech(QObject):
         names = {entry["id"]: entry["name"] for entry in self._list_voices(provider)}
         return f"{OUTPUTS[provider].split(',')[0]} · {names.get(voice, voice)}"
 
-    # The options in the AI page's voice output picker, each {id, name}: Kokoro and the system's voice, then each
-    # provider that's set up.
+    # The options in the Settings page's voice output picker, each {id, name}: Kokoro and the system's voice, then
+    # each provider that's set up.
     @PySide6.QtCore.Property(list, notify=voices_changed)
     def listing(self) -> list[dict]:
         return [
@@ -165,7 +165,7 @@ class OutputSpeech(QObject):
 
     @PySide6.QtCore.Slot(str)
     def pick(self, provider: str):
-        self._settings.set("speech.output", provider)
+        self._settings.set("ai.speech.output", provider)
         self.voices_changed.emit()
 
     # The picked provider's voices, each {id, name, tip}. name is short, like Heart, and tip is the full one, like
@@ -180,7 +180,7 @@ class OutputSpeech(QObject):
 
     @PySide6.QtCore.Slot(str)
     def pick_voice(self, voice: str):
-        self._settings.set(f"speech.voices.{self.picked}", voice)
+        self._settings.set(f"ai.speech.voices.{self.picked}", voice)
         self.voices_changed.emit()
 
     def _on_said(self, count: int, sound: tuple[bytes, int] | None, error: str):
@@ -288,10 +288,10 @@ class OutputSpeech(QObject):
     # The voice picked for a provider, or its default if the provider no longer has that voice.
     def _get_voice(self, provider: str) -> str:
         if provider == "kokoro":
-            picked = self._settings.get("speech.voices.kokoro", "")
+            picked = self._settings.get("ai.speech.voices.kokoro", "")
             return picked if picked in ai.backends.kokoro.VOICES else ai.backends.kokoro.DEFAULT
         if provider == "system":
-            picked = self._settings.get("speech.voices.system", "")
+            picked = self._settings.get("ai.speech.voices.system", "")
             return (
                 picked
                 if picked in [voice.name() for voice in self._list_system_voices()]

@@ -15,6 +15,7 @@ THINKING_BINDING = "thinking-binding-controls-2026-08-01"
 
 # Asks one of Anthropic's models, through its Messages API, and fills reply with the answer.
 def ask(request: ModelRequest, reply: ModelReply):
+
     def build_content(message: dict) -> str | list[dict]:
         text, files = ai.backends.exchange.split(message)
         parts = []

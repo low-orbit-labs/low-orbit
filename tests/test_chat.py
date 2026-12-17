@@ -24,13 +24,13 @@ import gui.sounds
 @pytest.fixture
 def chats(tmp_path, monkeypatch):
     monkeypatch.setattr(chat.saved_chats, "FOLDER", tmp_path / "chats")
-    return SavedChats(fakes.Settings({}))
+    return SavedChats(chat.saved_chats.FOLDER, fakes.Settings({}))
 
 
 def start_session(qtbot, chats, answers):
     accounts = BackendAccounts(answers)
     speaker = OutputSpeech(fakes.Settings({}), accounts, SoundPlayer())
-    session = ChatTab(chats, speaker, None, Theme(), Fonts(), accounts)
+    session = ChatTab(chats, speaker, None, fakes.Settings({}), Theme(), Fonts(), accounts)
     return session, accounts
 
 
@@ -63,6 +63,20 @@ def test_a_chat_is_named_counted_and_saved(qtbot, chats):
     assert (path.parent / "tokens.txt").read_text() == "8"
 
 
+# A chat's own settings, like whether /search lets it search, are only in memory until it's saved, and then in its
+# settings.toml, which it reads when it's opened again.
+def test_a_chat_keeps_its_own_settings(qtbot, chats):
+    session, accounts = start_session(qtbot, chats, [fakes.make_reply("Hello.")])
+    assert session.run_command("search", "") and not session.search_is_allowed
+    assert not list(chat.saved_chats.FOLDER.glob("*/settings.toml"))
+    send(qtbot, session, "Hi")
+    path = next(chat.saved_chats.FOLDER.glob("*/turns.json"))
+    assert (path.parent / "settings.toml").read_text() == "[ai]\nsearch = false\n"
+    speaker = OutputSpeech(fakes.Settings({}), accounts, SoundPlayer())
+    opened = ChatTab(chats, speaker, path, fakes.Settings({}), Theme(), Fonts(), accounts)
+    assert not opened.search_is_allowed
+
+
 # A fork is saved as a chat of its own, even an incognito chat's, which itself stays unsaved.
 def test_a_fork_is_saved_under_its_own_name(qtbot, chats):
     session, _ = start_session(qtbot, chats, [fakes.make_reply("Hello.")])
@@ -71,7 +85,7 @@ def test_a_fork_is_saved_under_its_own_name(qtbot, chats):
     assert not list(chat.saved_chats.FOLDER.glob("*/turns.json"))
     with qtbot.waitSignal(session.open) as opened:
         assert session.run_command("fork", "")
-    fork = chats.load_chat(Path(opened.args[0].toLocalFile()))
+    fork = chats.load(Path(opened.args[0].toLocalFile()))
     assert fork.name.endswith(" (Fork)")
     assert [(turn.message, turn.reply) for turn in fork.turns] == [("Hi", "Hello.")]
     assert len(list(chat.saved_chats.FOLDER.glob("*/turns.json"))) == 1
@@ -209,7 +223,7 @@ def test_attachments_are_kept_as_files(qtbot, chats, tmp_path):
     # Rewinding the only message leaves the chat saved without turns, and its file waits for the next message again.
     assert session.run_command("rewind", "")
     assert kept.exists() and [chip["name"] for chip in session.attachments.chips] == ["note.txt"]
-    assert chats.load_chat(Path(session.target.toLocalFile())).turns == []
+    assert chats.load(Path(session.target.toLocalFile())).turns == []
     send(qtbot, session, "Read it again")
     assert "Remember this." in str(accounts.picked_backend.asked[-1])
     session.close()
@@ -331,7 +345,7 @@ def test_kokoro_reads_until_another_is_picked(qtbot, tmp_path):
     assert speaker.summary == "Kokoro · Heart"
     speaker.pick_voice("bm_george")
     assert speaker.summary == "Kokoro · George"
-    settings.set("speech.voices.kokoro", "gone")
+    settings.set("ai.speech.voices.kokoro", "gone")
     assert speaker.summary == "Kokoro · Heart"
     # Only the picked model's voices are listed.
     assert len(speaker.voices) == 20

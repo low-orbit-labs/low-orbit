@@ -1,31 +1,14 @@
 from PySide6.QtCore import QObject
 from ai.backends.exchange import AIError, ModelRequest
 
-import dataclasses
-
 import PySide6.QtCore
 
 import ai.backends.router
 
 
-# What a tab picked for itself, in place of its base's. Each is None until it's picked.
-@dataclasses.dataclass(frozen=True)
-class PickedModel:
-    provider: str | None = None
-    model: str | None = None
-    effort: str | None = None
-
-    # What a saved file's data holds of them, without whatever isn't as expected.
-    @classmethod
-    def parse(cls, data) -> PickedModel:
-        data = data if isinstance(data, dict) else {}
-        names = [field.name for field in dataclasses.fields(cls)]
-        picked = cls(**{name: data[name] for name in names if isinstance(data.get(name), str)})
-        return picked
-
-
-# A model picked from the providers that are set up, and its effort. An app's default is kept in the settings under
-# key. A tab's picked backend follows its base until a model is picked in the tab.
+# A model picked from the providers that are set up, and its effort, kept in the settings under key. An app's default
+# is in the app's own table, like [chat.ai]. A tab's picked backend has its base's key, and its settings are the tab's
+# own over the app's, so it follows its base until a model is picked in the tab.
 class PickedBackend(QObject):
     changed = PySide6.QtCore.Signal()
 
@@ -40,13 +23,10 @@ class PickedBackend(QObject):
     ):
         super().__init__(parent)
         self._accounts = accounts
-        self._key = key
+        self._key = base._key if base is not None else key
         self._fallback = base._fallback if base is not None else fallback
-        self._base = base
-        # The settings a tab's default is read from, in place of the app's.
-        self._settings = settings
-        # What was picked in the tab, if it has a base.
-        self._picked = PickedModel()
+        self._settings = settings if settings is not None else accounts.settings
+        self._own = base is None
         accounts.changed.connect(self.changed)
         if base is not None:
             base.changed.connect(self.changed)
@@ -88,11 +68,6 @@ class PickedBackend(QObject):
     @PySide6.QtCore.Slot(str)
     def set_effort(self, effort: str):
         self.write(effort=effort)
-
-    # What was picked in the tab, for a chat to save and restore.
-    @property
-    def picked(self) -> PickedModel:
-        return self._picked
 
     @property
     def effort_used(self) -> str:
@@ -140,17 +115,10 @@ class PickedBackend(QObject):
         self.pick(found[0][0], found[0][1])
         return True
 
-    def restore(self, picked: PickedModel):
-        self._picked = picked
-        self.changed.emit()
-
     # Sets provider, model or effort. None clears one, so it falls back to the default.
     def write(self, **values: str | None):
-        if self._base is not None:
-            self._picked = dataclasses.replace(self._picked, **values)
-        else:
-            for name, value in values.items():
-                self._accounts.settings.set(f"{self._key}.{name}", value, own=True)
+        for name, value in values.items():
+            self._settings.set(f"{self._key}.{name}", value, own=self._own)
         self.changed.emit()
 
     def prepare_request(self, thinking: bool = True) -> ModelRequest:
@@ -168,7 +136,5 @@ class PickedBackend(QObject):
         source = ai.backends.router.SOURCES[provider]
         return ModelRequest(provider, source, client, self.model, effort, info)
 
-    def _read(self, name: str, settings=None):
-        if self._base is not None:
-            return getattr(self._picked, name) or self._base._read(name, self._settings)
-        return (settings or self._accounts.settings).get(f"{self._key}.{name}")
+    def _read(self, name: str):
+        return self._settings.get(f"{self._key}.{name}")

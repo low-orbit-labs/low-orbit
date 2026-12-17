@@ -64,6 +64,7 @@ def find_file_colors(name: str, text: str) -> Iterable[tuple[int, int, str]]:
 
 
 def _find_lexer_runs(lexer: Lexer, code: str) -> Iterator[tuple[int, int, str]]:
+
     def find_color(kind) -> str | None:
         while kind is not None and kind not in COLORS:
             kind = kind.parent

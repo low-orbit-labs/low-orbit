@@ -111,7 +111,7 @@ ListView {
         verticalAlignment: Text.AlignVCenter
         text: modelData.text
         textFormat: Text.PlainText
-        elide: isItem ? Text.ElideMiddle : Text.ElideNone
+        elide: isItem ? Text.ElideRight : Text.ElideNone
         wrapMode: isItem ? Text.NoWrap : Text.Wrap
         font.bold: modelData.kind === "heading" || modelData.current
         color: modelData.current ? Theme.accent2 : isItem ? Theme.text : Theme[modelData.style] ?? Theme.muted

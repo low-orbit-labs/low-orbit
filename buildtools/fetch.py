@@ -97,6 +97,7 @@ FILES = {
 # Downloads the groups' files that are missing from source or don't match their hash, and returns where each file is,
 # keyed as in FILES.
 def fetch(groups: list[str]) -> dict[str, Path]:
+
     def hash_file(path: Path) -> str:
         with path.open("rb") as file:
             return hashlib.file_digest(file, "sha256").hexdigest()

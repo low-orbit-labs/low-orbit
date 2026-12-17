@@ -224,6 +224,7 @@ class ConversationView(QObject):
 
     # Shows the files of the user's messages again, as after one was deleted.
     def show_attachments(self):
+
         def show(row: int, files: list[Attachment]):
             chips = ai.attachments.make_chips(files)
             if self.blocks.get(row, "attachments") != chips:

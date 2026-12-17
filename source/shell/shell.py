@@ -103,6 +103,7 @@ class Shell(QObject):
         self._notifier.activated.connect(self._on_notifier_activated)
 
     def _on_notifier_activated(self):
+
         def pass_on(chunk: bytes):
             if self._running and chunk:
                 self.output.emit(chunk)

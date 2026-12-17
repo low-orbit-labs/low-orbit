@@ -47,8 +47,8 @@ class Fonts(QObject):
         self._settings = settings
         for path in sorted((Path(__file__).parent / "fonts").glob("*.ttf")):
             QFontDatabase.addApplicationFont(str(path))
-        self._font = load_font(settings.get("font"), settings.get("font_size"))
-        self._prose = load_font(settings.get("prose_font"), settings.get("font_size"), PROSE)
+        self._font = load_font(settings.get("appearance.font"), settings.get("appearance.font_size"))
+        self._prose = load_font(settings.get("appearance.prose_font"), settings.get("appearance.font_size"), PROSE)
 
     @PySide6.QtCore.Property(QFont, notify=changed)
     def font(self) -> QFont:
@@ -77,21 +77,21 @@ class Fonts(QObject):
 
     @PySide6.QtCore.Slot(str)
     def set_family(self, family: str):
-        self._settings.set("font", family)
-        self._font = load_font(family, self._settings.get("font_size"))
+        self._settings.set("appearance.font", family)
+        self._font = load_font(family, self._settings.get("appearance.font_size"))
         self.changed.emit()
 
     @PySide6.QtCore.Slot(str)
     def set_prose_family(self, family: str):
-        self._settings.set("prose_font", family)
-        self._prose = load_font(family, self._settings.get("font_size"), PROSE)
+        self._settings.set("appearance.prose_font", family)
+        self._prose = load_font(family, self._settings.get("appearance.font_size"), PROSE)
         self.changed.emit()
 
     @PySide6.QtCore.Slot(int)
     def set_size(self, size: int):
-        self._settings.set("font_size", size)
-        self._font = load_font(self._settings.get("font"), size)
-        self._prose = load_font(self._settings.get("prose_font"), size, PROSE)
+        self._settings.set("appearance.font_size", size)
+        self._font = load_font(self._settings.get("appearance.font"), size)
+        self._prose = load_font(self._settings.get("appearance.prose_font"), size, PROSE)
         self.changed.emit()
 
 

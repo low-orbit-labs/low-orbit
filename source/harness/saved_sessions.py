@@ -1,18 +1,14 @@
 from pathlib import Path, PurePath
-from PySide6.QtCore import QObject, QUrl
-from ai.picked_backend import PickedModel
+from typing import Self
+from PySide6.QtCore import QUrl
 from gui.markdown import WebSearch
-from gui.saved_dialogues import Attachment, DialogueFiles, SavedDialogues
-from gui.settings import Settings
+from gui.saved_dialogues import Attachment, DialogueTurn, SavedDialogues
 from shell.ssh import SshHost
 
 import dataclasses
 import re
 
-import PySide6.QtCore
-
 import gui.saved_dialogues
-import gui.status
 import harness.pending_changes
 import places
 import shell.ssh
@@ -71,11 +67,6 @@ def get_artifacts(path: Path) -> Path:
     return path.parent / "artifacts"
 
 
-# Where a workspace's agents keep memories for later sessions. The folder is made with the first memory.
-def get_memories(key: str) -> Path:
-    return get_workspace_folder(key) / "memories"
-
-
 # What the agent said, with the web searches it made on the way. A step's kind names its class in the saved file.
 @dataclasses.dataclass
 class TextStep:
@@ -127,14 +118,13 @@ class MessageStep:
 # what later turns send the agent, and its changes are {path: {before, after}}. context is how many tokens its last
 # request filled of the model's context.
 @dataclasses.dataclass
-class Turn:
+class SessionTurn(DialogueTurn):
     note: bool = False
     message: str = ""
     steps: list[TextStep | ToolCallStep | MessageStep] = dataclasses.field(default_factory=list)
     messages: list[dict] = dataclasses.field(default_factory=list)
     error: str | None = None
     duration: str = ""
-    model: str = ""
     num_tokens: int = 0
     truncated: bool = False
     changes: dict[str, dict] = dataclasses.field(default_factory=dict)
@@ -147,39 +137,30 @@ class Turn:
         tool_calls = [step for step in self.steps if isinstance(step, ToolCallStep)]
         return tool_calls
 
-
-# A session as it's saved. Its name is None until it's saved. search_is_allowed is whether the agent can search the web,
-# or None in a session that doesn't say. added is the folders /add-dir added. compaction_summary and summary_cutoff are
-# as ai.compactor.Compactor keeps them.
-@dataclasses.dataclass
-class Session:
-    name: str | None = None
-    picked_model: PickedModel = dataclasses.field(default_factory=PickedModel)
-    picked_assistant: PickedModel = dataclasses.field(default_factory=PickedModel)
-    num_tokens: int = 0
-    search_is_allowed: bool | None = None
-    outside: bool = False
-    unsandboxed: bool = False
-    added: list[str] = dataclasses.field(default_factory=list)
-    compaction_summary: str | None = None
-    summary_cutoff: int = 0
-    turns: list[Turn] = dataclasses.field(default_factory=list)
-
     # The files given with its messages, those sent while the agent worked included.
     @property
     def attachments(self) -> list[Attachment]:
-        attachments = []
-        for turn in self.turns:
-            attachments += [*turn.attached, *turn.included]
-            for step in turn.steps:
-                if isinstance(step, MessageStep):
-                    attachments += [*step.attached, *step.included]
+        attachments = [*self.attached, *self.included]
+        for step in self.steps:
+            if isinstance(step, MessageStep):
+                attachments += [*step.attached, *step.included]
         return attachments
 
-    # The session that its saved files hold. They may have been changed by hand, so a turn, a file or a setting that
-    # isn't as expected is left out.
+    # What the user and the agent said. The harness's notes are left out.
+    @property
+    def searchable_text(self) -> str:
+        said = [
+            step.text
+            for step in self.steps
+            if isinstance(step, TextStep) or (isinstance(step, MessageStep) and step.user)
+        ]
+        texts = said if self.note else [self.message, *said]
+        text = "\n".join(texts)
+        return text
+
     @classmethod
-    def parse(cls, files: DialogueFiles) -> Session:
+    def parse(cls, saved: dict) -> Self:
+
         def parse_steps(items) -> list[TextStep | ToolCallStep | MessageStep]:
             classes = {"text": TextStep, "call": ToolCallStep, "message": MessageStep}
             steps = []
@@ -204,107 +185,21 @@ class Session:
                 steps.append(step)
             return steps
 
-        turns = []
-        for saved in files.turns:
-            if not isinstance(saved, dict):
-                continue
-            known = {field.name: saved[field.name] for field in dataclasses.fields(Turn) if field.name in saved}
-            turn = Turn(**known)
-            turn.attached = gui.saved_dialogues.parse_attachments(turn.attached)
-            turn.included = gui.saved_dialogues.parse_attachments(turn.included)
-            turn.steps = parse_steps(turn.steps)
-            turns.append(turn)
-        ai = files.settings.get("ai")
-        ai = ai if isinstance(ai, dict) else {}
-        search_is_allowed = ai.get("search")
-        added = files.settings.get("added")
-        session = cls(
-            name=files.name,
-            picked_model=PickedModel.parse(ai),
-            picked_assistant=PickedModel.parse(ai.get("assistant")),
-            num_tokens=files.num_tokens,
-            search_is_allowed=search_is_allowed if isinstance(search_is_allowed, bool) else None,
-            outside=files.settings.get("outside") is True,
-            unsandboxed=files.settings.get("unsandboxed") is True,
-            added=[folder for folder in added if isinstance(folder, str)] if isinstance(added, list) else [],
-            compaction_summary=files.compaction_summary,
-            summary_cutoff=files.summary_cutoff,
-            turns=turns,
-        )
-        return session
-
-    # The session as its files hold it. Its settings have only what was picked or turned on.
-    def dump(self) -> DialogueFiles:
-        ai = dataclasses.asdict(self.picked_model) | {
-            "search": self.search_is_allowed,
-            "assistant": dataclasses.asdict(self.picked_assistant),
-        }
-        settings = {
-            "outside": self.outside or None,
-            "unsandboxed": self.unsandboxed or None,
-            "added": self.added or None,
-            "ai": ai,
-        }
-        files = DialogueFiles(
-            name=self.name,
-            turns=[dataclasses.asdict(turn) for turn in self.turns],
-            settings=settings,
-            compaction_summary=self.compaction_summary,
-            summary_cutoff=self.summary_cutoff,
-            num_tokens=self.num_tokens,
-        )
-        return files
+        known = {field.name: saved[field.name] for field in dataclasses.fields(cls) if field.name in saved}
+        turn = cls(**known)
+        turn.attached = gui.saved_dialogues.parse_attachments(turn.attached)
+        turn.included = gui.saved_dialogues.parse_attachments(turn.included)
+        turn.steps = parse_steps(turn.steps)
+        return turn
 
 
-# The sessions saved in one workspace, each in a folder of its own. The first one saved writes the workspace's key in
-# its folder, so another workspace whose path gives the folder the same name gets a folder of its own.
-class SavedSessions(SavedDialogues):
-    # Repeats changed for rows, because a property can't be notified by a signal inherited from the base class.
-    rows_changed = PySide6.QtCore.Signal()
-
-    def __init__(self, workspace: str, settings: Settings, parent: QObject | None = None):
-        self._workspace = workspace
-        super().__init__(get_workspace_folder(workspace) / "sessions", settings, parent)
-        self.changed.connect(self.rows_changed)
-
-    # The sessions as rows for a list, like the start screen's. The last row deletes all but the pinned.
-    @PySide6.QtCore.Property(list, notify=rows_changed)
-    def rows(self) -> list[dict]:
-        return self.find_sessions("")
-
-    # The sessions whose names have every word of the query, as rows with their targets, the pinned first. current is
-    # the target of the tab's own session, whose row is marked. With no query, a last row deletes all but the pinned.
-    @PySide6.QtCore.Slot(str, result=list)
-    def find_sessions(self, query: str = "", current: str = "") -> list[dict]:
-        words = query.casefold().split()
-        rows = []
-        for path in self.paths:
-            if not all(word in self.get_name(path).casefold() for word in words):
-                continue
-            target = QUrl.fromLocalFile(str(path)).toString()
-            # Codicons' history.
-            rows.append(self.make_row(path, "", "muted", current=target == current))
-        if not rows:
-            return [gui.status.make_row("note", "No sessions match." if words else "No sessions are saved here yet.")]
-        if not words and not all(self.is_pinned(path) for path in self.paths):
-            some = any(self.is_pinned(path) for path in self.paths)
-            question = "Delete every session here that isn't pinned?" if some else "Delete every session here?"
-            confirm = {"text": question, "button": "Delete all"}
-            # Codicons' trash.
-            row = gui.status.make_row("item", "Delete all", "\uea81", "red", action="delete_all", confirm=confirm)
-            rows.append(row)
-        return rows
-
-    # The session saved at path, or None if it isn't there, can't be read or isn't valid.
-    def load_session(self, path: Path) -> Session | None:
-        data = self.load(path)
-        return Session.parse(data) if data is not None else None
-
-    def save_session(self, path: Path, session: Session, pin: bool = False):
-        self.save(path, session.dump(), pin)
-        file = self.folder.parent / WORKSPACE
-        if not file.exists():
-            file.write_text(self._workspace, encoding="utf-8")
+class SavedSessions(SavedDialogues[SessionTurn]):
+    TURN = SessionTurn
+    ICON = "\uea82"
+    NOT_FOUND = "No sessions match."
+    NONE_SAVED = "No sessions are saved here yet."
+    DELETE_EVERY = "Delete every session here?"
+    DELETE_UNPINNED = "Delete every session here that isn't pinned?"
 
     # A session's folder holds its commands' pending changes, which can have folders that can't be read or written.
     def _remove_folder(self, folder: Path):

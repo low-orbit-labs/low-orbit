@@ -13,13 +13,13 @@ ApplicationWindow {
     // The app's view for when every tab is closed, which asks for a tab with its newTab signal. If the view has a
     // workspace property, it's given the window's workspace, to offer a new tab there.
     required property url start
-    // The app's popups for its status bars, its other popups, like the terminal's for /ssh, and its sections of the AI
-    // and Settings pages. Each is empty if the app has none.
+    // The app's popups for its status bars, its other popups, like the terminal's for /ssh, and its parts of the
+    // Settings page: its General block, its rows in the AI block, like the chat's voice for reading aloud, and its own
+    // blocks. Each is empty if the app has none.
     required property url statusPopups
     required property url popups
+    required property url generalSection
     required property url aiSection
-    // The app's rows below the AI page's default models, like the chat's voice for reading aloud. Empty if it has none.
-    required property url aiModels
     required property url settingsSection
     // What each of the app's new-tab keybindings opens, as {action: target}, like the chat's incognito tab.
     required property var tabTargets
@@ -366,20 +366,12 @@ ApplicationWindow {
                     }
 
                     DelegateChoice {
-                        roleValue: "ai"
-
-                        AIPage {
-                            focus: StackLayout.isCurrentItem
-                            section: window.aiSection
-                            models: window.aiModels
-                        }
-                    }
-
-                    DelegateChoice {
                         roleValue: "settings"
 
                         SettingsPage {
                             focus: StackLayout.isCurrentItem
+                            generalSection: window.generalSection
+                            aiSection: window.aiSection
                             section: window.settingsSection
                         }
                     }

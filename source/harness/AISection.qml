@@ -4,9 +4,9 @@ import QtQuick.Layouts
 import gui
 import harness
 
-// The harness's own settings on the AI page.
-PageSection {
-    title: "Agent"
+// The harness's rows in the Settings page's AI block.
+ColumnLayout {
+    spacing: 12
 
     RowLayout {
         Layout.fillWidth: true

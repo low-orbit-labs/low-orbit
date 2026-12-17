@@ -50,7 +50,7 @@ class Apps(QObject):
     # The shell the settings name, if there's an integration for it. Otherwise zsh, or on Windows Git's bash.
     @PySide6.QtCore.Property(str, notify=changed)
     def shell(self) -> str:
-        program = resolve_program(str(self._settings.get("shell", "")))
+        program = resolve_program(str(self._settings.get("apps.shell", "")))
         return (
             program
             if shell.shell.get_kind(program) in terminal.shells.KINDS
@@ -74,12 +74,12 @@ class Apps(QObject):
     @PySide6.QtCore.Slot(str)
     def set_shell(self, program: str):
         if shell.shell.get_kind(program) in terminal.shells.KINDS:
-            self._settings.set("shell", program)
+            self._settings.set("apps.shell", program)
         self.changed.emit()
 
     @PySide6.QtCore.Property(str, notify=changed)
     def editor(self) -> str:
-        return resolve_program(str(self._settings.get("editor", "")))
+        return resolve_program(str(self._settings.get("apps.editor", "")))
 
     # The options on the Settings page: the editors found installed, plus the one set if it isn't among them.
     @PySide6.QtCore.Property(list, notify=changed)
@@ -94,12 +94,12 @@ class Apps(QObject):
 
     @PySide6.QtCore.Slot(str)
     def set_editor(self, editor: str):
-        self._settings.set("editor", editor or None)
+        self._settings.set("apps.editor", editor or None)
         self.changed.emit()
 
     @PySide6.QtCore.Property(str, notify=changed)
     def harness(self) -> str:
-        harness = str(self._settings.get("harness_app", ""))
+        harness = str(self._settings.get("apps.harness", ""))
         return "" if harness == "low-orbit" else resolve_program(harness)
 
     @PySide6.QtCore.Property(list, notify=changed)
@@ -114,7 +114,7 @@ class Apps(QObject):
 
     @PySide6.QtCore.Slot(str)
     def set_harness(self, harness: str):
-        self._settings.set("harness_app", harness or None)
+        self._settings.set("apps.harness", harness or None)
         self.changed.emit()
 
     # A program picked in a file dialog, as its path.

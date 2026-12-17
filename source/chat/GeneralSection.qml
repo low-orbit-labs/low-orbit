@@ -4,9 +4,9 @@ import QtQuick.Layouts
 import gui
 import chat
 
-// The chat's section of the Settings page.
+// The chat's General block on the Settings page: whether old chats are deleted.
 PageSection {
-    title: "Chats"
+    title: "General"
 
     RowLayout {
         Layout.fillWidth: true
@@ -17,8 +17,8 @@ PageSection {
         }
 
         SettingsSwitch {
-            checked: SavedChats.auto_delete
-            onToggled: SavedChats.set_auto_delete(checked)
+            checked: AutoDelete.enabled
+            onToggled: AutoDelete.set_enabled(checked)
         }
     }
 }

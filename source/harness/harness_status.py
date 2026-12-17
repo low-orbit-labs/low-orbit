@@ -193,7 +193,7 @@ class HarnessStatus(QObject):
 
     @PySide6.QtCore.Slot(str, result=list)
     def find_sessions(self, query: str) -> list[dict]:
-        return self._sessions.find_sessions(query, self._session.target.toString())
+        return self._sessions.find_dialogues(query, self._session.target.toString())
 
     @PySide6.QtCore.Slot()
     def delete_all_sessions(self):
@@ -262,6 +262,7 @@ class HarnessStatus(QObject):
     # Asks git for the status of the session's files. The options keep git from reading a repository the agent could
     # have made, and from running a program that a repository's settings name.
     def _ask_git(self):
+
         def take(output: str | None):
             counts = dict.fromkeys(("=", "!", "+", "?"), 0)
             files = {"Conflicts": [], "Staged": [], "Changes": [], "Untracked": []}

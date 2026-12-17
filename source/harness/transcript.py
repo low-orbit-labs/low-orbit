@@ -1,7 +1,7 @@
 from collections.abc import Callable
 from pathlib import Path
 from gui.saved_dialogues import Attachment
-from harness.saved_sessions import MessageStep, TextStep, ToolCallStep, Turn
+from harness.saved_sessions import MessageStep, SessionTurn, TextStep, ToolCallStep
 
 import re
 
@@ -46,12 +46,12 @@ def make_plain(data: bytes) -> str:
 
 
 # What the agent said last in a turn.
-def get_last_text(turn: Turn) -> str:
+def get_last_text(turn: SessionTurn) -> str:
     return next((step.text for step in reversed(turn.steps) if isinstance(step, TextStep) and step.text), "")
 
 
 # Counts a file as changed in the turn: what it held before its first change there, and what it holds now.
-def record_change(turn: Turn, path: str, before: str | dict | None, after: str | dict | None):
+def record_change(turn: SessionTurn, path: str, before: str | dict | None, after: str | dict | None):
     turn.changes.setdefault(path, {"before": before})["after"] = after
 
 
@@ -151,8 +151,9 @@ def build_details(step: ToolCallStep, printed: bytes | None = None, preview: str
 
 # Turns as text for the assistant to summarize: for each turn, one part for what was asked and one for the agent's work.
 # read_files gives attachments as files with their data, each {name, mime_type, data}.
-def summarize_turns(turns: list[Turn], read_files: Callable[[list[Attachment]], list[dict]]) -> list[str]:
-    def summarize_work(turn: Turn) -> str:
+def summarize_turns(turns: list[SessionTurn], read_files: Callable[[list[Attachment]], list[dict]]) -> list[str]:
+
+    def summarize_work(turn: SessionTurn) -> str:
         parts = []
         for step in turn.steps:
             if isinstance(step, TextStep):

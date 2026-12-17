@@ -223,7 +223,9 @@ class CommandCompleter(QObject):
         self._send_request()
 
     def _take(self, data: bytes):
+
         def handle(answer: str):
+
             def parse_options(matches: list[str]) -> list[dict]:
                 options = {}
                 for match in matches:

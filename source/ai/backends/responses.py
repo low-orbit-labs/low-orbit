@@ -12,6 +12,7 @@ import ai.markdown
 # Asks one of OpenAI's or xAI's models through the Responses API, and fills reply with the answer. These models link
 # their sources in the text itself.
 def ask(request: ModelRequest, reply: ModelReply):
+
     def build_content(message: dict) -> str | list[dict]:
         text, files = ai.backends.exchange.split(message)
         parts = []

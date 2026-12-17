@@ -11,6 +11,7 @@ import ai.backends.exchange
 # Asks a custom server's model, like LM Studio's, and fills reply with the answer. Such servers mostly have only Chat
 # Completions, which can't search.
 def ask(request: ModelRequest, reply: ModelReply):
+
     def build_content(message: dict) -> str | list[dict]:
         text, files = ai.backends.exchange.split(message)
         parts = []

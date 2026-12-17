@@ -17,6 +17,7 @@ import gui.fonts
 # Yields the (start, end) of each match of the query, ignoring case. Positions are in UTF-16 units, as Qt counts them,
 # so a character past the first 65,536, like some Nerd Font icons, counts as two.
 def find_spans(query: str, text: str) -> Iterator[tuple[int, int]]:
+
     def count_units(part: str) -> int:
         return len(part.encode("utf-16-le")) // 2
 
@@ -104,6 +105,7 @@ class Search(QObject):
             self.moved.emit()
 
     def _find_matches(self, moved: bool):
+
         def make_plain(row: int, field: str, text: str) -> str:
             if field != "output":
                 return text

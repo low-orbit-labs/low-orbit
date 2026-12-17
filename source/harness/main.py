@@ -2,6 +2,7 @@ from argparse import ArgumentParser
 from pathlib import Path
 from PySide6.QtCore import QObject, QTimer, QUrl
 from gui.app import App
+from gui.auto_delete_setting import AutoDeleteSetting
 from gui.meta_commands import MetaCommandError
 from harness.diffs import DiffApps
 from harness.harness_tab import HarnessDefaults, HarnessTab
@@ -45,7 +46,7 @@ def main() -> int:
         nargs="?",
         const="",
         metavar="WORDS",
-        help="open the session saved in the directory with these words in its name, or pick one, as /resume does",
+        help="open the session saved in the directory that has these words, or pick one, as /resume does",
     )
     parser.add_argument(
         "-m",
@@ -56,7 +57,7 @@ def main() -> int:
     parser.add_argument(
         "--mode",
         choices=list(harness.harness_tab.MODES),
-        help="how much the agent may do without asking (default: the AI page's)",
+        help="how much the agent may do without asking (default: the settings file's)",
     )
     parser.add_argument(
         "--add-dir",
@@ -110,7 +111,7 @@ def main() -> int:
     # opens a new one.
     targets = []
     if workspace is not None:
-        saved = recent_workspaces.get_sessions(workspace)
+        saved = recent_workspaces.get_workspace(workspace).sessions
         kept = harness.recent_workspaces.find_reopened(workspace)
         targets = [target for target in kept if saved.load(Path(target.toLocalFile())) is not None] or [folder]
     # A continued or resumed session opens alone, and so does a new one for a prompt. --resume with no words, or with
@@ -119,11 +120,14 @@ def main() -> int:
     picking = None
     if given.last or given.resume:
         where = harness.saved_sessions.describe_folder(workspace)
-        rows = recent_workspaces.get_sessions(workspace).find_sessions(given.resume or "")
-        found = [QUrl(row["target"]) for row in rows if row.get("target")]
+        sessions = recent_workspaces.get_workspace(workspace).sessions
+        rows = [row for row in sessions.find_dialogues(given.resume or "") if row.get("target")]
+        # A session named with exactly the words is the one, even if others have them.
+        named = [row for row in rows if row["text"].casefold() == (given.resume or "").casefold()]
+        found = [QUrl(row["target"]) for row in named or rows]
         if not found:
             parser.error(
-                f"no session saved in {where} has {given.resume!r} in its name"
+                f"no session saved in {where} matches {given.resume!r}"
                 if given.resume
                 else f"no session is saved in {where} yet"
             )
@@ -142,6 +146,8 @@ def main() -> int:
     elif picking is not None or given.prompt is not None:
         targets = [folder]
     PySide6.QtQml.qmlRegisterSingletonInstance(RecentWorkspaces, "harness", 1, 0, "RecentWorkspaces", recent_workspaces)
+    auto_delete = AutoDeleteSetting(app.settings)
+    PySide6.QtQml.qmlRegisterSingletonInstance(AutoDeleteSetting, "harness", 1, 0, "AutoDelete", auto_delete)
     defaults = HarnessDefaults(app.settings)
     PySide6.QtQml.qmlRegisterSingletonInstance(HarnessDefaults, "harness", 1, 0, "Harness", defaults)
     hosts = Hosts()

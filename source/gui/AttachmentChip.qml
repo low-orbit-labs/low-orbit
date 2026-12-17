@@ -31,7 +31,7 @@ Rectangle {
             width: Math.min(implicitWidth, 240)
             text: chip.name
             textFormat: Text.PlainText
-            elide: Text.ElideMiddle
+            elide: Text.ElideRight
             color: Theme.text
         }
 

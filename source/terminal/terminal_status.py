@@ -51,6 +51,7 @@ class TerminalStatus(QObject):
     # relative to the shell's folder, quoted for a command.
     @PySide6.QtCore.Property(list, notify=entries_changed)
     def entries(self) -> list[dict]:
+
         def make_item(
             name: str,
             path: Path,
@@ -127,6 +128,7 @@ class TerminalStatus(QObject):
     # The rows for a toolchain's popup: the program that gave its version, like python, and its target if it's a link.
     @PySide6.QtCore.Slot(str, result=list)
     def describe_program(self, name: str) -> list[dict]:
+
         def make_item(path: str, icon: str, style: str) -> dict:
             return gui.status.make_row("item", path, icon, style, insert=shlex.quote(path))
 
@@ -169,10 +171,12 @@ class TerminalStatus(QObject):
 
     @PySide6.QtCore.Slot()
     def refresh(self):
+
         def find_repository(folder: Path) -> Path | None:
             return next((place for place in (folder, *folder.parents) if (place / ".git").exists()), None)
 
         def ask_git():
+
             def read_git_state(root: Path) -> str:
                 states = (
                     ("rebase-merge", "REBASING"),
@@ -247,6 +251,7 @@ class TerminalStatus(QObject):
             _run(command, self._folder, finish, self)
 
         def ask_version(name: str, entry: dict, where: Path, command: list[str] | None):
+
             def parse_version(output: str | None, pattern: str | None) -> str:
                 if output is None:
                     return ""
@@ -294,6 +299,7 @@ class TerminalStatus(QObject):
         self.refresh()
 
     def _publish(self):
+
         def format_directory(folder: Path, root: Path | None, home: Path) -> str:
             if root is not None:
                 parts = (root.name, *folder.relative_to(root).parts)

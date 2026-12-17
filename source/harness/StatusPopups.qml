@@ -17,7 +17,7 @@ Item {
     }
 
     // The sessions saved in the tab's folder, with the tab's own in bold. Picking one opens it in a new tab, or goes
-    // to its tab if it's open. Typing finds sessions by their names, and Enter opens the first found.
+    // to its tab if it's open. Typing finds sessions by what's in them, and Enter opens the first found.
     StatusPopup {
         id: sessionList
         searchable: true

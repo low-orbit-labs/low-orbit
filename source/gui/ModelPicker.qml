@@ -40,7 +40,7 @@ StatusPopup {
         Layout.fillWidth: true
         visible: picker.rows.length === 0
         padding: 8
-        text: "No provider is set up yet. Set one up under AI."
+        text: "No provider is set up yet. Set one up in Settings."
         wrapMode: Text.Wrap
         color: Theme.accent
 
@@ -51,7 +51,7 @@ StatusPopup {
         TapHandler {
             onTapped: {
                 picker.close();
-                picker.openPage("ai");
+                picker.openPage("settings");
             }
         }
     }

@@ -5,7 +5,7 @@ from ai.llm import LLM
 from ai.picked_backend import PickedBackend
 from gui.response_blocks import ResponseBlocks
 from gui.saved_dialogues import Attachment
-from harness.saved_sessions import Turn
+from harness.saved_sessions import SessionTurn
 
 import harness.transcript
 
@@ -28,7 +28,7 @@ class MessageQueue(QObject):
         self,
         blocks: ResponseBlocks,
         picked_backend: PickedBackend,
-        working: Callable[[], Turn | None],
+        working: Callable[[], SessionTurn | None],
         parent: QObject | None = None,
     ):
         super().__init__(parent)

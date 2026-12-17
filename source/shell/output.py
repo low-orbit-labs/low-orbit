@@ -62,6 +62,7 @@ class Output(Screen):
         self.cursor.attrs = self.default_char
 
     def feed(self, data: bytes):
+
         def follow(link: bytes):
             # ls --hyperlink names this machine in a file's link, and the link opens here only without the name.
             url = urllib.parse.urlsplit(link.decode(errors="replace"))
@@ -137,6 +138,7 @@ class Output(Screen):
             super().set_margins(top, bottom)
 
     def _render_line(self, line: dict, cursor: int | None = None) -> str:
+
         def get_style(cell: Cell) -> tuple:
             return (
                 cell.fg,
@@ -150,6 +152,7 @@ class Output(Screen):
             )
 
         def make_span(style: tuple, text: str) -> str:
+
             def get_color(name: str) -> str:
                 # Colors past the sixteen named ones come as hex codes without the #.
                 return self._colors.get(name, "#" + name)
