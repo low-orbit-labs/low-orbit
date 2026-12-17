@@ -112,6 +112,7 @@ ApplicationWindow {
         disabled.buttonText: Theme.muted
         disabled.text: Theme.muted
         disabled.windowText: Theme.muted
+        placeholderText: Theme.muted
         toolTipBase: Theme.surface
         toolTipText: Theme.text
     }
