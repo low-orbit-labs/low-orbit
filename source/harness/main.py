@@ -58,7 +58,7 @@ def main() -> int:
         )
         parser.add_argument(
             "--mode",
-            choices=list(harness.tab.MODES),
+            choices=list(harness.tab.PERMISSION_MODES),
             help="how much the agent may do without asking (default: the settings file's)",
         )
         parser.add_argument(
@@ -158,7 +158,7 @@ def main() -> int:
                 workspace = harness.workspace.read_workspace(local)
         if workspace is None:
             return None
-        shared = (app.settings, app.theme, app.fonts, app.accounts, parent)
+        host = None
         if (remote := shell.ssh.parse_target(workspace)) is not None:
             host = SshHost(remote[0])
             try:
@@ -166,11 +166,22 @@ def main() -> int:
             except OSError as error:
                 print(f"lo-harness: {error}", file=sys.stderr)
                 return None
-            return HarnessTab(recent_workspaces, folder, path, *shared, host=host)
-        folder = Path(workspace)
-        if not folder.is_dir() or harness.sandbox.find_workspace_problem(folder):
-            return None
-        return HarnessTab(recent_workspaces, folder, path, *shared)
+        else:
+            folder = Path(workspace)
+            if not folder.is_dir() or harness.sandbox.find_workspace_problem(folder):
+                return None
+        session = HarnessTab(
+            recent_workspaces=recent_workspaces,
+            workspace=folder,
+            path=path,
+            settings=app.settings,
+            theme=app.theme,
+            fonts=app.fonts,
+            accounts=app.accounts,
+            parent=parent,
+            host=host,
+        )
+        return session
 
     # Only the tabs the harness starts with take the command line's options.
     def open_session(target: QUrl, parent: QObject) -> HarnessTab | None:
@@ -181,14 +192,14 @@ def main() -> int:
         if given.mode is not None:
             session.set_permissions(given.mode)
         if given.search and not session.search_is_allowed:
-            session.run_command("search", "")
+            session.run_metacommand("search", "")
         # Without bubblewrap, its commands run outside a sandbox already.
         if given.no_sandbox and not session.unsandboxed:
             with contextlib.suppress(MetaCommandError):
-                session.run_command("sandbox", "")
+                session.run_metacommand("sandbox", "")
         for added in given.add_dir:
             try:
-                session.run_command("add-dir", str(added.resolve()))
+                session.run_metacommand("add-dir", str(added.resolve()))
             except MetaCommandError as error:
                 print(f"lo-harness: {error}", file=sys.stderr)
         waiting = False
@@ -211,9 +222,9 @@ def main() -> int:
             if given.prompt is not None and picked:
                 session.submit(given.prompt)
             elif given.prompt is not None:
-                session.fill.emit(given.prompt)
+                session.fill_requested.emit(given.prompt)
             if picking is not None:
-                session.popup.emit("sessions", picking)
+                session.popup_requested.emit("sessions", picking)
 
         QTimer.singleShot(0, begin)
         return session
@@ -221,8 +232,24 @@ def main() -> int:
     parser = make_parser()
     given = parser.parse_args()
     workspace, folder = find_workspace()
+
     app = App("Low-Orbit Harness", "harness", Path(__file__).parent, assistant=True)
+
     recent_workspaces = RecentWorkspaces(app.settings)
+    PySide6.QtQml.qmlRegisterSingletonInstance(RecentWorkspaces, "harness", 1, 0, "RecentWorkspaces", recent_workspaces)  # ty: ignore
+
+    auto_delete = AutoDeleteSetting(app.settings)
+    PySide6.QtQml.qmlRegisterSingletonInstance(AutoDeleteSetting, "harness", 1, 0, "AutoDelete", auto_delete)  # ty: ignore
+
+    defaults = HarnessDefaults(app.settings)
+    PySide6.QtQml.qmlRegisterSingletonInstance(HarnessDefaults, "harness", 1, 0, "Harness", defaults)  # ty: ignore
+
+    hosts = Hosts()
+    PySide6.QtQml.qmlRegisterSingletonInstance(Hosts, "harness", 1, 0, "Hosts", hosts)  # ty: ignore
+
+    diff_apps = DiffApps(app.settings)
+    PySide6.QtQml.qmlRegisterSingletonInstance(DiffApps, "harness", 1, 0, "DiffApps", diff_apps)  # ty: ignore
+
     # A folder reopens the saved sessions its tabs had when the harness last quit, if they can still be read, or else
     # opens a new one.
     targets = []
@@ -239,30 +266,24 @@ def main() -> int:
         targets = [resumed]
     elif picking is not None or given.prompt is not None:
         targets = [folder]
-    PySide6.QtQml.qmlRegisterSingletonInstance(RecentWorkspaces, "harness", 1, 0, "RecentWorkspaces", recent_workspaces)
-    auto_delete = AutoDeleteSetting(app.settings)
-    PySide6.QtQml.qmlRegisterSingletonInstance(AutoDeleteSetting, "harness", 1, 0, "AutoDelete", auto_delete)
-    defaults = HarnessDefaults(app.settings)
-    PySide6.QtQml.qmlRegisterSingletonInstance(HarnessDefaults, "harness", 1, 0, "Harness", defaults)
-    hosts = Hosts()
-    PySide6.QtQml.qmlRegisterSingletonInstance(Hosts, "harness", 1, 0, "Hosts", hosts)
-    diff_apps = DiffApps(app.settings)
-    PySide6.QtQml.qmlRegisterSingletonInstance(DiffApps, "harness", 1, 0, "DiffApps", diff_apps)
     starting = {target.toString() for target in targets}
-    code = app.run(
+
+    exit_code = app.run(
         open_session,
-        harness.tab.COMMANDS,
+        harness.tab.METACOMMANDS,
         targets=targets,
         popup_keys={"toggle_sessions": ("Toggle sessions", "Ctrl+O", "sessions")},
         session_keys={"send_now": ("Send now", "Ctrl+Return", "send_waiting")},
     )
+
     # Remembers the saved sessions open in tabs, by folder, to reopen next time. Subagents' transcripts aren't kept.
     tabs = {}
     for session in app.tabs.sessions:
         if isinstance(session, HarnessTab) and session.target.isLocalFile():
             tabs.setdefault(session.key, []).append(session.target.toLocalFile())
     recent_workspaces.keep_tabs(tabs)
-    return code
+
+    return exit_code
 
 
 if __name__ == "__main__":

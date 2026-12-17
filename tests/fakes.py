@@ -70,7 +70,7 @@ class PickedBackend(QObject):
 
     def ask(self, request, reply):
         instructions, messages = request.instructions, request.messages
-        if instructions == harness.tool_calls.CHECKING:
+        if instructions == harness.tool_calls.CHECKING_INSTRUCTIONS:
             self.checked.append(messages)
             answer = self.checks.pop(0) if self.checks else {"content": "allow", "calls": [], "native": None}
             reply.take(answer["content"])
@@ -91,7 +91,7 @@ class Scripted:
 
 
 ai.backends.router.BACKENDS["scripted"] = Scripted
-ai.backends.router.SOURCES["scripted"] = "the script"
+ai.backends.router.PROVIDER_COMPANIES["scripted"] = "the script"
 
 
 class BackendAccounts(QObject):

@@ -12,8 +12,8 @@ import places
 import shell.ssh
 
 # Holds a folder for each workspace, named for its path.
-FOLDER = places.DATA / "harness"
-WORKSPACE = "workspace.txt"
+WORKSPACES_FOLDER = places.DATA / "harness"
+WORKSPACE_FILE = "workspace.txt"
 
 
 def describe_folder(folder: PurePath | str) -> str:
@@ -39,13 +39,13 @@ def get_key(target: QUrl) -> str:
 
 # The workspace of the session saved at path, as its workspace's folder has it, or None if it's not in one.
 def read_workspace(path: Path) -> str | None:
-    return gui.dialogues.read_text(path.parent.parent.parent / WORKSPACE)
+    return gui.dialogues.read_text(path.parent.parent.parent / WORKSPACE_FILE)
 
 
 # A folder the harness works in, on this machine or another, as the app keeps it: by its key, in a folder of its own in
-# FOLDER that holds its saved sessions, with a folder per session for its scratchpad and layers, its agents' memories
-# and a settings.toml over the shared settings. Making one claims that folder for it, with its key in WORKSPACE, so
-# another workspace whose path gives the folder the same name gets one of its own.
+# WORKSPACES_FOLDER that holds its saved sessions, with a folder per session for its scratchpad and layers, its agents'
+# memories and a settings.toml over the shared settings. Making one claims that folder for it, with its key in
+# WORKSPACE_FILE, so another workspace whose path gives the folder the same name gets one of its own.
 class Workspace:
     def __init__(self, key: str, settings: Settings, parent: QObject | None = None):
 
@@ -54,16 +54,16 @@ class Workspace:
         def find_folder() -> Path:
             described = describe_folder(key) if shell.ssh.parse_target(key) is not None else key
             name = re.sub(r"[^\w.@]+", "-", described).strip("-") or "root"
-            folder, number = FOLDER / name, 1
-            while (owner := gui.dialogues.read_text(folder / WORKSPACE)) is not None and owner != key:
+            folder, number = WORKSPACES_FOLDER / name, 1
+            while (owner := gui.dialogues.read_text(folder / WORKSPACE_FILE)) is not None and owner != key:
                 number += 1
-                folder = FOLDER / f"{name}-{number}"
+                folder = WORKSPACES_FOLDER / f"{name}-{number}"
             return folder
 
         self.key: Final = key
         self.folder: Final = find_folder()
         self.folder.mkdir(parents=True, exist_ok=True)
-        key_file = self.folder / WORKSPACE
+        key_file = self.folder / WORKSPACE_FILE
         if not key_file.exists():
             key_file.write_text(key, encoding="utf-8")
         self.sessions: Final = SavedSessions(self.folder / "sessions", settings, parent)

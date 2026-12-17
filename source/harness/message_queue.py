@@ -11,13 +11,13 @@ import harness.transcript
 
 # The assistant's instructions for judging whether a message sent while the agent works is given to the agent at once
 # or waits for the work to end.
-JUDGING = (
+JUDGING_INSTRUCTIONS = (
     "An agent is working on a request, and the user sent another message while it works. Reply with only now if the "
     "message is about the work in progress, like a correction, a change of plan, more detail or a question about it, "
     "so the agent should see it right away; or with only wait if it's a separate request, for once the agent is done."
 )
 # The button on a waiting message that gives it to the agent at once. Its icon is Codicons' send.
-SEND_NOW = {"name": "send", "icon": "\uec0f", "tip": "Send now", "shown": True}
+SEND_NOW_BUTTON = {"name": "send", "icon": "\uec0f", "tip": "Send now", "shown": True}
 
 
 # The messages the user sent while the agent works, which wait, each {text, attached, included, send}. send is whether
@@ -36,9 +36,9 @@ class MessageQueue(QObject):
         self._working = working
         self.items = []
         # Judges the messages one at a time. _judging is the one being judged. A message it can't judge waits.
-        self.judge: Final = LLM(picked_backend, JUDGING, self)
+        self.judge: Final = LLM(picked_backend, JUDGING_INSTRUCTIONS, self)
         self.judge.answered.connect(lambda answer: self._take_judgment(answer.strip().lower().startswith("now")))
-        self.judge.failed.connect(lambda error: self._take_judgment(False))
+        self.judge.answering_failed.connect(lambda error: self._take_judgment(False))
         self._judging = None
 
     # The row of the first waiting message. Every other block comes before it.
@@ -55,14 +55,14 @@ class MessageQueue(QObject):
         entry: dict,
     ):
         self.items.append({"text": text, "attached": attached, "included": included, "send": None})
-        actions = [SEND_NOW] if self._working() is not None else []
+        actions = [SEND_NOW_BUTTON] if self._working() is not None else []
         self._blocks.append(entry | {"command_actions": actions})
         self._judge_next()
 
     # The agent started on a turn, so the waiting messages can now be given to it.
     def offer(self):
         for position in range(len(self.items)):
-            self._blocks.update(self.start + position, "command_actions", [SEND_NOW])
+            self._blocks.update(self.start + position, "command_actions", [SEND_NOW_BUTTON])
         self._judge_next()
 
     # The message at row is to be sent now, as its button says.

@@ -1,4 +1,4 @@
-from gui.meta_commands import MetaCommandError, MetaCommandInputError
+from gui.meta_commands import MetaCommandError
 from terminal.apps import Apps
 
 import pytest
@@ -16,5 +16,5 @@ def test_opening_an_editor_says_why_it_cant(qtbot, tmp_path, monkeypatch):
     apps = Apps(fakes.Settings({"apps.editor": str(tmp_path / "my-editor")}))
     with pytest.raises(MetaCommandError, match="The meta-command `/editor` couldn't start `my-editor`"):
         apps.open_editor(tmp_path)
-    with pytest.raises(MetaCommandInputError, match="The meta-command `/editor` found no folder at"):
+    with pytest.raises(MetaCommandError, match="The meta-command `/editor` found no folder at"):
         apps.open_editor(tmp_path / "nowhere" / "a.txt")

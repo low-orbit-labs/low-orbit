@@ -57,7 +57,7 @@ def ask(provider, client, messages, tools=TOOLS, model="m"):
     shown = []
     request = ModelRequest(
         provider,
-        ai.backends.router.SOURCES[provider],
+        ai.backends.router.PROVIDER_COMPANIES[provider],
         client,
         model,
         "",

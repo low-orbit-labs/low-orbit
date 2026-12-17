@@ -2,11 +2,12 @@ import QtQuick
 import QtQuick.Controls
 import QtQuick.Layouts
 
-// Says why a meta-command couldn't be done, like /git with no changes. Escape closes it, as its corner says, and so
+// Says why something failed, like a meta-command that couldn't be done or a chat that couldn't be saved. Escape closes it, as its corner says, and so
 // does its × or a click outside.
 CenteredPopup {
     id: popup
     property string reason
+    borderColor: Theme.red
 
     function show(reason) {
         popup.reason = reason;

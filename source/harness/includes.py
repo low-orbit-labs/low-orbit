@@ -23,9 +23,9 @@ INCLUDE = re.compile(r"@\[([^\]\n]*)\]")
 # without.
 TYPING = re.compile(r"(?:^|(?<=\s))@(?:\[([^\]\n]*)|([^\s\[\]]*))$")
 # The most workspace files listed for completing, files listed for an included folder, and matches shown.
-LISTED = 20_000
-FOLDER_FILES = 2_000
-SHOWN = 50
+LISTED_LIMIT = 20_000
+FOLDER_FILES_LIMIT = 2_000
+SHOWN_LIMIT = 50
 
 
 # The files and folders a message includes, as a turn keeps them. keep(name, mime_type, data) keeps each one's data and
@@ -41,7 +41,7 @@ def collect_included(
         try:
             found, size = files.get_kind(path)
             if found == "folder":
-                listed = list(itertools.islice(files.walk(path), FOLDER_FILES))
+                listed = list(itertools.islice(files.walk(path), FOLDER_FILES_LIMIT))
                 mime_type, data = "text/plain", ("\n".join(listed) or "(It has no files.)").encode()
                 path = path.rstrip("/") + "/"
             elif size > ai.attachments.FILE_LIMIT:
@@ -92,7 +92,7 @@ class IncludeHighlighter(MarkdownHighlighter):
 class IncludeCompleter(QObject):
     ghost_changed = PySide6.QtCore.Signal()
     options_changed = PySide6.QtCore.Signal()
-    replace = PySide6.QtCore.Signal(str, int)
+    replace_requested = PySide6.QtCore.Signal(str, int)
 
     def __init__(self, files: WorkspaceFiles, parent: QObject | None = None):
         super().__init__(parent)
@@ -118,14 +118,14 @@ class IncludeCompleter(QObject):
     def on_input_changed(self, text: str, cursor: int):
 
         def list_paths() -> list[str]:
-            files = list(itertools.islice(self._files.walk("."), LISTED))
+            files = list(itertools.islice(self._files.walk("."), LISTED_LIMIT))
             folders = {str(parent) + "/" for path in files for parent in PurePath(path).parents if str(parent) != "."}
             return [*sorted(folders), *files]
 
         def match_paths(typed: str) -> list[str]:
             folded = typed.casefold()
             if not folded:
-                return [path for path in self._paths if path.rstrip("/").count("/") == 0][:SHOWN]
+                return [path for path in self._paths if path.rstrip("/").count("/") == 0][:SHOWN_LIMIT]
 
             def rank(path: str) -> tuple[int, int, str]:
                 lowered = path.casefold()
@@ -134,7 +134,7 @@ class IncludeCompleter(QObject):
                 return order, path.rstrip("/").count("/"), lowered
 
             found = [path for path in self._paths if folded in path.casefold()]
-            return sorted(found, key=rank)[:SHOWN]
+            return sorted(found, key=rank)[:SHOWN_LIMIT]
 
         self._text, self._cursor = text, cursor
         if text != self._dismissed:
@@ -178,7 +178,7 @@ class IncludeCompleter(QObject):
     def _put(self, inserted: str):
         start = self._typing[0]
         text = self._text[:start] + inserted + self._text[self._cursor :]
-        self.replace.emit(text, start + len(inserted))
+        self.replace_requested.emit(text, start + len(inserted))
 
     def _show(self, matches: list[str]):
         if matches != self._matches:

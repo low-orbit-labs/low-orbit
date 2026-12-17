@@ -184,7 +184,7 @@ TextArea {
     Connections {
         target: input.completion ?? null
 
-        function onReplace(text, cursor) {
+        function onReplace_requested(text, cursor) {
             input.text = text;
             input.cursorPosition = cursor;
         }

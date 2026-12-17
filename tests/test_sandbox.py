@@ -29,10 +29,10 @@ def places(tmp_path):
     policy = SandboxPolicy(
         workspace=workspace,
         home=home,
-        system=harness.sandbox.SYSTEM + harness.sandbox.find_resolver(),
+        system=harness.sandbox.SYSTEM_FOLDERS + harness.sandbox.find_resolver(),
         read=[home / ".cargo" / "bin"],
         write=[],
-        hidden=[home / entry for entry in harness.sandbox.HIDDEN],
+        hidden=[home / entry for entry in harness.sandbox.SECRET_PATHS],
         protected=[workspace / entry for entry in harness.sandbox.PROTECTED],
         unset=["LOW_ORBIT_TEST_TOKEN", "DBUS_SESSION_BUS_ADDRESS", "XDG_RUNTIME_DIR"],
         replaced={home / ".cache": tmp_path / "cache"},
@@ -182,7 +182,9 @@ def test_outside_mode_reaches_files_outside_but_not_what_runs_code(places):
         with pytest.raises(ToolError, match="read-only"):
             harness.tools.run_tool(tools, "write_file", {"path": str(places.home / path), "content": "x"})
     with pytest.raises(ToolError, match="read-only"):
-        harness.tools.run_tool(tools, "write_file", {"path": str(harness.sandbox.APP[0] / "made.txt"), "content": "x"})
+        harness.tools.run_tool(
+            tools, "write_file", {"path": str(harness.sandbox.APP_FOLDERS[0] / "made.txt"), "content": "x"}
+        )
     for path in [str(places.home / ".ssh" / "id_ed25519"), "/proc/self/environ"]:
         with pytest.raises(ToolError, match="secrets"):
             harness.tools.run_tool(tools, "read_file", {"path": path})

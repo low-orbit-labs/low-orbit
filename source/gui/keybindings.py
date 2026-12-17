@@ -4,7 +4,7 @@ from gui.settings import Settings
 
 import PySide6.QtCore
 
-ACTIONS = {
+GENERAL_ACTIONS = {
     "new_tab": ("New tab", "Ctrl+T"),
     "close_tab": ("Close tab", "Ctrl+W"),
     "next_tab": ("Next tab", "Ctrl+Tab"),
@@ -24,7 +24,7 @@ ACTIONS = {
 }
 
 # Edits in the input box; see editing.py. Swap characters is Ctrl+T in most editors, but that's new tab here.
-EDITING = {
+EDITING_ACTIONS = {
     "delete_line": ("Delete line", "Ctrl+Shift+K"),
     "delete_to_line_start": ("Delete to line start", "Ctrl+U"),
     "delete_to_line_end": ("Delete to line end", "Ctrl+K"),
@@ -50,8 +50,8 @@ class Keybindings(QObject):
         super().__init__(parent)
         self._settings = settings
         # As the Keybindings page shows them.
-        self._sections = {"General": ACTIONS | actions, "Input box": EDITING, "Meta-commands": commands}
-        self._all = ACTIONS | actions | EDITING | commands
+        self._sections = {"General": GENERAL_ACTIONS | actions, "Input box": EDITING_ACTIONS, "Meta-commands": commands}
+        self._all = GENERAL_ACTIONS | actions | EDITING_ACTIONS | commands
 
     @PySide6.QtCore.Property(dict, notify=changed)
     def keys(self) -> dict[str, str]:
@@ -66,7 +66,7 @@ class Keybindings(QObject):
     @PySide6.QtCore.Property(dict, notify=changed)
     def edits(self) -> dict[str, str]:
         keys = self.keys
-        return {keys[action]: action for action in EDITING if keys[action]}
+        return {keys[action]: action for action in EDITING_ACTIONS if keys[action]}
 
     @PySide6.QtCore.Property(list, notify=changed)
     def sections(self) -> list[dict]:

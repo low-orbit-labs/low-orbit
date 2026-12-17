@@ -13,7 +13,7 @@ import pygments.lexers
 import pygments.token
 import PySide6.QtCore
 
-COLORS = {
+TOKEN_COLORS = {
     pygments.token.Comment: "muted",
     pygments.token.Keyword: "purple",
     pygments.token.Operator.Word: "purple",
@@ -31,16 +31,16 @@ COLORS = {
     pygments.token.Generic.Subheading: "blue",
 }
 # Rainbow CSV: a table's columns cycle through these colors.
-RAINBOW = ("red", "yellow", "green", "cyan", "blue", "purple")
+COLUMN_COLORS = ("red", "yellow", "green", "cyan", "blue", "purple")
 # The separators of the tables colored as rainbow CSV, by language name or file extension.
-TABLES = {"csv": ",", "tsv": "\t"}
+TABLE_SEPARATORS = {"csv": ",", "tsv": "\t"}
 
 
 # Yields the colored runs of code as (start, end, theme color name), in UTF-16 units as Qt counts. A language that
 # Pygments doesn't know, or none, yields nothing.
 def find_colors(language: str, code: str) -> Iterator[tuple[int, int, str]]:
-    if language.lower() in TABLES:
-        runs = _find_table_runs(code, TABLES[language.lower()])
+    if language.lower() in TABLE_SEPARATORS:
+        runs = _find_table_runs(code, TABLE_SEPARATORS[language.lower()])
     else:
         try:
             runs = _find_lexer_runs(pygments.lexers.get_lexer_by_name(language), code)
@@ -55,8 +55,8 @@ def find_colors(language: str, code: str) -> Iterator[tuple[int, int, str]]:
 # language.
 def find_file_colors(name: str, text: str) -> Iterable[tuple[int, int, str]]:
     extension = PurePath(name).suffix[1:].lower()
-    if extension in TABLES:
-        return _find_table_runs(text, TABLES[extension])
+    if extension in TABLE_SEPARATORS:
+        return _find_table_runs(text, TABLE_SEPARATORS[extension])
     try:
         return _find_lexer_runs(pygments.lexers.get_lexer_for_filename(name, text), text)
     except ClassNotFound:
@@ -66,9 +66,9 @@ def find_file_colors(name: str, text: str) -> Iterable[tuple[int, int, str]]:
 def _find_lexer_runs(lexer: Lexer, code: str) -> Iterator[tuple[int, int, str]]:
 
     def find_color(kind) -> str | None:
-        while kind is not None and kind not in COLORS:
+        while kind is not None and kind not in TOKEN_COLORS:
             kind = kind.parent
-        return COLORS.get(kind)
+        return TOKEN_COLORS.get(kind)
 
     position = 0
     # Lexers like diff's only match lines that end in a line break, so one is added, and left uncolored.
@@ -90,10 +90,10 @@ def _find_table_runs(table: str, separator: str) -> Iterator[tuple[int, int, str
             if not quoted:
                 closed = index
         elif not quoted and character in (separator, "\n"):
-            yield start, index, RAINBOW[column % len(RAINBOW)]
+            yield start, index, COLUMN_COLORS[column % len(COLUMN_COLORS)]
             column = 0 if character == "\n" else column + 1
             start = index + 1
-    yield start, len(table), RAINBOW[column % len(RAINBOW)]
+    yield start, len(table), COLUMN_COLORS[column % len(COLUMN_COLORS)]
 
 
 # Colors the code blocks of a document made from Markdown, each by the language it names.

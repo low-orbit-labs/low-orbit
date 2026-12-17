@@ -14,6 +14,8 @@ class Voice(QObject):
     changed = PySide6.QtCore.Signal()
     # What was heard for the session, and whether to send the input then.
     heard = PySide6.QtCore.Signal(QObject, str, bool)
+    # Why listening for the session failed, which its tab shows in a popup.
+    listening_failed = PySide6.QtCore.Signal(QObject, str)
 
     def __init__(self, speech: InputSpeech, parent: QObject | None = None):
         super().__init__(parent)
@@ -58,7 +60,7 @@ class Voice(QObject):
                 self._fail("No microphone was found.")
                 return
             heard = QAudioFormat()
-            heard.setSampleRate(ai.input_speech.RATE)
+            heard.setSampleRate(ai.input_speech.SAMPLE_RATE)
             heard.setChannelCount(1)
             heard.setSampleFormat(QAudioFormat.SampleFormat.Int16)
             if not device.isFormatSupported(heard):
@@ -105,7 +107,7 @@ class Voice(QObject):
         if self._device is not None:
             self._data += self._device.readAll().data()
 
-    # Converts what was recorded to mono floats from -1 to 1 at ai.input_speech.RATE, then has it transcribed.
+    # Converts what was recorded to mono floats from -1 to 1 at ai.input_speech.SAMPLE_RATE, then has it transcribed.
     def _stop(self):
         self._read_audio()
         heard = self._source.format()
@@ -118,11 +120,11 @@ class Voice(QObject):
         data = bytes(self._data[: len(self._data) // frame * frame])
         samples = (numpy.frombuffer(data, kind).astype(numpy.float32) - middle) / scale
         samples = samples.reshape(-1, channels).mean(axis=1)
-        if heard.sampleRate() != ai.input_speech.RATE and len(samples):
-            times = numpy.arange(0, len(samples), heard.sampleRate() / ai.input_speech.RATE)
+        if heard.sampleRate() != ai.input_speech.SAMPLE_RATE and len(samples):
+            times = numpy.arange(0, len(samples), heard.sampleRate() / ai.input_speech.SAMPLE_RATE)
             samples = numpy.interp(times, numpy.arange(len(samples)), samples).astype(numpy.float32)
         # Too short to have said anything, like a toggle on and straight off.
-        if len(samples) < ai.input_speech.RATE * 0.3:
+        if len(samples) < ai.input_speech.SAMPLE_RATE * 0.3:
             self._state = ""
             self.changed.emit()
             if self._send:
@@ -143,13 +145,12 @@ class Voice(QObject):
         self.changed.emit()
         self.heard.emit(self._owner, text, self._send)
 
-    # The microphone button shows why in any app. A session that shows notices, like the chat's, shows it there too.
+    # The microphone button shows why, and so does a popup on the tab it listened for.
     def _fail(self, error: str):
         self._state = ""
         self._problem = error
         self.changed.emit()
-        if hasattr(self._owner, "show_notice"):
-            self._owner.show_notice(error)
+        self.listening_failed.emit(self._owner, error)
 
     def _close_source(self):
         source, self._source, self._device = self._source, None, None

@@ -22,7 +22,7 @@ import harness.workspace
 OUTSIDE_ICON = "\ueb74"
 # Codicons' folder, on the status bar while folders are added, and Codicons' close, on the button that removes one.
 FOLDER_ICON = "\uea83"
-REMOVE_FOLDER = {"name": "remove_folder", "icon": "\uea76", "tip": "Remove"}
+REMOVE_FOLDER_BUTTON = {"name": "remove_folder", "icon": "\uea76", "tip": "Remove"}
 # Octicons' git branch, as on the terminal's git segment, for git's status of the files the session changed.
 GIT_ICON = "\uf418"
 # Codicons' source control, for the row in the git segment's list that does what /git does.
@@ -32,7 +32,7 @@ WARNING_ICON = ""
 
 
 # The harness's status bar: the session's state on the left, and the model on the right.
-class HarnessStatus(QObject):
+class HarnessStatusBar(QObject):
     sessions_changed = PySide6.QtCore.Signal()
     left_changed = PySide6.QtCore.Signal()
     changes_changed = PySide6.QtCore.Signal()
@@ -174,7 +174,7 @@ class HarnessStatus(QObject):
     @PySide6.QtCore.Slot()
     def review_changes(self):
         with contextlib.suppress(MetaCommandError):
-            self._session.run_command("git", "")
+            self._session.run_metacommand("git", "")
 
     @PySide6.QtCore.Property(list, notify=left_changed)
     def sandbox(self) -> list[dict]:
@@ -199,7 +199,7 @@ class HarnessStatus(QObject):
                 FOLDER_ICON,
                 "accent",
                 target=str(folder),
-                buttons=[REMOVE_FOLDER],
+                buttons=[REMOVE_FOLDER_BUTTON],
             )
             for folder in self._session.added
         ]
@@ -283,46 +283,60 @@ class HarnessStatus(QObject):
             self._sessions.act(name, target)
 
     def _show_left(self):
-        segments = [gui.status.make_segment("", "Sessions", "muted", "sessions")]
+        segments = [gui.status.make_segment("\uea82", "Sessions", "muted", "sessions")]
+
         # Codicons' globe while the agent can search the web, muted while the model picked can't.
         if self._session.search_is_allowed:
             style = "blue" if self._session.picked_backend.can_search else "muted"
-            segments.append(gui.status.make_segment("\ueb01", "", style))
+            search_segment = gui.status.make_segment("\ueb01", "", style)
+            segments.append(search_segment)
+
         if self._session.outside:
-            segments.append(gui.status.make_segment(OUTSIDE_ICON, "", "yellow"))
+            outside_segment = gui.status.make_segment(OUTSIDE_ICON, "", "yellow")
+            segments.append(outside_segment)
+
         if self._commands.problem:
-            segments.append(gui.status.make_segment(WARNING_ICON, "Not sandboxed", "red", "sandbox"))
+            sandbox_segment = gui.status.make_segment(WARNING_ICON, "Not sandboxed", "red", "sandbox")
+            segments.append(sandbox_segment)
         elif self._commands.unsandboxed:
-            segments.append(gui.status.make_segment(WARNING_ICON, "", "red", "sandbox"))
+            sandbox_segment = gui.status.make_segment(WARNING_ICON, "", "red", "sandbox")
+            segments.append(sandbox_segment)
+
         # Added folders show as an icon, with a count when there's more than one, since clicking it lists them.
-        if added := self._session.added:
-            segments.append(
-                gui.status.make_segment(FOLDER_ICON, str(len(added)) if len(added) > 1 else "", "accent", "folders")
-            )
+        folder_count = len(self._session.added)
+        if folder_count:
+            count_text = str(folder_count) if folder_count > 1 else ""
+            folder_segment = gui.status.make_segment(FOLDER_ICON, count_text, "accent", "folders")
+            segments.append(folder_segment)
+
         # The same for the files the user gave with messages, with the paperclip.
-        if files := gui.dialogues.make_attachment_rows(self._session.sent_attachments):
-            segments.append(
-                gui.status.make_segment(
-                    gui.dialogues.ATTACHMENTS_ICON,
-                    str(len(files)) if len(files) > 1 else "",
-                    "accent3",
-                    "attachments",
-                )
+        file_count = len({attachment.file_name for attachment in self._session.sent_attachments})
+        if file_count:
+            count_text = str(file_count) if file_count > 1 else ""
+            attachment_segment = gui.status.make_segment(
+                gui.dialogues.ATTACHMENTS_ICON, count_text, "accent3", "attachments"
             )
+            segments.append(attachment_segment)
+
         # The same for running commands.
-        if running := self._commands.running:
-            segments.append(
-                gui.status.make_segment(
-                    harness.tools.TERMINAL_ICON, str(len(running)) if len(running) > 1 else "", "green", "commands"
-                )
-            )
+        command_count = len(self._commands.running)
+        if command_count:
+            count_text = str(command_count) if command_count > 1 else ""
+            command_segment = gui.status.make_segment(harness.tools.TERMINAL_ICON, count_text, "green", "commands")
+            segments.append(command_segment)
+
         # The same for working subagents, in yellow while one waits for the user to allow a call.
-        if working := self._subagents.working:
-            count = str(len(working)) if len(working) > 1 else ""
+        working = self._subagents.working
+        if working:
+            count_text = str(len(working)) if len(working) > 1 else ""
             style = "yellow" if any(subagent.asking for subagent in working) else "cyan"
-            segments.append(gui.status.make_segment(harness.tools.SUBAGENT_ICON, count, style, "subagents"))
+            subagent_segment = gui.status.make_segment(harness.tools.SUBAGENT_ICON, count_text, style, "subagents")
+            segments.append(subagent_segment)
+
         if self._git:
-            segments.append(gui.status.make_segment(GIT_ICON, self._git, "purple", "git"))
+            git_segment = gui.status.make_segment(GIT_ICON, self._git, "purple", "git")
+            segments.append(git_segment)
+
         self._left.show(segments)
         self.left_changed.emit()
         self.running_changed.emit()

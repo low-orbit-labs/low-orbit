@@ -19,7 +19,7 @@ import shell.shell
 BACKEND = harness.bubblewrap
 
 # Folders of generated files, which listing and searching skip.
-SKIPPED = {
+GENERATED_FOLDERS = {
     ".git",
     "node_modules",
     "__pycache__",
@@ -31,10 +31,10 @@ SKIPPED = {
     "target",
 }
 # System folders, read-only in the sandbox. A link among them, like /bin to usr/bin, stays a link.
-SYSTEM = ["/usr", "/bin", "/sbin", "/lib", "/lib32", "/lib64", "/libx32", "/etc", "/opt", "/nix", "/sys"]
+SYSTEM_FOLDERS = ["/usr", "/bin", "/sbin", "/lib", "/lib32", "/lib64", "/libx32", "/etc", "/opt", "/nix", "/sys"]
 # Home folders the sandbox can read, which hold tools, and write, which hold their caches. The settings
 # harness.sandbox.read and harness.sandbox.write replace these lists.
-READ = [
+READABLE_FOLDERS = [
     ".local/bin",
     ".local/share/uv",
     ".local/share/pnpm",
@@ -47,9 +47,9 @@ READ = [
     "go",
     ".sdkman",
 ]
-WRITE = [".cargo/registry", ".npm"]
+WRITABLE_FOLDERS = [".cargo/registry", ".npm"]
 # Secrets in the home folder, hidden from commands and the file tools even when the workspace contains them.
-HIDDEN = [
+SECRET_PATHS = [
     ".ssh",
     ".gnupg",
     ".aws",
@@ -111,10 +111,10 @@ RUNS_CODE = [
     # Holds each workspace's settings, beside its sessions and their scratchpads.
     ".local/share/low-orbit/harness",
 ]
-APP = [Path(__file__).resolve().parents[1], Path(sys.prefix).resolve()]
+APP_FOLDERS = [Path(__file__).resolve().parents[1], Path(sys.prefix).resolve()]
 # The same for Windows. Commands aren't sandboxed there yet, so only the file tools keep to these.
 if sys.platform == "win32":
-    HIDDEN += [
+    SECRET_PATHS += [
         "AppData/Roaming/gcloud",
         "AppData/Roaming/Microsoft/Credentials",
         "AppData/Roaming/Microsoft/Protect",
@@ -130,7 +130,7 @@ if sys.platform == "win32":
         "Documents/WindowsPowerShell",
         "AppData/Roaming/Microsoft/Windows/Start Menu/Programs/Startup",
     ]
-    APP += [places.CONFIG, places.DATA / "harness"]
+    APP_FOLDERS += [places.CONFIG, places.DATA / "harness"]
 # Read-only at any depth in a workspace. The user does the git work, and git's hooks and config run commands later,
 # outside the sandbox.
 PROTECTED = [".git"]
@@ -180,9 +180,9 @@ SECRET_FILES = [
 # Environment variables the sandbox unsets: those named like secrets, and those that lead to the session bus and so to
 # the keyring.
 SECRET_VARIABLES = re.compile(r"KEY|TOKEN|SECRET|PASSW|CREDENTIAL|AUTH", re.IGNORECASE)
-UNSET = ["DBUS_SESSION_BUS_ADDRESS", "XDG_RUNTIME_DIR", "GPG_AGENT_INFO"]
+UNSET_VARIABLES = ["DBUS_SESSION_BUS_ADDRESS", "XDG_RUNTIME_DIR", "GPG_AGENT_INFO"]
 # The sandbox gets its own ~/.cache, so nothing cached inside it is used outside.
-CACHE = Path.home() / ".cache" / "low-orbit" / "sandbox"
+CACHE_FOLDER = Path.home() / ".cache" / "low-orbit" / "sandbox"
 
 
 @dataclass
@@ -245,7 +245,7 @@ def make_policy(
         return [str(entry) for entry in value] if isinstance(value, list) else default
 
     # The agent's zsh starts from the shell integration, so it's readable like a system folder.
-    extra = [str(shell.shell.INTEGRATION.resolve())]
+    extra = [str(shell.shell.INTEGRATION_FOLDER.resolve())]
     variables = [name for name in os.environ if is_secret(name)]
     network = settings.get("harness.sandbox.network", True) is not False if settings is not None else True
     if scratch is not None and any(scratch.is_relative_to(folder) for folder in [workspace, *added]):
@@ -255,15 +255,15 @@ def make_policy(
     return SandboxPolicy(
         workspace=workspace,
         home=home,
-        system=[*SYSTEM, *extra, *find_resolver()],
-        read=[home / entry for entry in get_setting("read", READ)],
-        write=[home / entry for entry in get_setting("write", WRITE)],
+        system=[*SYSTEM_FOLDERS, *extra, *find_resolver()],
+        read=[home / entry for entry in get_setting("read", READABLE_FOLDERS)],
+        write=[home / entry for entry in get_setting("write", WRITABLE_FOLDERS)],
         # The session bus and the keyring's socket lead to the keyring, so they're hidden too.
-        hidden=[*(home / entry for entry in HIDDEN), *find_runtime_secrets()],
+        hidden=[*(home / entry for entry in SECRET_PATHS), *find_runtime_secrets()],
         protected=[folder / entry for folder in [workspace, *added] for entry in PROTECTED],
         unset=sorted(set(variables)),
         network=network,
-        replaced={home / ".cache": CACHE},
+        replaced={home / ".cache": CACHE_FOLDER},
         added=added,
         scratch=scratch,
         scratch_network=network and settings is not None and settings.get("harness.sandbox.scratch.network") is True,
@@ -308,10 +308,10 @@ def make_remote_policy(workspace: Path, home: PurePath, settings: Settings | Non
         workspace=workspace,
         home=home,
         # /etc/resolv.conf may link into systemd's resolver folder.
-        system=[*SYSTEM, "/run/systemd/resolve"],
-        read=[home / entry for entry in get_setting("read", READ)],
-        write=[home / entry for entry in get_setting("write", WRITE)],
-        hidden=[home / entry for entry in HIDDEN],
+        system=[*SYSTEM_FOLDERS, "/run/systemd/resolve"],
+        read=[home / entry for entry in get_setting("read", READABLE_FOLDERS)],
+        write=[home / entry for entry in get_setting("write", WRITABLE_FOLDERS)],
+        hidden=[home / entry for entry in SECRET_PATHS],
         protected=[workspace / entry for entry in PROTECTED],
         unset=[],
         network=settings.get("harness.sandbox.network", True) is not False if settings is not None else True,
@@ -320,7 +320,7 @@ def make_remote_policy(workspace: Path, home: PurePath, settings: Settings | Non
 
 # Whether the sandbox unsets an environment variable.
 def is_secret(name: str) -> bool:
-    return bool(SECRET_VARIABLES.search(name)) or name in UNSET
+    return bool(SECRET_VARIABLES.search(name)) or name in UNSET_VARIABLES
 
 
 # The folder /etc/resolv.conf links into, when that's outside /etc, like systemd's resolver folder.
@@ -352,7 +352,7 @@ def is_protected(policy: SandboxPolicy, path: Path) -> bool:
     for folder in [policy.workspace, *policy.added]:
         if path.is_relative_to(folder):
             return any(part in PROTECTED for part in path.relative_to(folder).parts)
-    kept = [*(policy.home / entry for entry in RUNS_CODE), *policy.read, *policy.write, *APP]
+    kept = [*(policy.home / entry for entry in RUNS_CODE), *policy.read, *policy.write, *APP_FOLDERS]
     if any(part in PROTECTED for part in path.parts):
         return True
     # The scratchpad and artifacts are the agent's to change, though they sit among the app's files.
@@ -391,13 +391,13 @@ def can_layer(workspace: Path, folder: Path) -> bool:
 # Sandboxed or not, a command never sees its policy's hidden paths or the secret files in its folders.
 def build_command(policy: SandboxPolicy, program: list[str]) -> list[str]:
 
-    # The secret files in the workspace and the added folders, for a command's sandbox to hide. Skips links and the
-    # SKIPPED folders.
+    # The secret files in the workspace and the added folders, for a command's sandbox to hide. Skips links and
+    # GENERATED_FOLDERS.
     def find_secret_files() -> list[Path]:
         found = []
         for folder in [policy.workspace, *policy.added]:
             for top, folders, files in os.walk(folder):
-                folders[:] = [name for name in folders if name not in SKIPPED]
+                folders[:] = [name for name in folders if name not in GENERATED_FOLDERS]
                 for name in files:
                     path = Path(top, name)
                     if is_secret_file(path) and not path.is_symlink():

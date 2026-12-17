@@ -20,10 +20,10 @@ DIFF_APPS = (
 )
 # The arguments that make a program open a window of its own, given before the folder. Other programs get only the
 # folder.
-NEW_WINDOW = {"zed": ["--new"], "zeditor": ["--new"], "code": ["--new-window"]}
+NEW_WINDOW_ARGUMENTS = {"zed": ["--new"], "zeditor": ["--new"], "code": ["--new-window"]}
 # Programs that can't stage. They're given two folders to compare instead: the session's files as they were before, and
 # as they are now.
-COMPARES = {"kdiff3"}
+COMPARE_ONLY_APPS = {"kdiff3"}
 
 
 # The bytes of a file as a turn's changes keep it, which is its text or {"data": base64}. None means it isn't there.
@@ -34,7 +34,7 @@ def get_data(held: str | dict | None) -> bytes | None:
 
 
 # On Windows, a program started from an app with no console opens a console window unless it's started with this flag.
-HIDDEN = getattr(subprocess, "CREATE_NO_WINDOW", 0)
+NO_WINDOW_FLAG = getattr(subprocess, "CREATE_NO_WINDOW", 0)
 
 
 # Runs git in folder on the harness's own files, outside any repository. None of the user's settings apply, so they
@@ -49,7 +49,7 @@ def run_alone(folder: str | Path, *arguments: str, given: bytes | None = None) -
         check=False,
         timeout=60,
         env=environment,
-        creationflags=HIDDEN,
+        creationflags=NO_WINDOW_FLAG,
     )
 
 
@@ -126,17 +126,19 @@ class DiffApps(QObject):
             return self.diff_app
         editor = resolve_program(str(self._settings.get("apps.editor", "")))
         found = (shutil.which(command) for _, commands in DIFF_APPS for command in commands)
-        return editor if os.path.basename(editor) in NEW_WINDOW else next((path for path in found if path), "")
+        return (
+            editor if os.path.basename(editor) in NEW_WINDOW_ARGUMENTS else next((path for path in found if path), "")
+        )
 
     # Whether the app compares two folders, rather than opening one to stage in.
     @property
     def compares(self) -> bool:
-        return os.path.basename(self.program) in COMPARES
+        return os.path.basename(self.program) in COMPARE_ONLY_APPS
 
     # Opens the app on the folders, in a window of its own. Returns whether it could be started.
     def open(self, *folders: Path) -> bool:
         program = self.program
         if not program:
             return False
-        arguments = [*NEW_WINDOW.get(os.path.basename(program), []), *map(str, folders)]
+        arguments = [*NEW_WINDOW_ARGUMENTS.get(os.path.basename(program), []), *map(str, folders)]
         return QProcess.startDetached(program, arguments, str(folders[-1]))[0]

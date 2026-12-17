@@ -18,7 +18,7 @@ import ai.markdown
 
 # OpenAI's voices are shut down on 2027-01-06, so it isn't listed. Kokoro, the default, and the system's voices speak
 # on this computer.
-OUTPUTS = {
+SPEECH_OUTPUTS = {
     "kokoro": "Kokoro, on this computer",
     "system": "System voice",
     "gemini": "Gemini",
@@ -34,7 +34,7 @@ VOICES = {
 }
 DEFAULT_VOICES = {"gemini": "Kore", "grok": "eve", "custom": "alloy"}
 # The most characters sent to be said at once. The first piece goes alone, so it's heard soon.
-BATCH = 600
+BATCH_CHARACTERS = 600
 
 
 # A reply's speakable text as the pieces it's said in: the sentences of each line. Each piece ends with punctuation, so
@@ -75,7 +75,7 @@ def split_pieces(markdown: str) -> list[str]:
 # The provider that speaks replies, as the settings pick it.
 def get_output_provider(settings) -> str:
     provider = settings.get("ai.speech.output", "kokoro")
-    return provider if provider in OUTPUTS else "kokoro"
+    return provider if provider in SPEECH_OUTPUTS else "kokoro"
 
 
 # The voice picked for a provider, or its default if the provider no longer has that voice.
@@ -108,7 +108,7 @@ class OutputSpeech(QObject):
     changed = PySide6.QtCore.Signal()
     voices_changed = PySide6.QtCore.Signal()
     # The session it was reading for, and why it couldn't go on.
-    failed = PySide6.QtCore.Signal(QObject, str)
+    reading_aloud_failed = PySide6.QtCore.Signal(QObject, str)
     _said = PySide6.QtCore.Signal(int, object, str)
 
     def __init__(
@@ -122,7 +122,7 @@ class OutputSpeech(QObject):
         self._settings = settings
         self._accounts = accounts
         self._player = player
-        self._player.finished.connect(self._end_if_done)
+        self._player.playing_finished.connect(self._end_if_done)
         # The system's speech engine, made on first use.
         self._system = None
         # The session it reads for, and which part of it, like a reply's turn.
@@ -148,7 +148,7 @@ class OutputSpeech(QObject):
         provider = get_output_provider(self._settings)
         voice = self._get_voice(provider)
         names = {entry["id"]: entry["name"] for entry in self._list_voices(provider)}
-        return f"{OUTPUTS[provider].split(',')[0]} · {names.get(voice, voice)}"
+        return f"{SPEECH_OUTPUTS[provider].split(',')[0]} · {names.get(voice, voice)}"
 
     # The options in the Settings page's voice output picker, each {id, name}: Kokoro and the system's voice, then
     # each provider that's set up.
@@ -156,7 +156,7 @@ class OutputSpeech(QObject):
     def listing(self) -> list[dict]:
         return [
             {"id": provider, "name": name}
-            for provider, name in OUTPUTS.items()
+            for provider, name in SPEECH_OUTPUTS.items()
             if provider in ("kokoro", "system") or self._accounts.is_configured(provider)
         ]
 
@@ -191,7 +191,7 @@ class OutputSpeech(QObject):
         if error:
             owner = self._owner
             self.stop()
-            self.failed.emit(owner, error)
+            self.reading_aloud_failed.emit(owner, error)
             return
         self._player.play(*sound)
         self._say_next()
@@ -290,7 +290,7 @@ class OutputSpeech(QObject):
     def _get_voice(self, provider: str) -> str:
         if provider == "kokoro":
             picked = self._settings.get("ai.speech.voices.kokoro", "")
-            return picked if picked in ai.backends.kokoro.VOICES else ai.backends.kokoro.DEFAULT
+            return picked if picked in ai.backends.kokoro.VOICES else ai.backends.kokoro.DEFAULT_VOICE
         if provider == "system":
             picked = self._settings.get("ai.speech.voices.system", "")
             return (
@@ -308,7 +308,7 @@ class OutputSpeech(QObject):
                 if state == QTextToSpeech.State.Error and self._owner is not None:
                     owner = self._owner
                     self.stop()
-                    self.failed.emit(
+                    self.reading_aloud_failed.emit(
                         owner, f"The system's voice couldn't speak: {ai.markdown.escape(self._system.errorString())}"
                     )
                 else:
@@ -322,7 +322,9 @@ class OutputSpeech(QObject):
         if self._saying or not self._waiting:
             return
         batch = [self._waiting.pop(0)]
-        while self._waiting and self._player.playing and len(" ".join(batch)) + len(self._waiting[0]) < BATCH:
+        while (
+            self._waiting and self._player.playing and len(" ".join(batch)) + len(self._waiting[0]) < BATCH_CHARACTERS
+        ):
             batch.append(self._waiting.pop(0))
         self._saying = True
         count, synthesizer = self._count, self._synthesizer

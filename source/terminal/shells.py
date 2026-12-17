@@ -8,7 +8,7 @@ import shell.shell
 # coloring. piped is whether its completion script reads requests from a pipe, not as pastes. fish is whether it has
 # fish's syntax. Its completion script is completions/completion.<name>, and shell.shell.build_startup starts the shell.
 ShellKind = collections.namedtuple("ShellKind", ("listing", "piped", "fish"))
-KINDS = {
+SHELL_KINDS = {
     "zsh": ShellKind("print -rl -- ${(k)aliases} ${(k)functions} ${(k)builtins} ${(k)commands}", False, False),
     "bash": ShellKind("compgen -c", True, False),
     "fish": ShellKind(
@@ -21,7 +21,7 @@ KINDS = {
 
 
 def get_kind(program: str) -> ShellKind:
-    return KINDS[shell.shell.get_kind(program)]
+    return SHELL_KINDS[shell.shell.get_kind(program)]
 
 
 def get_completion(program: str) -> Path:

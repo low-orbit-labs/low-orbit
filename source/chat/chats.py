@@ -7,7 +7,7 @@ import dataclasses
 import gui.dialogues
 import places
 
-FOLDER = places.DATA / "chats"
+CHATS_FOLDER = places.DATA / "chats"
 
 
 @dataclass

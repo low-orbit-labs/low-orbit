@@ -80,24 +80,24 @@ class App:
     # Opens the window, and returns the app's exit code once it quits. new_session(target, parent) makes a tab's
     # session. tab_keys are the keybindings that open a tab, as {action: (label, default keys, target)}, and popup_keys
     # those that open or close a status bar popup, as {action: (label, default keys, popup)}. session_keys are those
-    # that call a slot of the current tab's session, as {action: (label, default keys, slot)}. command_keys gives
+    # that call a slot of the current tab's session, as {action: (label, default keys, slot)}. metacommand_keys gives
     # meta-commands default keys, as {name: keys}.
     def run(
         self,
         new_session: Callable,
-        commands: dict[str, tuple[str, str]] | None = None,
+        metacommands: dict[str, tuple[str, str]] | None = None,
         targets: Iterable[QUrl] = (),
         tab_keys: dict[str, tuple[str, str, str]] | None = None,
         popup_keys: dict[str, tuple[str, str, str]] | None = None,
         session_keys: dict[str, tuple[str, str, str]] | None = None,
-        command_keys: dict[str, str] | None = None,
+        metacommand_keys: dict[str, str] | None = None,
     ) -> int:
-        gui.meta_commands.COMMANDS.update(commands or {})
+        gui.meta_commands.METACOMMANDS.update(metacommands or {})
         # Every meta-command can be bound to keys except /close, which the Close tab keybinding covers.
-        command_keys = command_keys or {}
+        metacommand_keys = metacommand_keys or {}
         bound = {
-            f"commands.{name}": (f"/{name}", command_keys.get(name, ""))
-            for name in sorted(gui.meta_commands.COMMANDS)
+            f"commands.{name}": (f"/{name}", metacommand_keys.get(name, ""))
+            for name in sorted(gui.meta_commands.METACOMMANDS)
             if name != "close"
         }
         tab_keys = tab_keys or {}
@@ -143,7 +143,7 @@ class App:
         if not engine.rootObjects():
             sys.exit(1)
 
-        code = self._app.exec()
+        exit_code = self._app.exec()
         del engine
 
-        return code
+        return exit_code

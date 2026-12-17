@@ -18,7 +18,7 @@ if sys.platform == "win32":
     import psutil
 
 # The integration zsh starts from. It marks where each command's output starts and ends, and reports zsh's folder.
-INTEGRATION = Path(__file__).parent / "rc" / "zsh"
+INTEGRATION_FOLDER = Path(__file__).parent / "rc" / "zsh"
 
 
 # A shell's name from its program: zsh, bash or fish. Each has an integration in rc/<name>.
@@ -49,7 +49,7 @@ def build_startup(program: str) -> tuple[list[str], dict[str, str]]:
     def make_environment() -> dict[str, str]:
         return os.environ | {
             "TERM": "xterm-256color",
-            "ZDOTDIR": str(INTEGRATION),
+            "ZDOTDIR": str(INTEGRATION_FOLDER),
             "LOW_ORBIT_ZDOTDIR": os.environ.get("ZDOTDIR", ""),
         }
 
@@ -67,7 +67,7 @@ def build_startup(program: str) -> tuple[list[str], dict[str, str]]:
 class Shell(QObject):
     started = PySide6.QtCore.Signal()
     output = PySide6.QtCore.Signal(bytes)
-    finished = PySide6.QtCore.Signal(int)
+    command_finished = PySide6.QtCore.Signal(int)
     moved = PySide6.QtCore.Signal(str)
     exited = PySide6.QtCore.Signal()
     # The machine /ssh took the shell to, as user@host, or "" once it's back on this one.
@@ -128,7 +128,7 @@ class Shell(QObject):
             self._sent = None
             if self._running:
                 self._running = False
-                self.finished.emit(status)
+                self.command_finished.emit(status)
             self._at_prompt = True
             self._prompted = True
             if not self._remote and sys.platform != "win32":

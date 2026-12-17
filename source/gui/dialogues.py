@@ -24,27 +24,27 @@ import gui.status
 
 # A saved dialogue's buttons in a list: Codicons' pin, and trash, which asks first. A pinned dialogue has no pin button,
 # since clicking its pinned icon unpins it.
-PIN = {"name": "pin", "icon": "", "tip": "Pin"}
-UNPIN = {"name": "unpin", "tip": "Unpin"}
-DELETE = {"name": "delete", "icon": "", "tip": "Delete"}
+PIN_BUTTON = {"name": "pin", "icon": "", "tip": "Pin"}
+UNPIN_BUTTON = {"name": "unpin", "tip": "Unpin"}
+DELETE_BUTTON = {"name": "delete", "icon": "", "tip": "Delete"}
 PINNED_ICON = ""
 
 # The files in a dialogue's folder. A tab opens the dialogue by its turns' file.
-TURNS = "turns.json"
-NAME = "name.txt"
-SETTINGS = "settings.toml"
-COMPACTION_SUMMARY = "compaction_summary.txt"
-TOKENS = "tokens.txt"
+TURNS_FILE = "turns.json"
+NAME_FILE = "name.txt"
+SETTINGS_FILE = "settings.toml"
+COMPACTION_SUMMARY_FILE = "compaction_summary.txt"
+TOKENS_FILE = "tokens.txt"
 # The setting, saved in an app's own table, that deletes the dialogues left unchanged for KEEP_DAYS as they're read.
 # Pinned ones are kept.
 AUTO_DELETE = "general.auto_delete"
 KEEP_DAYS = 30
 # The folder in a dialogue's own that holds the files attached to its messages.
-ATTACHMENTS = "attachments"
+ATTACHMENTS_FOLDER = "attachments"
 # The name of an attachment's file in that folder: the hash of its data and its MIME type's suffix.
 ATTACHMENT_FILE_NAME = re.compile(r"[0-9a-f]{64}\.[a-z]+")
 # The suffix for each MIME type that prepare_file in ai.attachments gives a file, which are all an attachment can have.
-SUFFIXES = {
+FILE_SUFFIXES = {
     "text/plain": ".txt",
     "application/pdf": ".pdf",
     "image/png": ".png",
@@ -55,7 +55,7 @@ SUFFIXES = {
 # Font Awesome's paperclip, as on the input's attach button, for the status bar's list of the files a dialogue's
 # messages have. Each file there has Codicons' trash, which asks first.
 ATTACHMENTS_ICON = ""
-DELETE_ATTACHMENT = DELETE | {"name": "delete_attachment"}
+DELETE_ATTACHMENT_BUTTON = DELETE_BUTTON | {"name": "delete_attachment"}
 # What a message with no text is sent as once its files are deleted, since a model takes no empty message.
 NO_FILES = "(The files attached to this message were deleted.)"
 
@@ -133,14 +133,14 @@ def parse_web_searches(items) -> list[WebSearch]:
 
 # The name of the file that keeps an attachment with this data.
 def make_file_name(mime_type: str, data: bytes) -> str:
-    return hashlib.sha256(data).hexdigest() + SUFFIXES[mime_type]
+    return hashlib.sha256(data).hexdigest() + FILE_SUFFIXES[mime_type]
 
 
 # Keeps a file given with a message: writes its data among the attachments in a dialogue's folder, and returns the
 # attachment. The dialogue needn't be saved yet.
 def keep_attachment(folder: Path, name: str, mime_type: str, data: bytes) -> Attachment:
     file_name = make_file_name(mime_type, data)
-    file = folder / ATTACHMENTS / file_name
+    file = folder / ATTACHMENTS_FOLDER / file_name
     if not file.exists():
         file.parent.mkdir(parents=True, exist_ok=True)
         written = file.with_name(file.name + ".new")
@@ -155,7 +155,7 @@ def read_files(folder: Path, attachments: list[Attachment]) -> list[dict]:
     files = []
     for attachment in attachments:
         with contextlib.suppress(OSError):
-            data = (folder / ATTACHMENTS / attachment.file_name).read_bytes()
+            data = (folder / ATTACHMENTS_FOLDER / attachment.file_name).read_bytes()
             files.append({"name": attachment.name, "mime_type": attachment.mime_type, "data": data})
     return files
 
@@ -163,8 +163,8 @@ def read_files(folder: Path, attachments: list[Attachment]) -> list[dict]:
 # Copies those of the attachments that one dialogue's folder has to another's, as for a fork.
 def copy_attachments(source: Path, folder: Path, attachments: list[Attachment]):
     for attachment in attachments:
-        file = source / ATTACHMENTS / attachment.file_name
-        copy = folder / ATTACHMENTS / attachment.file_name
+        file = source / ATTACHMENTS_FOLDER / attachment.file_name
+        copy = folder / ATTACHMENTS_FOLDER / attachment.file_name
         if file.is_file() and not copy.exists():
             copy.parent.mkdir(parents=True, exist_ok=True)
             shutil.copyfile(file, copy)
@@ -183,7 +183,7 @@ def make_attachment_rows(attachments: list[Attachment]) -> list[dict]:
             "button": "Delete",
         }
         icon = ai.attachments.get_icon(attachment.mime_type)
-        delete = DELETE_ATTACHMENT | {"confirm": confirm}
+        delete = DELETE_ATTACHMENT_BUTTON | {"confirm": confirm}
         rows.append(
             gui.status.make_row("item", attachment.name, icon, "muted", target=attachment.file_name, buttons=[delete])
         )
@@ -202,7 +202,7 @@ def read_text(file: Path) -> str | None:
 # reads and writes the pin as one of its own settings, and a list's pin button writes it there too.
 def is_pinned(path: Path) -> bool:
     try:
-        saved = tomllib.loads((path.parent / SETTINGS).read_text(encoding="utf-8"))
+        saved = tomllib.loads((path.parent / SETTINGS_FILE).read_text(encoding="utf-8"))
     except OSError, ValueError:
         return False
     return saved.get("pinned") is True
@@ -247,7 +247,7 @@ class SavedDialogues[Turn: DialogueTurn](QObject):
         if path not in self.paths:
             return
         if name in ("pin", "unpin"):
-            self.__settings.override_with(path.parent / SETTINGS).set("pinned", True if name == "pin" else None)
+            self.__settings.override_with(path.parent / SETTINGS_FILE).set("pinned", True if name == "pin" else None)
             self.changed.emit()
         elif name == "delete":
             self.deleted_by_user.emit(target)
@@ -281,12 +281,12 @@ class SavedDialogues[Turn: DialogueTurn](QObject):
         # A pinned dialogue shows the pinned icon in place of the app's, and clicking that unpins it.
         def make_row(path: Path) -> dict:
             pinned = path in pinned_paths
-            name = (read_text(path.parent / NAME) or "").strip()
+            name = (read_text(path.parent / NAME_FILE) or "").strip()
             target = QUrl.fromLocalFile(str(path)).toString()
-            delete = DELETE | {"confirm": {"text": f"Delete “{ai.markdown.escape(name)}”?", "button": "Delete"}}
+            delete = DELETE_BUTTON | {"confirm": {"text": f"Delete “{ai.markdown.escape(name)}”?", "button": "Delete"}}
             icon, style = (PINNED_ICON, "accent2") if pinned else (self.ICON, "muted")
-            buttons = [delete] if pinned else [PIN, delete]
-            unpin = UNPIN if pinned else None
+            buttons = [delete] if pinned else [PIN_BUTTON, delete]
+            unpin = UNPIN_BUTTON if pinned else None
             row = gui.status.make_row(
                 "item", name, icon, style, target=target, buttons=buttons, icon_button=unpin, current=target == current
             )
@@ -311,7 +311,7 @@ class SavedDialogues[Turn: DialogueTurn](QObject):
     @final
     @property
     def paths(self) -> list[Path]:
-        found = [path for path in self.folder.glob(f"*/{TURNS}") if (path.parent / NAME).is_file()]
+        found = [path for path in self.folder.glob(f"*/{TURNS_FILE}") if (path.parent / NAME_FILE).is_file()]
         latest = sorted(found, key=lambda path: path.stat().st_mtime, reverse=True)
         paths = sorted(latest, key=lambda path: not is_pinned(path))
         return paths
@@ -320,25 +320,25 @@ class SavedDialogues[Turn: DialogueTurn](QObject):
     # case two start in the same second.
     @final
     def make_path(self) -> Path:
-        return self.folder / f"{time.strftime('%Y-%m-%d-%H%M%S')}-{secrets.token_hex(2)}" / TURNS
+        return self.folder / f"{time.strftime('%Y-%m-%d-%H%M%S')}-{secrets.token_hex(2)}" / TURNS_FILE
 
     # The dialogue saved at path, or None if its turns or its name can't be read. A saved turn that isn't a dict is
     # left out.
     @final
     def load(self, path: Path) -> Dialogue[Turn] | None:
-        name = read_text(path.parent / NAME)
+        name = read_text(path.parent / NAME_FILE)
         try:
             turns = json.loads(path.read_text(encoding="utf-8"))
         except OSError, ValueError:
             return None
         if name is None or not isinstance(turns, list):
             return None
-        tokens = (read_text(path.parent / TOKENS) or "").strip()
+        tokens = (read_text(path.parent / TOKENS_FILE) or "").strip()
         compacted = itertools.takewhile(lambda turn: isinstance(turn, dict) and turn.get("compacted") is True, turns)
         dialogue = Dialogue(
             name=name.strip(),
             turns=[self.TURN.parse(turn) for turn in turns if isinstance(turn, dict)],
-            compaction_summary=read_text(path.parent / COMPACTION_SUMMARY),
+            compaction_summary=read_text(path.parent / COMPACTION_SUMMARY_FILE),
             summary_cutoff=len(list(compacted)),
             num_tokens=int(tokens) if tokens.isdigit() else 0,
         )
@@ -366,9 +366,9 @@ class SavedDialogues[Turn: DialogueTurn](QObject):
             return True
 
         path.parent.mkdir(parents=True, exist_ok=True)
-        update_file(path.parent / NAME, dialogue.name)
-        update_file(path.parent / COMPACTION_SUMMARY, dialogue.compaction_summary)
-        update_file(path.parent / TOKENS, str(dialogue.num_tokens))
+        update_file(path.parent / NAME_FILE, dialogue.name)
+        update_file(path.parent / COMPACTION_SUMMARY_FILE, dialogue.compaction_summary)
+        update_file(path.parent / TOKENS_FILE, str(dialogue.num_tokens))
         turns = [
             ({"compacted": True} if index < dialogue.summary_cutoff else {}) | dataclasses.asdict(turn)
             for index, turn in enumerate(dialogue.turns)

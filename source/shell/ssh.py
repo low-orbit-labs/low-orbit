@@ -12,14 +12,14 @@ import urllib.parse
 import shell.shell
 
 # The folder of sockets, one for each machine's login. Every tab on a machine shares its login, so only the first asks
-# for a password. A login lasts PERSIST seconds after the last tab on its machine closes.
+# for a password. A login lasts PERSIST_SECONDS after the last tab on its machine closes.
 if "XDG_RUNTIME_DIR" in os.environ:
-    SOCKETS = Path(os.environ["XDG_RUNTIME_DIR"]) / "low-orbit" / "ssh"
+    SOCKETS_FOLDER = Path(os.environ["XDG_RUNTIME_DIR"]) / "low-orbit" / "ssh"
 elif sys.platform == "win32":
-    SOCKETS = Path(tempfile.gettempdir()) / "low-orbit" / "ssh"
+    SOCKETS_FOLDER = Path(tempfile.gettempdir()) / "low-orbit" / "ssh"
 else:
-    SOCKETS = Path(tempfile.gettempdir()) / f"low-orbit-{os.getuid()}" / "ssh"
-PERSIST = 600
+    SOCKETS_FOLDER = Path(tempfile.gettempdir()) / f"low-orbit-{os.getuid()}" / "ssh"
+PERSIST_SECONDS = 600
 
 
 # ssh's options for the shared login.
@@ -27,14 +27,14 @@ def build_options() -> list[str]:
     # Windows' ssh can't share a login, which everything here counts on.
     if sys.platform == "win32":
         raise OSError("Logging in to another machine isn't supported on Windows yet.")
-    SOCKETS.mkdir(mode=0o700, parents=True, exist_ok=True)
+    SOCKETS_FOLDER.mkdir(mode=0o700, parents=True, exist_ok=True)
     # Another user could make this folder first, as in /tmp, and then use the logins.
-    if SOCKETS.stat().st_uid != os.getuid():
-        raise PermissionError(f"{SOCKETS} isn't yours")
+    if SOCKETS_FOLDER.stat().st_uid != os.getuid():
+        raise PermissionError(f"{SOCKETS_FOLDER} isn't yours")
     picked = {
         "ControlMaster": "auto",
-        "ControlPath": str(SOCKETS / "%C"),
-        "ControlPersist": str(PERSIST),
+        "ControlPath": str(SOCKETS_FOLDER / "%C"),
+        "ControlPersist": str(PERSIST_SECONDS),
         # A RemoteCommand in the user's ssh config would clash with the scripts.
         "RemoteCommand": "none",
     }
@@ -50,7 +50,7 @@ def build_bootstrap(folder: PurePath | None = None, confine: list[str] | None = 
     lines.append(f'command -v zsh > /dev/null 2>&1 || {{ echo "{missing}"; exit 127; }}')
     lines.append('d=$(mktemp -d "${TMPDIR:-/tmp}/low-orbit.XXXXXX") || exit 1')
     for name in names:
-        text = (shell.shell.INTEGRATION / name).read_text()
+        text = (shell.shell.INTEGRATION_FOLDER / name).read_text()
         lines.append(f"cat > \"$d/{name}\" <<'LOW_ORBIT_END'\n{text}LOW_ORBIT_END")
     if confine is None:
         lines.append("LOW_ORBIT_ZDOTDIR=${ZDOTDIR-} ZDOTDIR=$d LOW_ORBIT_REMOTE=$d exec zsh -il < /dev/tty")
@@ -112,13 +112,13 @@ def build_login(arguments: list[str], password: str = "") -> tuple[list[str], st
 
 # The variables that make ssh read the password from a file, and the file, for the caller to delete.
 def write_password(password: str) -> tuple[list[str], str]:
-    askpass = SOCKETS / "askpass"
+    askpass = SOCKETS_FOLDER / "askpass"
     if not askpass.exists():
-        written = SOCKETS / f"askpass.{os.getpid()}"
+        written = SOCKETS_FOLDER / f"askpass.{os.getpid()}"
         written.write_text(ASKPASS)
         written.chmod(0o700)
         written.replace(askpass)
-    descriptor, secret = tempfile.mkstemp(prefix="password.", dir=SOCKETS)
+    descriptor, secret = tempfile.mkstemp(prefix="password.", dir=SOCKETS_FOLDER)
     with os.fdopen(descriptor, "w") as file:
         file.write(password)
     given = [f"LOW_ORBIT_PASSWORD={secret}", f"SSH_ASKPASS={askpass}", "SSH_ASKPASS_REQUIRE=force"]
@@ -149,7 +149,7 @@ def get_fields(arguments: list[str]) -> tuple[str, str]:
 
 # Remembers a machine logged in to, for list_connections to find: its ssh arguments go in a file named by their hash.
 def remember(arguments: list[str]):
-    folder = SOCKETS / "connections"
+    folder = SOCKETS_FOLDER / "connections"
     folder.mkdir(mode=0o700, parents=True, exist_ok=True)
     (folder / hashlib.sha1(shlex.join(arguments).encode()).hexdigest()).write_text(shlex.join(arguments))
 
@@ -157,7 +157,7 @@ def remember(arguments: list[str]):
 # The machines still logged in to, as ssh's arguments, the newest first. Those whose logins have ended are forgotten.
 def list_connections() -> list[list[str]]:
     found = []
-    folder = SOCKETS / "connections"
+    folder = SOCKETS_FOLDER / "connections"
     paths = sorted(folder.iterdir(), key=lambda path: path.stat().st_mtime, reverse=True) if folder.is_dir() else []
     for path in paths:
         try:

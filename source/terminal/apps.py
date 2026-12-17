@@ -1,6 +1,6 @@
 from pathlib import Path
 from PySide6.QtCore import QObject, QProcess, QUrl
-from gui.meta_commands import MetaCommandError, MetaCommandInputError
+from gui.meta_commands import MetaCommandError
 from gui.settings import Settings
 
 import os
@@ -22,7 +22,7 @@ EDITORS = (("Zed", ("zed", "zeditor")), ("VS Code", ("code",)))
 HARNESSES = {"claude-desktop": "Claude", "chatgpt": "Codex", "grok-build": "Grok Build"}
 # Harnesses that take a folder only as a link, as {program's name, lowercased: link}, where {} is the folder's
 # percent-encoded path. The rest take the folder itself.
-LINKS = {"claude-desktop": "claude://code/new?folder={}", "chatgpt": "codex://threads/new?path={}"}
+HARNESS_LINKS = {"claude-desktop": "claude://code/new?folder={}", "chatgpt": "codex://threads/new?path={}"}
 
 
 def start(meta_command: str, program: list[str], folder: Path):
@@ -53,13 +53,13 @@ class Apps(QObject):
         program = resolve_program(str(self._settings.get("apps.shell", "")))
         return (
             program
-            if shell.shell.get_kind(program) in terminal.shells.KINDS
+            if shell.shell.get_kind(program) in terminal.shells.SHELL_KINDS
             else resolve_program(shell.shell.find_default())
         )
 
     @PySide6.QtCore.Property(list, notify=changed)
     def shells(self) -> list[dict]:
-        found = [shutil.which(name) for name in terminal.shells.KINDS]
+        found = [shutil.which(name) for name in terminal.shells.SHELL_KINDS]
         # On Windows, the bash on PATH may be the one that starts Linux, so Git's is offered instead.
         if sys.platform == "win32":
             found = [
@@ -73,7 +73,7 @@ class Apps(QObject):
 
     @PySide6.QtCore.Slot(str)
     def set_shell(self, program: str):
-        if shell.shell.get_kind(program) in terminal.shells.KINDS:
+        if shell.shell.get_kind(program) in terminal.shells.SHELL_KINDS:
             self._settings.set("apps.shell", program)
         self.changed.emit()
 
@@ -127,10 +127,10 @@ class Apps(QObject):
         name = Path(self.harness).name
         return HARNESSES.get(name.lower(), name) if self.harness else "Low-Orbit"
 
-    def open_editor(self, path: Path) -> bool:
+    def open_editor(self, path: Path):
         # A file that isn't there yet is made when the editor saves it.
         if not path.parent.is_dir():
-            raise MetaCommandInputError(
+            raise MetaCommandError(
                 f"The meta-command `/editor` found no folder at {ai.markdown.make_code_span(str(path.parent))}."
             )
         found = (shutil.which(command) for _, commands in EDITORS for command in commands)
@@ -141,17 +141,16 @@ class Apps(QObject):
                 "the gear menu."
             )
         start("editor", [program, str(path)], path if path.is_dir() else path.parent)
-        return True
 
     # Claude asks each time whether to trust a folder its link gives it.
-    def open_harness(self, folder: Path) -> bool:
+    def open_harness(self, folder: Path):
         if not folder.is_dir():
-            raise MetaCommandInputError(
+            raise MetaCommandError(
                 f"The meta-command `/harness` found no folder at {ai.markdown.make_code_span(str(folder))}."
             )
         folder = folder.resolve()
         if self.harness:
-            link = LINKS.get(Path(self.harness).name.lower())
+            link = HARNESS_LINKS.get(Path(self.harness).name.lower())
             argument = link.format(urllib.parse.quote(str(folder), safe="")) if link else str(folder)
             start("harness", [self.harness, argument], folder)
         # A built terminal has none of the harness's code, so it starts the installed harness. -P keeps the folder it
@@ -160,7 +159,6 @@ class Apps(QObject):
             start("harness", ["lo-harness", str(folder)], folder)
         else:
             start("harness", [sys.executable, "-P", "-m", "harness.main", str(folder)], folder)
-        return True
 
     # Low-Orbit's harness on a folder on another machine, logged in to with ssh's arguments.
     def open_remote_harness(self, arguments: list[str], folder: Path):

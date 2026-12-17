@@ -6,18 +6,18 @@ from ai.picked_backend import PickedBackend
 
 import PySide6.QtCore
 
-# Compaction is due once the last request used this share of the model's context window, or of CONTEXT when the
+# Compaction is due once the last request used this share of the model's context window, or of CONTEXT_TOKENS when the
 # provider doesn't say how big the window is.
 COMPACT_AT = 0.8
-CONTEXT = 128_000
+CONTEXT_TOKENS = 128_000
 
 
 # Compacts a conversation: the assistant summarizes its turns, and the summary is then sent in place of them.
 # summary_cutoff is how many turns it covers.
 class Compactor(QObject):
-    finished = PySide6.QtCore.Signal()
+    compacting_finished = PySide6.QtCore.Signal()
     # How many turns it was compacting, and why it couldn't.
-    failed = PySide6.QtCore.Signal(int, str)
+    compacting_failed = PySide6.QtCore.Signal(int, str)
 
     def __init__(
         self,
@@ -32,7 +32,7 @@ class Compactor(QObject):
         self._accounts = accounts
         self.summarizer: Final = LLM(picked_assistant_backend, instructions, self)
         self.summarizer.answered.connect(self._on_summarizer_answered)
-        self.summarizer.failed.connect(self._on_summarizer_failed)
+        self.summarizer.answering_failed.connect(self._on_answering_failed)
         self.summary = None
         self.summary_cutoff: int = 0
         self._count = None
@@ -42,11 +42,11 @@ class Compactor(QObject):
     def _on_summarizer_answered(self, text: str):
         self.summary, self.summary_cutoff = text, self._count
         self._count = None
-        self.finished.emit()
+        self.compacting_finished.emit()
 
-    def _on_summarizer_failed(self, error: str):
+    def _on_answering_failed(self, error: str):
         self._failed, self._count = self._count, None
-        self.failed.emit(self._failed, error)
+        self.compacting_failed.emit(self._failed, error)
 
     @property
     def running(self) -> bool:
@@ -69,7 +69,7 @@ class Compactor(QObject):
     # Whether to compact automatically before the next turn. count is how many turns there are, and tokens is what the
     # last one took.
     def is_due(self, count: int, tokens: int) -> bool:
-        limit = COMPACT_AT * (self._picked_backend.context or CONTEXT)
+        limit = COMPACT_AT * (self._picked_backend.context or CONTEXT_TOKENS)
         return self._accounts.auto_compact and count > self.summary_cutoff and tokens >= limit and count != self._failed
 
     # Parts are the turns since the summary, up to count, as text.

@@ -9,7 +9,7 @@ import numpy
 
 import ai.backends.local
 
-MODEL = "ggml-small.bin"
+MODEL_FILE = "ggml-small.bin"
 
 
 # Whisper's small model, kept loaded once it's used.
@@ -32,7 +32,7 @@ class Whisper:
     def _load_model(self):
         if self._model is None:
             # Given a path that isn't a file, pywhispercpp would take it for a model's name and download it.
-            path = ai.backends.local.find_model_path("whisper", MODEL, "Whisper's model")
+            path = ai.backends.local.find_model_path("whisper", MODEL_FILE, "Whisper's model")
             # Imported on first use, since loading it would slow every app's start.
             import pywhispercpp.model
 

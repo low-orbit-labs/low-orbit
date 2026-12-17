@@ -3,7 +3,7 @@ from harness.workspace_files import ToolError
 
 # How many of a memory's first lines recall shows, and the most memories it lists, the latest changed first.
 HEAD_LINES = 3
-FOUND = 100
+FOUND_LIMIT = 100
 
 
 # What recall returns: the memories in folder that hold query, case ignored, or all of them if query is empty.
@@ -21,14 +21,14 @@ def search_memories(folder: Path, query: str = "") -> str:
     if not found:
         return "No memories hold that." if query else "There are no memories yet."
     entries = []
-    for name, text in found[:FOUND]:
+    for name, text in found[:FOUND_LIMIT]:
         lines = text.strip().splitlines()
         rest = len(lines) - HEAD_LINES
         more = f"\n(And {rest} more line{'s' if rest > 1 else ''}.)" if rest > 0 else ""
         entries.append(f"{name}:\n" + "\n".join(lines[:HEAD_LINES]) + more)
     content = "\n\n".join(entries)
-    if len(found) > FOUND:
-        content += f"\n\n({len(found) - FOUND} more, changed earlier. Search with a query to find them.)"
+    if len(found) > FOUND_LIMIT:
+        content += f"\n\n({len(found) - FOUND_LIMIT} more, changed earlier. Search with a query to find them.)"
     return content
 
 

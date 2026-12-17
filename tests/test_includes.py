@@ -62,7 +62,7 @@ def test_collect_keeps_the_name_of_what_it_cant_send(files):
 def complete(files, typed):
     completer = IncludeCompleter(files)
     replaced = []
-    completer.replace.connect(lambda text, cursor: replaced.append(text))
+    completer.replace_requested.connect(lambda text, cursor: replaced.append(text))
     completer.on_input_changed(typed, len(typed))
     return completer, replaced
 

@@ -211,7 +211,7 @@ def test_sessions_are_deleted_with_their_scratchpads(saved_sessions):
     for name, store in [("Kept", sessions), ("Gone", sessions), ("Other", others)]:
         named[name] = store.make_path()
         store.save(named[name], Dialogue(name))
-        (named[name].parent / harness.sessions.SCRATCH).mkdir(parents=True)
+        (named[name].parent / harness.sessions.SCRATCH_FOLDER).mkdir(parents=True)
     sessions.act("pin", QUrl.fromLocalFile(str(named["Kept"])).toString())
     (named["Gone"].parent / "pending" / "work").mkdir(parents=True, mode=0)
     rows = sessions.find_dialogues()
@@ -223,7 +223,7 @@ def test_sessions_are_deleted_with_their_scratchpads(saved_sessions):
     assert deleted == [QUrl.fromLocalFile(str(named["Gone"])).toString()]
     assert [row["text"] for row in sessions.find_dialogues()] == ["Kept"]
     assert not named["Gone"].parent.exists()
-    assert (named["Kept"].parent / harness.sessions.SCRATCH).exists() and named["Other"].exists()
+    assert (named["Kept"].parent / harness.sessions.SCRATCH_FOLDER).exists() and named["Other"].exists()
     target = QUrl.fromLocalFile(str(named["Kept"])).toString()
     sessions.act("unpin", target)
     sessions.act("delete", target)
@@ -262,7 +262,7 @@ def test_old_dialogues_are_deleted_with_the_setting_on(saved_sessions, tmp_path)
     sessions = Workspace("/a", fakes.Settings({})).sessions
     old_session = sessions.make_path()
     sessions.save(old_session, Dialogue("Old"))
-    (old_session.parent / harness.sessions.SCRATCH).mkdir()
+    (old_session.parent / harness.sessions.SCRATCH_FOLDER).mkdir()
     month_ago = time.time() - 31 * 24 * 60 * 60
     for path in (old, pinned, old_session):
         os.utime(path, (month_ago, month_ago))

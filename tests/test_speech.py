@@ -50,7 +50,7 @@ def test_prices_and_comparisons_are_read():
 
 
 def test_a_missing_model_says_how_to_get_it(tmp_path, monkeypatch):
-    monkeypatch.setattr(ai.backends.local, "MODELS", tmp_path)
+    monkeypatch.setattr(ai.backends.local, "MODELS_FOLDER", tmp_path)
     with pytest.raises(AIError, match=r"Whisper's model is missing\. .*buildtools/fetch\.py"):
         ai.backends.local.find_model_path("whisper", "ggml-small.bin", "Whisper's model")
     model = tmp_path / "whisper" / "ggml-small.bin"

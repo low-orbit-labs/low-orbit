@@ -5,7 +5,7 @@ import numpy
 import ai.backends.local
 
 # Kokoro's model at half precision, which is about as fast as the full one at half the size, and its voices file.
-MODEL = "kokoro-v1.0.fp16.onnx"
+MODEL_FILE = "kokoro-v1.0.fp16.onnx"
 VOICES_FILE = "voices-v1.0.bin"
 # Kokoro's English voices as {id: listed name}: the 20 its makers grade best, with lower-graded men included to balance
 # the women. An id starts with a for American or b for British, then f or m.
@@ -31,7 +31,7 @@ VOICES = {
     "bm_fable": "Fable, British man",
     "bm_lewis": "Lewis, British man",
 }
-DEFAULT = "af_heart"
+DEFAULT_VOICE = "af_heart"
 
 
 # Kokoro, which speaks on this computer with the model bundled with the chat.
@@ -44,11 +44,12 @@ class Kokoro:
     # It's called on another thread.
     def synthesize(self, voice: str, text: str) -> tuple[bytes, int]:
         if voice not in VOICES:
-            voice = DEFAULT
+            voice = DEFAULT_VOICE
         with self._lock:
             if self._model is None:
                 paths = [
-                    ai.backends.local.find_model_path("kokoro", name, "Kokoro's model") for name in (MODEL, VOICES_FILE)
+                    ai.backends.local.find_model_path("kokoro", name, "Kokoro's model")
+                    for name in (MODEL_FILE, VOICES_FILE)
                 ]
                 # Imported on first use, since loading it would slow the chat's start.
                 import kokoro_onnx

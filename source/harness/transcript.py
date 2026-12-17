@@ -9,8 +9,8 @@ import harness.tools
 # The most lines of a call's details shown.
 DETAIL_LINES = 60
 # How many characters of the start and of the end of a command's output the model is told. The middle is cut.
-OUTPUT_HEAD = 10_000
-OUTPUT_TAIL = 20_000
+OUTPUT_HEAD_CHARACTERS = 10_000
+OUTPUT_TAIL_CHARACTERS = 20_000
 ANSI = re.compile(rb"\x1b\[[0-?]*[ -/]*[@-~]|\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)|\x1b[@-Z\\-_]")
 
 
@@ -29,9 +29,9 @@ def read_attached_text(files: list[dict], most: int = 4000) -> str:
 def make_plain(data: bytes) -> str:
     text = ANSI.sub(b"", data).decode(errors="replace").replace("\r\n", "\n")
     text = "\n".join(line.rsplit("\r", 1)[-1] for line in text.split("\n")).strip("\n")
-    if len(text) > OUTPUT_HEAD + OUTPUT_TAIL:
-        cut = len(text) - OUTPUT_HEAD - OUTPUT_TAIL
-        text = f"{text[:OUTPUT_HEAD]}\n\n(… {cut} characters cut …)\n\n{text[-OUTPUT_TAIL:]}"
+    if len(text) > OUTPUT_HEAD_CHARACTERS + OUTPUT_TAIL_CHARACTERS:
+        cut = len(text) - OUTPUT_HEAD_CHARACTERS - OUTPUT_TAIL_CHARACTERS
+        text = f"{text[:OUTPUT_HEAD_CHARACTERS]}\n\n(… {cut} characters cut …)\n\n{text[-OUTPUT_TAIL_CHARACTERS:]}"
     return text
 
 

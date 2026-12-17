@@ -5,7 +5,9 @@ import QtQuick.Layouts
 // The box every popup is, with its content in a column. A popup opens above a part of the status bar, in the middle
 // of the window, or where the app puts it, like the harness's /btw answer above the input.
 Popup {
+    id: box
     default property alias content: column.data
+    property color borderColor: Theme.border
     padding: 4
     // Kept inside the window.
     margins: 8
@@ -14,7 +16,7 @@ Popup {
 
     background: Rectangle {
         color: Theme.surface
-        border.color: Theme.border
+        border.color: box.borderColor
         radius: 12
     }
 

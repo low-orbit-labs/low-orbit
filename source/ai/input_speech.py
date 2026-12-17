@@ -17,7 +17,7 @@ import ai.backends.wav
 import ai.markdown
 
 # Anthropic has no speech, so it isn't listed.
-INPUTS = {
+SPEECH_INPUTS = {
     "whisper": "Whisper, on this computer",
     "openai": "OpenAI",
     "gemini": "Gemini",
@@ -25,7 +25,7 @@ INPUTS = {
     "custom": "Custom",
 }
 # The sample rate of speech input, which Whisper needs.
-RATE = 16000
+SAMPLE_RATE = 16000
 # Each provider's transcription model, unless ai.speech.input_models names another.
 INPUT_MODELS = {"openai": "gpt-transcribe", "grok": "grok-voice-transcribe-2.0", "custom": "whisper-1"}
 
@@ -33,7 +33,7 @@ INPUT_MODELS = {"openai": "gpt-transcribe", "grok": "grok-voice-transcribe-2.0",
 # The provider that hears speech, as the settings pick it.
 def get_input_provider(settings) -> str:
     provider = settings.get("ai.speech.input", "whisper")
-    return provider if provider in INPUTS else "whisper"
+    return provider if provider in SPEECH_INPUTS else "whisper"
 
 
 # A provider's transcription model, unless ai.speech.input_models names another. Google's models change names, so its
@@ -73,14 +73,14 @@ class InputSpeech(QObject):
         provider = get_input_provider(self._settings)
         if provider == "whisper":
             return "Whisper · small"
-        return f"{INPUTS[provider]} · {get_input_model(self._settings, self._accounts, provider)}"
+        return f"{SPEECH_INPUTS[provider]} · {get_input_model(self._settings, self._accounts, provider)}"
 
     # The options in the Settings page's voice input picker: Whisper, then each provider that's set up and has
     # speech. Each is {id, name, model}.
     @PySide6.QtCore.Property(list, notify=changed)
     def listing(self) -> list[dict]:
-        listed = [{"id": "whisper", "name": INPUTS["whisper"], "model": "small"}]
-        for provider, name in INPUTS.items():
+        listed = [{"id": "whisper", "name": SPEECH_INPUTS["whisper"], "model": "small"}]
+        for provider, name in SPEECH_INPUTS.items():
             if provider != "whisper" and self._accounts.is_configured(provider):
                 listed.append(
                     {"id": provider, "name": name, "model": get_input_model(self._settings, self._accounts, provider)}
@@ -108,12 +108,13 @@ class InputSpeech(QObject):
 
         Thread(target=work, daemon=True).start()
 
-    # Transcribes mono samples at RATE, as floats from -1 to 1, then calls done(text, error), with error "" for none.
+    # Transcribes mono samples at SAMPLE_RATE, as floats from -1 to 1, then calls done(text, error), with error "" for
+    # none.
     def transcribe(self, samples: ndarray, done: Callable[[str, str], None]):
 
-        # A function that transcribes speech with the provider the settings pick. It takes mono samples at RATE, as
-        # floats from -1 to 1, and returns what was said. It's made on the thread that has the providers' clients, and
-        # called on another.
+        # A function that transcribes speech with the provider the settings pick. It takes mono samples at SAMPLE_RATE,
+        # as floats from -1 to 1, and returns what was said. It's made on the thread that has the providers' clients,
+        # and called on another.
         def make_transcriber() -> Callable[[ndarray], str]:
             provider = get_input_provider(self._settings)
             # Unless ai.speech.language names one, the language is detected from the speech.
@@ -125,7 +126,7 @@ class InputSpeech(QObject):
             key = self._accounts.keys.get(provider, "")
 
             def transcribe(samples: ndarray) -> str:
-                data = ai.backends.wav.pack((numpy.clip(samples, -1, 1) * 32767).astype("<i2").tobytes(), RATE)
+                data = ai.backends.wav.pack((numpy.clip(samples, -1, 1) * 32767).astype("<i2").tobytes(), SAMPLE_RATE)
                 return ai.backends.router.hear(provider, client, key, model, language, data)
 
             return transcribe

@@ -16,17 +16,17 @@ import places
 import shell.ssh
 
 # The folders worked in, most recent first, for the start screen.
-RECENT = places.STATE / "harness-folders.json"
+RECENT_FILE = places.STATE / "harness-folders.json"
 RECENT_COUNT = 12
 # The saved sessions each folder had open in tabs when the harness last quit, as {folder: [path]}. Opening the harness
 # on the folder opens them again.
-TABS = places.STATE / "harness-tabs.json"
+TABS_FILE = places.STATE / "harness-tabs.json"
 
 
 # Read each time, since another window may have changed the file.
 def read_recent_folders() -> list[str]:
     try:
-        recent = json.loads(RECENT.read_text())
+        recent = json.loads(RECENT_FILE.read_text())
     except OSError, ValueError:
         return []
     folders = [folder for folder in recent if isinstance(folder, str)] if isinstance(recent, list) else []
@@ -35,7 +35,7 @@ def read_recent_folders() -> list[str]:
 
 def read_kept_tabs() -> dict:
     try:
-        kept = json.loads(TABS.read_text())
+        kept = json.loads(TABS_FILE.read_text())
     except OSError, ValueError:
         return {}
     return kept if isinstance(kept, dict) else {}
@@ -109,8 +109,8 @@ class RecentWorkspaces(QObject):
         self._visited.add(folder)
         recent = [folder, *(other for other in read_recent_folders() if other != folder)][:RECENT_COUNT]
         with contextlib.suppress(OSError):
-            RECENT.parent.mkdir(parents=True, exist_ok=True)
-            RECENT.write_text(json.dumps(recent))
+            RECENT_FILE.parent.mkdir(parents=True, exist_ok=True)
+            RECENT_FILE.write_text(json.dumps(recent))
         self.folders_changed.emit()
 
     # tabs is the saved sessions open at quit, as {folder: [path]}. It replaces what was kept for every folder this
@@ -118,5 +118,5 @@ class RecentWorkspaces(QObject):
     def keep_tabs(self, tabs: dict[str, list[str]]):
         kept = {folder: paths for folder, paths in read_kept_tabs().items() if folder not in self._visited}
         with contextlib.suppress(OSError):
-            TABS.parent.mkdir(parents=True, exist_ok=True)
-            TABS.write_text(json.dumps(kept | tabs))
+            TABS_FILE.parent.mkdir(parents=True, exist_ok=True)
+            TABS_FILE.write_text(json.dumps(kept | tabs))

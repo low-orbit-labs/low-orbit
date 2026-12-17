@@ -7,9 +7,9 @@ import sys
 
 import PySide6.QtCore
 
-CODE = ("FiraCode Nerd Font", QFontDatabase.SystemFont.FixedFont)
+CODE_FONT = ("FiraCode Nerd Font", QFontDatabase.SystemFont.FixedFont)
 # The font for what chats and agents write and what the user writes to them, except code.
-PROSE = ("Inter", QFontDatabase.SystemFont.GeneralFont)
+PROSE_FONT = ("Inter", QFontDatabase.SystemFont.GeneralFont)
 # Code among prose is this fraction of the font size, because the code font looks bigger than prose at the same size.
 CODE_SIZE = 0.9
 
@@ -25,7 +25,7 @@ def make_char_format(font: QFont) -> QTextCharFormat:
 def load_font(
     family: str | None,
     size: float | None,
-    kind: tuple[str, QFontDatabase.SystemFont] = CODE,
+    kind: tuple[str, QFontDatabase.SystemFont] = CODE_FONT,
 ) -> QFont:
     font = QGuiApplication.font()
     family = family or kind[0]
@@ -48,7 +48,7 @@ class Fonts(QObject):
         for path in sorted((Path(__file__).parent / "fonts").glob("*.ttf")):
             QFontDatabase.addApplicationFont(str(path))
         self._font = load_font(settings.get("appearance.font"), settings.get("appearance.font_size"))
-        self._prose = load_font(settings.get("appearance.prose_font"), settings.get("appearance.font_size"), PROSE)
+        self._prose = load_font(settings.get("appearance.prose_font"), settings.get("appearance.font_size"), PROSE_FONT)
 
     @PySide6.QtCore.Property(QFont, notify=changed)
     def font(self) -> QFont:
@@ -84,14 +84,14 @@ class Fonts(QObject):
     @PySide6.QtCore.Slot(str)
     def set_prose_family(self, family: str):
         self._settings.set("appearance.prose_font", family)
-        self._prose = load_font(family, self._settings.get("appearance.font_size"), PROSE)
+        self._prose = load_font(family, self._settings.get("appearance.font_size"), PROSE_FONT)
         self.changed.emit()
 
     @PySide6.QtCore.Slot(int)
     def set_size(self, size: int):
         self._settings.set("appearance.font_size", size)
         self._font = load_font(self._settings.get("appearance.font"), size)
-        self._prose = load_font(self._settings.get("appearance.prose_font"), size, PROSE)
+        self._prose = load_font(self._settings.get("appearance.prose_font"), size, PROSE_FONT)
         self.changed.emit()
 
 

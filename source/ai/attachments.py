@@ -7,13 +7,13 @@ import PySide6.QtCore
 
 import ai.markdown
 
-# Size limits in bytes. FILE_LIMIT applies to any file before it's read. An image whose longer side passes LONGEST
-# pixels is scaled down to it.
+# Size limits in bytes. FILE_LIMIT applies to any file before it's read. An image whose longer side passes
+# LONGEST_SIDE_PIXELS is scaled down to it.
 TEXT_LIMIT = 1_000_000
 IMAGE_LIMIT = 5_000_000
 PDF_LIMIT = 30_000_000
 FILE_LIMIT = 50_000_000
-LONGEST = 2048
+LONGEST_SIDE_PIXELS = 2048
 # The image formats models take, by Qt's name for each. Other formats are converted to PNG.
 IMAGE_TYPES = {"png": "image/png", "jpeg": "image/jpeg", "gif": "image/gif", "webp": "image/webp"}
 
@@ -44,15 +44,15 @@ def prepare_file(name: str, data: bytes) -> tuple[str, bytes]:
     # An SVG is attached as text, not as an image.
     if reader.canRead() and form != "svg":
         size = reader.size()
-        if form in IMAGE_TYPES and max(size.width(), size.height()) <= LONGEST and len(data) <= IMAGE_LIMIT:
+        if form in IMAGE_TYPES and max(size.width(), size.height()) <= LONGEST_SIDE_PIXELS and len(data) <= IMAGE_LIMIT:
             return IMAGE_TYPES[form], data
         image = reader.read()
         if image.isNull():
             raise AttachmentError(f"The file {ai.markdown.make_code_span(name)} can't be read as an image.")
-        if max(image.width(), image.height()) > LONGEST:
+        if max(image.width(), image.height()) > LONGEST_SIDE_PIXELS:
             image = image.scaled(
-                LONGEST,
-                LONGEST,
+                LONGEST_SIDE_PIXELS,
+                LONGEST_SIDE_PIXELS,
                 Qt.AspectRatioMode.KeepAspectRatio,
                 Qt.TransformationMode.SmoothTransformation,
             )
@@ -89,7 +89,7 @@ def make_chips(items: Sequence) -> list[dict]:
 class PendingAttachments(QObject):
     changed = PySide6.QtCore.Signal()
     # Why something couldn't be attached.
-    failed = PySide6.QtCore.Signal(str)
+    attaching_failed = PySide6.QtCore.Signal(str)
 
     def __init__(
         self,
@@ -110,11 +110,11 @@ class PendingAttachments(QObject):
         for url in urls:
             url = QUrl(url)
             if not url.isLocalFile():
-                self.failed.emit(
+                self.attaching_failed.emit(
                     f"Only files on this computer can be attached, not {ai.markdown.make_code_span(url.toString())}"
                 )
             elif (error := self.add_file(Path(url.toLocalFile()))) is not None:
-                self.failed.emit(error)
+                self.attaching_failed.emit(error)
 
     # Attaches the copied files or image, like a screenshot, and returns whether there were any. If not, the input
     # pastes the text as usual.
@@ -134,7 +134,7 @@ class PendingAttachments(QObject):
         try:
             self.add("Pasted image.png", bytes(encoded.data()))
         except AttachmentError as error:
-            self.failed.emit(str(error))
+            self.attaching_failed.emit(str(error))
         return True
 
     @PySide6.QtCore.Slot(int)

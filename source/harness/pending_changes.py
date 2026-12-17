@@ -16,9 +16,9 @@ import harness.sandbox
 import harness.workspace_files
 
 # Where the shell's state is saved inside the sandbox. The shell integration saves it to the path in LOW_ORBIT_STATE.
-STATE = Path("/run/low-orbit")
+STATE_FOLDER = Path("/run/low-orbit")
 # Variables that zsh sets itself or that each command's zsh is given, so they aren't carried to the next command.
-OWN = {"PWD", "OLDPWD", "SHLVL", "_", "TERM", "ZDOTDIR", "LOW_ORBIT_ZDOTDIR"}
+SHELL_VARIABLES = {"PWD", "OLDPWD", "SHLVL", "_", "TERM", "ZDOTDIR", "LOW_ORBIT_ZDOTDIR"}
 # How overlayfs marks a folder that hides everything in the folder below it, like one that was deleted and made again.
 OPAQUE = "user.overlay.opaque"
 # A repository that a command made is kept, except for what could make git run programs outside the sandbox: its hooks,
@@ -91,7 +91,7 @@ class PendingChanges:
             added[folder] = (inner / "upper", inner / "work")
         variables = {}
         if saves:
-            variables["LOW_ORBIT_STATE"] = str((STATE if policy.confined else state) / "environment")
+            variables["LOW_ORBIT_STATE"] = str((STATE_FOLDER if policy.confined else state) / "environment")
         unset = set()
         directory = None
         try:
@@ -101,13 +101,13 @@ class PendingChanges:
         if saved is not None:
             environment = dict(entry.split("=", 1) for entry in saved.split("\0") if "=" in entry)
             for name, value in environment.items():
-                if name not in OWN and not name.startswith("LOW_ORBIT_") and os.environ.get(name) != value:
+                if name not in SHELL_VARIABLES and not name.startswith("LOW_ORBIT_") and os.environ.get(name) != value:
                     variables[name] = value
             # Secret variables are left out, since the sandbox unsets them itself.
             unset = {
                 name
                 for name in os.environ
-                if name not in environment and name not in OWN and not harness.sandbox.is_secret(name)
+                if name not in environment and name not in SHELL_VARIABLES and not harness.sandbox.is_secret(name)
             }
             # The command starts in the last one's folder only if it still exists and, in the sandbox, only if it's in
             # the workspace, an added folder or /tmp.
@@ -118,7 +118,7 @@ class PendingChanges:
                 any(last.is_relative_to(folder) for folder in [policy.workspace, *policy.added]) and last.is_dir()
             ) or (last.is_relative_to("/tmp") and (tmp / last.relative_to("/tmp")).is_dir()):
                 directory = last
-        replaced = {**policy.replaced, Path("/tmp"): tmp, STATE: state} if policy.confined else policy.replaced
+        replaced = {**policy.replaced, Path("/tmp"): tmp, STATE_FOLDER: state} if policy.confined else policy.replaced
         return dataclasses.replace(
             policy,
             replaced=replaced,
@@ -140,7 +140,7 @@ class PendingChanges:
             return changed, refused
 
         def is_made(path: str) -> bool:
-            return any(part in harness.sandbox.SKIPPED for part in path.split("/"))
+            return any(part in harness.sandbox.GENERATED_FOLDERS for part in path.split("/"))
 
         def record(path: str, before: bytes | None, after: bytes | None):
             if is_made(path) or any(data is not None and b"\0" in data[:8192] for data in (before, after)):

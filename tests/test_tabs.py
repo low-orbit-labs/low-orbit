@@ -5,8 +5,8 @@ import PySide6.QtCore
 
 
 class Session(QObject):
-    ended = PySide6.QtCore.Signal()
-    finished = PySide6.QtCore.Signal(int)
+    close_requested = PySide6.QtCore.Signal()
+    response_finished = PySide6.QtCore.Signal(int)
 
     def __init__(self, target, parent=None):
         super().__init__(parent)
@@ -51,18 +51,18 @@ def test_what_ends_in_another_tab_sounds_and_stays_on_it(qtbot):
         return [tabs.data(tabs.index(row), tabs.UNSEEN) for row in range(2)]
 
     tabs.show(1)
-    first.finished.emit(0)
+    first.response_finished.emit(0)
     assert sounds.played == ["done"] and get_unseen() == [0, -1]
     # A failure stays marked even if a later command succeeds. A failure in the shown tab sounds too.
-    first.finished.emit(2)
-    first.finished.emit(0)
-    second.finished.emit(1)
+    first.response_finished.emit(2)
+    first.response_finished.emit(0)
+    second.response_finished.emit(1)
     assert sounds.played == ["done", "failed", "done", "failed"] and get_unseen() == [2, -1]
     tabs.show(0)
     assert get_unseen() == [-1, -1]
     # A closed tab's session no longer sounds.
     tabs.close(1)
-    second.finished.emit(1)
+    second.response_finished.emit(1)
     assert len(sounds.played) == 4
 
 
@@ -75,5 +75,5 @@ def test_a_kept_session_sounds_once_however_often_its_opened(qtbot):
     for _ in range(3):
         tabs.close(tabs.add(0, session.target))
     tabs.add(0, session.target)
-    session.finished.emit(1)
+    session.response_finished.emit(1)
     assert sounds.played == ["failed"]

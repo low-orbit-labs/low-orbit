@@ -28,10 +28,10 @@ def policy(tmp_path, monkeypatch):
     return SandboxPolicy(
         workspace=workspace,
         home=home,
-        system=[*harness.sandbox.SYSTEM, str(shell.shell.INTEGRATION), *harness.sandbox.find_resolver()],
+        system=[*harness.sandbox.SYSTEM_FOLDERS, str(shell.shell.INTEGRATION_FOLDER), *harness.sandbox.find_resolver()],
         read=[],
         write=[],
-        hidden=[home / entry for entry in harness.sandbox.HIDDEN],
+        hidden=[home / entry for entry in harness.sandbox.SECRET_PATHS],
         protected=[workspace / entry for entry in harness.sandbox.PROTECTED],
         unset=[],
         replaced={home / ".cache": tmp_path / "cache"},
@@ -49,7 +49,7 @@ needs_pending = pytest.mark.skipif(
 # integration's marks, and the layered policy, which pending.apply_layer takes.
 def run(pending, policy, script, saves=True):
     layered = pending.make_policy(policy, saves)
-    environment = os.environ | {"HOME": str(policy.home), "ZDOTDIR": str(shell.shell.INTEGRATION)}
+    environment = os.environ | {"HOME": str(policy.home), "ZDOTDIR": str(shell.shell.INTEGRATION_FOLDER)}
     command = harness.bubblewrap.build_command(layered, ["zsh", "-i"])
     result = subprocess.run(
         command, check=False, input=script, capture_output=True, text=True, env=environment, timeout=30
