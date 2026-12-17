@@ -1,4 +1,5 @@
 from collections.abc import Iterator, Sequence
+from dataclasses import dataclass
 from PySide6.QtCore import QObject, Qt
 from PySide6.QtGui import (
     QFont,
@@ -13,12 +14,12 @@ from PySide6.QtGui import (
     QTextTable,
     QTextTableFormat,
 )
+from gui.dialogues import WebSearch
 from gui.fonts import Fonts
 from gui.meta_commands import MetaCommandHighlighter
 from gui.theme import Theme
 
 import bisect
-import dataclasses
 import itertools
 import re
 
@@ -214,18 +215,11 @@ class MarkdownHighlighter(MetaCommandHighlighter):
             self.setFormat(start, length, form)
 
 
-# A web search made for a reply. at is how far into the reply's text it was made, which is where its line shows.
-@dataclasses.dataclass
-class WebSearch:
-    query: str
-    at: int
-
-
-# A line to show in a reply, at the place at in its text, like one of a harness's calls. Its parts are each (text,
-# kind), where the kinds are prose, code, which stands out, and icon, which is muted like prose. It shows in the theme
-# color style and as a link to href, where given.
-@dataclasses.dataclass
-class ToolCallLine:
+# The line of a call made for a reply, like a web search or one of a harness's tools, at the place at in its text. Its
+# parts are each (text, kind), where the kinds are prose, code, which stands out, and icon, which is muted like prose.
+# It shows in the theme color style and as a link to href, where given.
+@dataclass
+class CallLine:
     parts: list[tuple[str, str]]
     at: int
     style: str = ""
@@ -244,32 +238,35 @@ class MarkdownRenderer(QObject):
         return render(markdown, self._theme, self._fonts)
 
 
-# Markdown as rich text in the theme's colors. Each of searches adds a muted line at its place in the markdown.
+# The lines of the web searches made for a reply whose text starts at start in the markdown. searching is whether the
+# last is still being made.
+def build_search_lines(searches: Sequence[WebSearch], start: int = 0, searching: bool = False) -> list[CallLine]:
+    lines = []
+    for number, search in enumerate(searches):
+        if searching and number == len(searches) - 1:
+            text = f"Searching “{search.query}”…" if search.query else "Searching the web…"
+        else:
+            text = f"Searched “{search.query}”" if search.query else "Searched the web"
+        lines.append(CallLine([(f"{SEARCH_ICON} ", "icon"), (text, "prose")], start + search.at))
+    return lines
+
+
+# Markdown as rich text in the theme's colors, with each of lines at its place in the markdown.
 def render(
     markdown: str,
     theme: Theme,
     fonts: Fonts,
-    searches: Sequence[WebSearch | ToolCallLine] = (),
-    searching: bool = False,
+    lines: Sequence[CallLine] = (),
     truncated: bool = False,
 ) -> str:
-    # Each search's place is marked by a paragraph of its own, which its line later replaces. The marks go in from the
+    # Each line's place is marked by a paragraph of its own, which the line later replaces. The marks go in from the
     # last, so the positions before them stay valid.
-    lines = {}
+    marks = {}
     length = len(markdown)
-    for number in reversed(range(len(searches))):
-        line = searches[number]
-        if isinstance(line, ToolCallLine):
-            parts, color, href = line.parts, line.style, line.href
-        else:
-            if searching and number == len(searches) - 1:
-                text = f"Searching “{line.query}”…" if line.query else "Searching the web…"
-            else:
-                text = f"Searched “{line.query}”" if line.query else "Searched the web"
-            parts, color, href = [(f"{SEARCH_ICON} ", "icon"), (text, "prose")], "", ""
+    for number in reversed(range(len(lines))):
         mark = f"{number}"
-        lines[mark] = (parts, color, href)
-        at = min(line.at, length)
+        marks[mark] = lines[number]
+        at = min(lines[number].at, length)
         markdown = f"{markdown[:at]}\n\n{mark}\n\n{markdown[at:]}"
     markdown, maths = gui.latex.take_math(markdown)
     document = QTextDocument()
@@ -277,24 +274,24 @@ def render(
     surface = theme.get_color("surface")
     # The block shows the text in the prose font, so code has to name the code font.
     code = gui.fonts.make_char_format(fonts.code)
-    # Qt adds a line's extra height below it. Prose after a search's line or a piece of code gets the same space above,
-    # so it sits as far from that as the prose before it does.
+    # Qt adds a line's extra height below it. Prose after a call's line or a piece of code gets the same space above, so
+    # it sits as far from that as the prose before it does.
     leading = QFontMetricsF(fonts.prose).lineSpacing() * (LINE_HEIGHT - 100) / 100
     blocks = []
     fragments = []
     marked = []
     block = document.begin()
     while block.isValid():
-        if block.text() in lines:
-            marked.append((block.position(), len(block.text()), lines[block.text()]))
+        if block.text() in marks:
+            marked.append((block.position(), len(block.text()), marks[block.text()]))
         style = block.blockFormat()
         if style.nonBreakableLines():
             style.setNonBreakableLines(False)
             style.setBackground(surface)
-        # The searches' lines get no extra height, so a run of them, like calls, stays close together.
-        elif block.text() not in lines:
+        # Calls' lines get no extra height, so a run of them stays close together.
+        elif block.text() not in marks:
             style.setLineHeight(LINE_HEIGHT, QTextBlockFormat.LineHeightTypes.ProportionalHeight.value)
-            if block.previous().text() in lines:
+            if block.previous().text() in marks:
                 style.setTopMargin(style.topMargin() + leading)
         blocks.append((block.position(), style))
         for item in block:
@@ -350,23 +347,22 @@ def render(
                         block = block.next()
     muted = QTextCharFormat()
     muted.setForeground(theme.get_color("muted"))
-    for position, size, (parts, color, href) in reversed(marked):
+    for position, size, line in reversed(marked):
         cursor.setPosition(position)
         cursor.setPosition(position + size, QTextCursor.MoveMode.KeepAnchor)
         cursor.removeSelectedText()
-        # A given line can name a theme color for all its parts, and can be a link. Icons use the code font, which has
-        # them.
-        for part, kind in parts:
+        # A line can name a theme color for all its parts, and can be a link. Icons use the code font, which has them.
+        for part, kind in line.parts:
             style = QTextCharFormat(muted)
             if kind != "prose":
                 style.merge(code)
             if kind == "code":
                 style.setForeground(theme.get_color("text"))
-            if color:
-                style.setForeground(theme.get_color(color))
-            if href:
+            if line.style:
+                style.setForeground(theme.get_color(line.style))
+            if line.href:
                 style.setAnchor(True)
-                style.setAnchorHref(href)
+                style.setAnchorHref(line.href)
             cursor.insertText(part, style)
     # Each piece of code is boxed in a one-cell table, since only a table pads its background. Qt makes each line of
     # code a block with the background. They're boxed from the last, so the positions before them stay valid.
@@ -431,6 +427,6 @@ def render(
     text = re.sub(r'<body style="[^"]*">', "<body>", text, count=1)
     # A line that's a link isn't underlined, so it reads like the other lines. Qt doesn't write that in the HTML, so
     # it's added here.
-    for href in {line.href for line in searches if isinstance(line, ToolCallLine) and line.href}:
+    for href in {line.href for line in lines if line.href}:
         text = text.replace(f'<a href="{href}"><span style="', f'<a href="{href}"><span style=" text-decoration: none;')
     return text

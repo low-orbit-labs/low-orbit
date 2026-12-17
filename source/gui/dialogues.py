@@ -1,9 +1,10 @@
+from abc import abstractmethod
+from dataclasses import dataclass
 from pathlib import Path
-from typing import Final, Self
+from typing import Final, Self, final
 from PySide6.QtCore import QObject, QUrl
 from gui.settings import Settings
 
-import abc
 import contextlib
 import dataclasses
 import hashlib
@@ -14,7 +15,6 @@ import secrets
 import shutil
 import time
 import tomllib
-import typing
 
 import PySide6.QtCore
 
@@ -60,34 +60,35 @@ DELETE_ATTACHMENT = DELETE | {"name": "delete_attachment"}
 NO_FILES = "(The files attached to this message were deleted.)"
 
 
-@dataclasses.dataclass(frozen=True)
+@dataclass(frozen=True)
 class Attachment:
     name: str
     mime_type: str
     file_name: str
 
 
-# A turn of an app's dialogues, saved as a dict of its fields.
-@dataclasses.dataclass
+@dataclass
+class WebSearch:
+    query: str
+    at: int
+
+
+@dataclass
 class DialogueTurn:
-    # The files given with its messages.
     @property
-    @abc.abstractmethod
+    @abstractmethod
     def attachments(self) -> list[Attachment]: ...
 
     @property
-    @abc.abstractmethod
+    @abstractmethod
     def searchable_text(self) -> str: ...
 
     @classmethod
-    @abc.abstractmethod
+    @abstractmethod
     def parse(cls, saved: dict) -> Self: ...
 
 
-# A tab's dialogue, like a chat, with turns of its app's own DialogueTurn class. Its settings.toml isn't here: a tab
-# reads and writes it as its own settings, over the app's. compaction_summary and summary_cutoff are as
-# ai.compactor.Compactor keeps them.
-@dataclasses.dataclass
+@dataclass
 class Dialogue[Turn: DialogueTurn]:
     name: str = ""
     turns: list[Turn] = dataclasses.field(default_factory=list)
@@ -100,7 +101,6 @@ class Dialogue[Turn: DialogueTurn]:
         attachments = [attachment for turn in self.turns for attachment in turn.attachments]
         return attachments
 
-    # Casefolded, for a search to match words in.
     @property
     def searchable_text(self) -> str:
         texts = [self.name, *(turn.searchable_text for turn in self.turns), *(file.name for file in self.attachments)]
@@ -119,6 +119,16 @@ def parse_attachments(items) -> list[Attachment]:
         if ATTACHMENT_FILE_NAME.fullmatch(item["file_name"]):
             attachments.append(Attachment(item["name"], item["mime_type"], item["file_name"]))
     return attachments
+
+
+# The web searches that a saved file's data holds, without whatever isn't as expected.
+def parse_web_searches(items) -> list[WebSearch]:
+    searches = [
+        WebSearch(item["query"], item["at"])
+        for item in (items if isinstance(items, list) else [])
+        if isinstance(item, dict) and isinstance(item.get("query"), str) and isinstance(item.get("at"), int)
+    ]
+    return searches
 
 
 # The name of the file that keeps an attachment with this data.
@@ -201,6 +211,16 @@ def update_file(file: Path, text: str | None) -> bool:
     return True
 
 
+# Whether a dialogue is pinned, as its settings.toml has it. One that isn't there or isn't TOML doesn't pin it. Its tab
+# reads and writes the pin as one of its own settings, and a list's pin button writes it there too.
+def is_pinned(path: Path) -> bool:
+    try:
+        saved = tomllib.loads((path.parent / SETTINGS).read_text(encoding="utf-8"))
+    except OSError, ValueError:
+        return False
+    return saved.get("pinned") is True
+
+
 # What an app saves of its tabs. Each dialogue has a folder of its own inside folder, with a file each for its turns,
 # name, settings, compaction summary and token count. Only the user and the cleanup of old dialogues delete one: a
 # dialogue with no turns left is still a dialogue.
@@ -219,52 +239,37 @@ class SavedDialogues[Turn: DialogueTurn](QObject):
 
     def __init__(self, folder: Path, settings: Settings, parent: QObject | None = None):
 
-        # Whether the settings.toml in a dialogue's folder pins it. One that isn't there or isn't TOML doesn't.
-        def is_pinned_in_file(path: Path) -> bool:
-            try:
-                saved = tomllib.loads((path.parent / SETTINGS).read_text(encoding="utf-8"))
-            except OSError, ValueError:
-                return False
-            return saved.get("pinned") is True
+        # Deletes the dialogues left unchanged for KEEP_DAYS, except the pinned ones.
+        def delete_outdated():
+            oldest = time.time() - KEEP_DAYS * 24 * 60 * 60
+            outdated = [path for path in self.paths if not is_pinned(path) and path.stat().st_mtime < oldest]
+            for path in outdated:
+                self.__delete(path)
 
         super().__init__(parent)
         self.folder: Final = folder
         self.__settings = settings
-        # Each dialogue's name as {path: name}, the last changed first, and the paths of the pinned dialogues. A
-        # dialogue's path is its turns' file, which is written only when its turns change.
-        self.__names = {}
-        self.__pinned = set()
-        auto_delete = settings.get(AUTO_DELETE) is True
-        oldest = time.time() - KEEP_DAYS * 24 * 60 * 60
-        for path in sorted(folder.glob(f"*/{TURNS}"), key=lambda path: path.stat().st_mtime, reverse=True):
-            if (name := read_text(path.parent / NAME)) is None:
-                continue
-            if is_pinned_in_file(path):
-                self.__pinned.add(path)
-            elif auto_delete and path.stat().st_mtime < oldest:
-                self.__delete(path)
-                continue
-            self.__names[path] = name.strip()
+        if settings.get(AUTO_DELETE) is True:
+            delete_outdated()
 
-    # Handles a button clicked in a list, given the button's name and its dialogue's target.
+    # Handles a button clicked in a list, given the button's name and its dialogue's target. A pin goes in the
+    # dialogue's settings.toml, keeping what its tab wrote there.
     @PySide6.QtCore.Slot(str, str)
     def act(self, name: str, target: str):
         path = Path(QUrl(target).toLocalFile())
-        if name in ("pin", "unpin") and path in self.__names:
-            if name == "pin":
-                self.__pinned.add(path)
-            else:
-                self.__pinned.discard(path)
-            self.__write_pinned(path)
+        if path not in self.paths:
+            return
+        if name in ("pin", "unpin"):
+            self.__settings.override_with(path.parent / SETTINGS).set("pinned", True if name == "pin" else None)
             self.changed.emit()
-        elif name == "delete" and path in self.__names:
+        elif name == "delete":
             self.deleted_by_user.emit(target)
             self.__delete(path)
 
     # Deletes every dialogue that isn't pinned, as the last row of a list does.
     @PySide6.QtCore.Slot()
     def delete_all(self):
-        unpinned = [path for path in self.paths if path not in self.__pinned]
+        unpinned = [path for path in self.paths if not is_pinned(path)]
         for path in unpinned:
             self.deleted_by_user.emit(QUrl.fromLocalFile(str(path)).toString())
             self.__delete(path)
@@ -288,8 +293,8 @@ class SavedDialogues[Turn: DialogueTurn](QObject):
 
         # A pinned dialogue shows the pinned icon in place of the app's, and clicking that unpins it.
         def make_row(path: Path) -> dict:
-            pinned = path in self.__pinned
-            name = self.__names[path]
+            pinned = path in pinned_paths
+            name = (read_text(path.parent / NAME) or "").strip()
             target = QUrl.fromLocalFile(str(path)).toString()
             delete = DELETE | {"confirm": {"text": f"Delete “{ai.markdown.escape(name)}”?", "button": "Delete"}}
             icon, style = (PINNED_ICON, "accent2") if pinned else (self.ICON, "muted")
@@ -300,11 +305,13 @@ class SavedDialogues[Turn: DialogueTurn](QObject):
             )
             return row
 
-        rows = [make_row(path) for path in self.paths if not words or has_words(path)]
+        paths = self.paths
+        pinned_paths = {path for path in paths if is_pinned(path)}
+        rows = [make_row(path) for path in paths if not words or has_words(path)]
         if not rows:
             return [gui.status.make_row("note", self.NOT_FOUND if words else self.NONE_SAVED, style="muted")]
-        if not words and len(self.__pinned) < len(self.__names):
-            question = self.DELETE_UNPINNED if self.__pinned else self.DELETE_EVERY
+        if not words and len(pinned_paths) < len(paths):
+            question = self.DELETE_UNPINNED if pinned_paths else self.DELETE_EVERY
             confirm = {"text": question, "button": "Delete all"}
             # Codicons' trash.
             rows.append(
@@ -312,21 +319,25 @@ class SavedDialogues[Turn: DialogueTurn](QObject):
             )
         return rows
 
-    # The dialogues' paths: the pinned first, then the rest, each group with the last changed first.
-    @typing.final
+    # The dialogues' turns' files, which are written only when their turns change: the pinned first, then the rest,
+    # each group with the last changed first. One whose name isn't there is left out.
+    @final
     @property
     def paths(self) -> list[Path]:
-        return sorted(self.__names, key=lambda path: path not in self.__pinned)
+        found = [path for path in self.folder.glob(f"*/{TURNS}") if (path.parent / NAME).is_file()]
+        latest = sorted(found, key=lambda path: path.stat().st_mtime, reverse=True)
+        paths = sorted(latest, key=lambda path: not is_pinned(path))
+        return paths
 
     # Where a new dialogue is saved: in a folder of its own, named for when it started, plus a few random characters in
     # case two start in the same second.
-    @typing.final
+    @final
     def make_path(self) -> Path:
         return self.folder / f"{time.strftime('%Y-%m-%d-%H%M%S')}-{secrets.token_hex(2)}" / TURNS
 
     # The dialogue saved at path, or None if its turns or its name can't be read. A saved turn that isn't a dict is
     # left out.
-    @typing.final
+    @final
     def load(self, path: Path) -> Dialogue[Turn] | None:
         name = read_text(path.parent / NAME)
         try:
@@ -346,56 +357,30 @@ class SavedDialogues[Turn: DialogueTurn](QObject):
         )
         return dialogue
 
-    # pin pins the dialogue as it's saved, for one pinned while it was empty and so not yet saved. Only a change to its
-    # turns moves it to the top of the list. Its attachments are to be in its folder already.
-    @typing.final
-    def save(self, path: Path, dialogue: Dialogue[Turn], pin: bool = False):
-        if pin:
-            self.__pinned.add(path)
-        if self.__write(path, dialogue) or path not in self.__names:
-            self.__names.pop(path, None)
-            self.__names = {path: dialogue.name} | self.__names
-        else:
-            self.__names[path] = dialogue.name
+    # Its attachments are to be in its folder already. Only a change to its turns moves it to the top of the lists.
+    @final
+    def save(self, path: Path, dialogue: Dialogue[Turn]):
+        self.__write(path, dialogue)
         self.changed.emit()
 
-    @typing.final
-    def is_pinned(self, path: Path) -> bool:
-        return path in self.__pinned
-
-    @typing.final
-    def get_name(self, path: Path) -> str:
-        return self.__names[path]
-
-    def _remove_folder(self, folder: Path):
-        shutil.rmtree(folder, ignore_errors=True)
-
-    # Writes those of the dialogue's files that changed. Returns whether its turns did. The turns its summary covers are
-    # marked compacted.
-    def __write(self, path: Path, dialogue: Dialogue[Turn]) -> bool:
+    # Writes those of the dialogue's files that changed. The turns its summary covers are marked compacted.
+    def __write(self, path: Path, dialogue: Dialogue[Turn]):
         path.parent.mkdir(parents=True, exist_ok=True)
         update_file(path.parent / NAME, dialogue.name)
-        self.__write_pinned(path)
         update_file(path.parent / COMPACTION_SUMMARY, dialogue.compaction_summary)
         update_file(path.parent / TOKENS, str(dialogue.num_tokens))
         turns = [
             ({"compacted": True} if index < dialogue.summary_cutoff else {}) | dataclasses.asdict(turn)
             for index, turn in enumerate(dialogue.turns)
         ]
-        changed = update_file(path, json.dumps(turns, indent=1, ensure_ascii=False))
-        return changed
+        update_file(path, json.dumps(turns, indent=1, ensure_ascii=False))
 
-    # Writes whether the dialogue is pinned in its settings.toml, keeping what its tab wrote there.
-    def __write_pinned(self, path: Path):
-        self.__settings.override_with(path.parent / SETTINGS).set("pinned", path in self.__pinned or None)
-
-    # A dialogue goes with its folder. One opened from elsewhere isn't in a folder of its own here, so only its files go.
+    # A dialogue goes with its folder, even a folder in it that can't be read or written, like the work folder a harness
+    # command's overlay leaves.
     def __delete(self, path: Path):
-        if path.parent.parent == self.folder:
-            self._remove_folder(path.parent)
-        else:
-            for file in [path, *(path.parent / name for name in (NAME, SETTINGS, COMPACTION_SUMMARY, TOKENS))]:
-                file.unlink(missing_ok=True)
-        self.__pinned.discard(path)
-        if self.__names.pop(path, None) is not None:
-            self.changed.emit()
+        for top, folders, _ in path.parent.walk():
+            for name in folders:
+                with contextlib.suppress(OSError):
+                    (top / name).chmod(0o700)
+        shutil.rmtree(path.parent, ignore_errors=True)
+        self.changed.emit()

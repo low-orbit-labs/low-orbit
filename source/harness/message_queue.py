@@ -3,9 +3,9 @@ from typing import Final
 from PySide6.QtCore import QObject
 from ai.llm import LLM
 from ai.picked_backend import PickedBackend
+from gui.dialogues import Attachment
 from gui.response_blocks import ResponseBlocks
-from gui.saved_dialogues import Attachment
-from harness.saved_sessions import SessionTurn
+from harness.sessions import SessionTurn
 
 import harness.transcript
 

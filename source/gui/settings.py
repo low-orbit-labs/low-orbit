@@ -85,6 +85,12 @@ class Settings:
     def copy_to(self, path: Path):
         self._write(path)
 
+    # Reads the file again, since something else, like a list's pin button, may have changed it. Settings kept only in
+    # memory stay as they are.
+    def reload(self):
+        if self._path is not None:
+            self._document = self._read()
+
     def _read(self) -> TOMLDocument:
         if self._path is None:
             return tomlkit.document()

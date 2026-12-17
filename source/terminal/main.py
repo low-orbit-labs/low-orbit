@@ -3,7 +3,7 @@ from pathlib import Path
 from PySide6.QtCore import QObject, QUrl
 from gui.app import App
 from terminal.apps import Apps
-from terminal.terminal_tab import TerminalTab
+from terminal.tab import TerminalTab
 
 import contextlib
 import shlex
@@ -12,7 +12,7 @@ import urllib.parse
 
 import PySide6.QtQml
 
-import terminal.terminal_tab
+import terminal.tab
 
 
 def main() -> int:
@@ -44,7 +44,7 @@ def main() -> int:
 
     return app.run(
         make_session,
-        terminal.terminal_tab.COMMANDS,
+        terminal.tab.COMMANDS,
         targets=[QUrl.fromLocalFile(str(directory.resolve()))],
         popup_keys={"toggle_files": ("Toggle file explorer", "Ctrl+O", "files")},
     )

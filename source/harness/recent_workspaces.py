@@ -1,7 +1,7 @@
 from pathlib import Path
 from PySide6.QtCore import QObject, QUrl
 from gui.settings import Settings
-from harness.saved_sessions import SavedSessions
+from harness.sessions import SavedSessions
 from harness.workspace import Workspace
 
 import contextlib
@@ -11,7 +11,7 @@ import PySide6.QtCore
 
 import gui.status
 import harness.sandbox
-import harness.saved_sessions
+import harness.workspace
 import places
 import shell.ssh
 
@@ -21,6 +21,16 @@ RECENT_COUNT = 12
 # The saved sessions each folder had open in tabs when the harness last quit, as {folder: [path]}. Opening the harness
 # on the folder opens them again.
 TABS = places.STATE / "harness-tabs.json"
+
+
+# Read each time, since another window may have changed the file.
+def read_recent_folders() -> list[str]:
+    try:
+        recent = json.loads(RECENT.read_text())
+    except OSError, ValueError:
+        return []
+    folders = [folder for folder in recent if isinstance(folder, str)] if isinstance(recent, list) else []
+    return folders
 
 
 def read_kept_tabs() -> dict:
@@ -46,11 +56,6 @@ class RecentWorkspaces(QObject):
     def __init__(self, settings: Settings, parent: QObject | None = None):
         super().__init__(parent)
         self._settings = settings
-        try:
-            recent = json.loads(RECENT.read_text())
-        except OSError, ValueError:
-            recent = []
-        self._recent = [folder for folder in recent if isinstance(folder, str)] if isinstance(recent, list) else []
         # The folders this window had tabs in.
         self._visited = set()
         self._workspaces = {}
@@ -59,21 +64,21 @@ class RecentWorkspaces(QObject):
     # key.
     @PySide6.QtCore.Slot(QUrl, result=QObject)
     def get_sessions_at(self, target: QUrl) -> SavedSessions:
-        return self.get_workspace(harness.saved_sessions.get_key(target)).sessions
+        return self.get_workspace(harness.workspace.get_key(target)).sessions
 
     # The recent folders as rows for the start screen: those on this machine that can still be worked in, and all those
     # on other machines.
     @PySide6.QtCore.Property(list, notify=folders_changed)
     def folders(self) -> list[dict]:
         rows = []
-        for folder in self._recent:
+        for folder in read_recent_folders():
             # A folder on another machine, which the start screen logs in to first.
             if shell.ssh.parse_target(folder) is not None:
                 # Font Awesome's globe.
                 rows.append(
                     gui.status.make_row(
                         "item",
-                        harness.saved_sessions.describe_folder(folder),
+                        harness.workspace.describe_folder(folder),
                         "\uf0ac",
                         "yellow",
                         target=folder,
@@ -84,9 +89,7 @@ class RecentWorkspaces(QObject):
                 target = QUrl.fromLocalFile(folder).toString()
                 # Codicons' folder.
                 rows.append(
-                    gui.status.make_row(
-                        "item", harness.saved_sessions.describe_folder(folder), "", "accent", target=target
-                    )
+                    gui.status.make_row("item", harness.workspace.describe_folder(folder), "", "accent", target=target)
                 )
         return rows
 
@@ -104,10 +107,10 @@ class RecentWorkspaces(QObject):
     def visit(self, folder: str):
         folder = str(folder)
         self._visited.add(folder)
-        self._recent = [folder, *(other for other in self._recent if other != folder)][:RECENT_COUNT]
+        recent = [folder, *(other for other in read_recent_folders() if other != folder)][:RECENT_COUNT]
         with contextlib.suppress(OSError):
             RECENT.parent.mkdir(parents=True, exist_ok=True)
-            RECENT.write_text(json.dumps(self._recent))
+            RECENT.write_text(json.dumps(recent))
         self.folders_changed.emit()
 
     # tabs is the saved sessions open at quit, as {folder: [path]}. It replaces what was kept for every folder this

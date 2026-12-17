@@ -5,7 +5,7 @@ from ai.picked_backend import PickedBackend
 
 import PySide6.QtCore
 
-import gui.saved_dialogues
+import gui.dialogues
 
 
 # A model in a tool loop: it answers, and while an answer calls tools, it's given their results and asked again. Its
@@ -80,12 +80,10 @@ class Agent(QObject):
         for message in self._messages:
             files = message.get("attachments") or []
             kept = [
-                file
-                for file in files
-                if gui.saved_dialogues.make_file_name(file["mime_type"], file["data"]) != file_name
+                file for file in files if gui.dialogues.make_file_name(file["mime_type"], file["data"]) != file_name
             ]
             if len(kept) < len(files):
-                content = message["content"] or ("" if kept else gui.saved_dialogues.NO_FILES)
+                content = message["content"] or ("" if kept else gui.dialogues.NO_FILES)
                 message = message | {"content": content, "attachments": kept}
             messages.append(message)
         self._messages = messages

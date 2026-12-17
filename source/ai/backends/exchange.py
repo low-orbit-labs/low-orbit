@@ -1,6 +1,6 @@
 from collections.abc import Callable, Sequence
+from dataclasses import dataclass
 
-import dataclasses
 import html
 import json
 import re
@@ -15,7 +15,7 @@ class AIError(Exception):
 # arguments}, and is followed by {role: "tool", results}, each result {id, name, content, failed}. The answer ends
 # early once stopped() is true. A search calls searched(query, False) when it starts and searched(query, True) when it
 # ends. A PickedBackend fills in who is asked, and the asker the rest.
-@dataclasses.dataclass
+@dataclass
 class ModelRequest:
     provider: str
     # Who answers, as error messages name it.

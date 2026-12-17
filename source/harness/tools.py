@@ -1,8 +1,8 @@
+from dataclasses import dataclass
 from pathlib import PurePath
 from re import Match
 from harness.workspace_files import ToolError, WorkspaceFiles
 
-import dataclasses
 import difflib
 import fnmatch
 import mimetypes
@@ -36,7 +36,7 @@ SUBAGENT_ICON = "\uea7e"
 # "Wants to edit". It's empty for a tool that never asks, even in Chat mode: one that only reads, watches or stops a
 # background command, hands work to a subagent, whose own calls ask in its tab, or keeps the agent's own memories and
 # artifacts. edits is whether it changes a file: such a call asks only in Ask mode, and its line shows what changed.
-@dataclasses.dataclass(frozen=True)
+@dataclass(frozen=True)
 class Tool:
     name: str
     description: str

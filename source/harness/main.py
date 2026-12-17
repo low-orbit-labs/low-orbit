@@ -5,9 +5,9 @@ from gui.app import App
 from gui.auto_delete_setting import AutoDeleteSetting
 from gui.meta_commands import MetaCommandError
 from harness.diffs import DiffApps
-from harness.harness_tab import HarnessDefaults, HarnessTab
 from harness.hosts import Hosts
 from harness.recent_workspaces import RecentWorkspaces
+from harness.tab import HarnessDefaults, HarnessTab
 from shell.ssh import SshHost
 
 import contextlib
@@ -16,11 +16,11 @@ import sys
 
 import PySide6.QtQml
 
-import harness.harness_tab
 import harness.recent_workspaces
 import harness.sandbox
-import harness.saved_sessions
 import harness.subagents
+import harness.tab
+import harness.workspace
 import shell.ssh
 
 
@@ -56,7 +56,7 @@ def main() -> int:
     )
     parser.add_argument(
         "--mode",
-        choices=list(harness.harness_tab.MODES),
+        choices=list(harness.tab.MODES),
         help="how much the agent may do without asking (default: the settings file's)",
     )
     parser.add_argument(
@@ -119,7 +119,7 @@ def main() -> int:
     resumed = None
     picking = None
     if given.last or given.resume:
-        where = harness.saved_sessions.describe_folder(workspace)
+        where = harness.workspace.describe_folder(workspace)
         sessions = recent_workspaces.get_workspace(workspace).sessions
         rows = [row for row in sessions.find_dialogues(given.resume or "") if row.get("target")]
         # A session named with exactly the words is the one, even if others have them.
@@ -171,7 +171,7 @@ def main() -> int:
                 workspace = str(local)
             else:
                 path = local
-                workspace = harness.saved_sessions.read_workspace(local)
+                workspace = harness.workspace.read_workspace(local)
         if workspace is None:
             return None
         shared = (app.settings, app.theme, app.fonts, app.accounts, parent)
@@ -238,7 +238,7 @@ def main() -> int:
 
     code = app.run(
         open_session,
-        harness.harness_tab.COMMANDS,
+        harness.tab.COMMANDS,
         targets=targets,
         popup_keys={"toggle_sessions": ("Toggle sessions", "Ctrl+O", "sessions")},
         session_keys={"send_now": ("Send now", "Ctrl+Return", "send_waiting")},

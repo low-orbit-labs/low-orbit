@@ -1,4 +1,5 @@
 from collections.abc import Callable
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Final
 from PySide6.QtCore import QObject, QTimer
@@ -6,12 +7,11 @@ from ai.llm import LLM
 from ai.picked_backend import PickedBackend
 from harness.pending_changes import PendingChanges
 from harness.sandbox import SandboxPolicy
-from harness.saved_sessions import SessionTurn, ToolCallStep
+from harness.sessions import SessionTurn, ToolCallStep
 from shell.output import Output
 from shell.shell import Shell
 from shell.ssh import SshHost
 
-import dataclasses
 import time
 
 import PySide6.QtCore
@@ -33,7 +33,7 @@ DROPPED = "Its turn was dropped."
 
 # A running command, kept after it ends if it's in the background. turn is the turn its changes count toward. started
 # is from time.monotonic and since from time.time_ns. layered is its layer's policy, if it has a layer.
-@dataclasses.dataclass
+@dataclass
 class CommandRun:
     step: ToolCallStep
     turn: SessionTurn | None

@@ -4,7 +4,7 @@ from shell.ssh import SshHost
 import os
 import platform
 
-import harness.saved_sessions
+import harness.workspace
 import places
 import shell.shell
 
@@ -114,7 +114,7 @@ def build_instructions(workspace: Path, host: SshHost | None = None) -> str:
                 if file is not None:
                     found.append(
                         (
-                            harness.saved_sessions.describe_folder(file),
+                            harness.workspace.describe_folder(file),
                             file.read_text(encoding="utf-8", errors="replace"),
                         )
                     )
@@ -152,7 +152,7 @@ def build_instructions(workspace: Path, host: SshHost | None = None) -> str:
     try:
         found.insert(
             0,
-            (harness.saved_sessions.describe_folder(PERSONAL), PERSONAL.read_text(encoding="utf-8", errors="replace")),
+            (harness.workspace.describe_folder(PERSONAL), PERSONAL.read_text(encoding="utf-8", errors="replace")),
         )
     except OSError:
         pass

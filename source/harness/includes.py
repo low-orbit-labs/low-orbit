@@ -2,9 +2,9 @@ from collections.abc import Callable
 from pathlib import PurePath
 from PySide6.QtCore import QObject
 from ai.attachments import AttachmentError
+from gui.dialogues import Attachment
 from gui.fonts import Fonts
 from gui.markdown import MarkdownHighlighter
-from gui.saved_dialogues import Attachment
 from gui.theme import Theme
 from harness.workspace_files import ToolError, WorkspaceFiles
 

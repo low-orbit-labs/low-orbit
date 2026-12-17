@@ -1,6 +1,6 @@
 from collections.abc import Callable
 from PySide6.QtCore import QObject
-from harness.saved_sessions import SessionTurn, ToolCallStep
+from harness.sessions import SessionTurn, ToolCallStep
 
 import secrets
 

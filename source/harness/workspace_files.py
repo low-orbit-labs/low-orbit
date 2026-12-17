@@ -2,7 +2,7 @@ from collections.abc import Iterator
 from ctypes import CDLL, Structure
 from pathlib import Path, PurePath
 from subprocess import CompletedProcess
-from typing import Final
+from typing import Final, final
 from harness.sandbox import SandboxPolicy
 from shell.ssh import SshHost
 
@@ -15,7 +15,6 @@ import shlex
 import stat
 import sys
 import time
-import typing
 
 import harness.sandbox
 
@@ -175,7 +174,7 @@ class WorkspaceFiles:
 
     # A path the model gave, made relative to the workspace if it's inside it. A path elsewhere stays absolute, and
     # raises ToolError unless it's in an added folder or one of the agent's own, or outside mode is on.
-    @typing.final
+    @final
     def make_relative(self, path: str) -> str:
         path = (path or ".").strip()
         if path.startswith("~"):
@@ -194,7 +193,7 @@ class WorkspaceFiles:
         return path
 
     # Which of the agent's own folders, the scratchpad or the artifacts, an absolute path is in, or None.
-    @typing.final
+    @final
     def find_own(self, path: str | PurePath) -> Path | None:
         given = PurePath(path)
         folders = (self.policy.scratch, self.policy.artifacts)
@@ -202,7 +201,7 @@ class WorkspaceFiles:
 
     # Opens path beneath the workspace, or raises ToolError. A file to write is checked before it's made, and can't be
     # a link or have other hard links. Opening never waits on something like a named pipe.
-    @typing.final
+    @final
     def open(self, path: str, flags: int, mode: int = 0o644) -> int:
         relative = self.make_relative(path)
         writing = bool(flags & (os.O_WRONLY | os.O_RDWR | os.O_CREAT))
@@ -267,7 +266,7 @@ class WorkspaceFiles:
         return descriptor
 
     # The text of the file at path, or None if it doesn't exist.
-    @typing.final
+    @final
     def read_text(self, path: str) -> str | None:
         data = self.read_data(path)
         if data is not None and not is_textual(data):
@@ -275,17 +274,17 @@ class WorkspaceFiles:
         return None if data is None else decode_text(data)
 
     # What the file at path holds, as a turn's changes keep it.
-    @typing.final
+    @final
     def read_contents(self, path: str) -> str | dict | None:
         return encode_for_changes(self.read_data(path))
 
     # Records what the agent saw of the file at path: its text, or its bytes if it isn't text.
-    @typing.final
+    @final
     def mark_seen(self, path: str, held: str | bytes):
         self.seen[os.path.normpath(self.make_relative(path))] = digest(held)
 
     # The path of a file that may be written, relative to the workspace. Raises ToolError saying why if it can't be.
-    @typing.final
+    @final
     def check_writable(self, path: str) -> PurePath:
         relative = PurePath(self.make_relative(path))
         if relative.name in ("", ".", ".."):
@@ -299,7 +298,7 @@ class WorkspaceFiles:
 
     # Raises ToolError unless the agent may change the file at path: it must be writable, and the agent must have seen
     # it as it is now. held is its contents, as mark_seen takes them, or None if it doesn't exist.
-    @typing.final
+    @final
     def check_change(self, path: str, held: str | bytes | None):
         self.check_writable(path)
         if held is None:

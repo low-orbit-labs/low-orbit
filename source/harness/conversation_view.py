@@ -1,13 +1,14 @@
 from collections.abc import Callable
+from pathlib import Path
 from typing import Final
 from PySide6.QtCore import QObject, QTimer
+from gui.dialogues import Attachment
 from gui.fonts import Fonts
-from gui.markdown import ToolCallLine, WebSearch
+from gui.markdown import CallLine
 from gui.response_blocks import ResponseBlocks
-from gui.saved_dialogues import Attachment
 from gui.theme import Theme
 from harness.conversation import Conversation
-from harness.saved_sessions import MessageStep, TextStep, ToolCallStep
+from harness.sessions import MessageStep, TextStep, ToolCallStep
 from harness.workspace_files import WorkspaceFiles
 
 import time
@@ -27,6 +28,9 @@ MESSAGE_BUTTONS = [
     {"name": "rewind", "icon": "", "tip": "Rewind this message"},
     {"name": "fork", "icon": "", "tip": "Fork from here"},
 ]
+# Codicons' chevrons, after a line whose details can be shown, pointing down while they are.
+CHEVRON = "\ueab6"
+CHEVRON_OPEN = "\ueab4"
 # Shown above the first message after the session was compacted, and while it's being compacted.
 DIVIDER = "Compacted conversation"
 COMPACTING = "Compacting conversation…"
@@ -319,6 +323,74 @@ class ConversationView(QObject):
     # Shows the reply block at row as it is now: the text of its steps, with its calls as lines among the text, and the
     # details of the calls that were clicked or wait to be allowed. A call that waits gives the block its buttons.
     def _show_reply(self, row: int):
+
+        # A call's line, at the end of the markdown so far. It's red if the call failed, and yellow while it waits to
+        # be allowed. printed and preview are as build_details takes them, and shown is whether the line's details
+        # show, which its chevron reflects.
+        def build_line(step: ToolCallStep, printed: bytes | None, preview: str | None, shown: bool) -> CallLine:
+            arguments = step.arguments or {}
+            state = step.state
+            name = step.name
+            tool = harness.tools.find_tool(name)
+            doing, done, subject = tool.doing, tool.done, arguments.get(tool.subject, "")
+            # kind is how the subject is shown, as code unless set otherwise. after is the text that follows the
+            # subject, and ended is the text that follows that once the call is done.
+            kind, after, ended = "code", "", ""
+            if tool.edits and step.diff:
+                diff_lines = step.diff.split("\n")
+                added = sum(line.startswith("+") for line in diff_lines)
+                removed = sum(line.startswith("-") for line in diff_lines)
+                ended = f"  +{added} −{removed}"
+            elif name == "run":
+                subject = " ".join(str(subject).split())
+                subject = subject if len(subject) <= 80 else subject[:79] + "…"
+                after = " in the scratchpad" if arguments.get("scratch") is True else ""
+                if arguments.get("background"):
+                    doing = done = "Started"
+                    after += " in the background"
+                    if step.code is not None:
+                        ended = " · it ended" + (f", exit {step.code}" if step.code else "")
+                else:
+                    ended += f" · {step.duration}" if step.duration else ""
+                    ended += f" · exit {step.code}" if step.code else ""
+            elif name == "task":
+                kind = "prose"
+                if step.reply is not None:
+                    ended = " · done"
+            elif name == "recall":
+                kind = "prose"
+                # recall without a query lists every memory.
+                if not subject:
+                    doing, done = "Recalling memories", "Recalled memories"
+            # A call that the checker turned down or couldn't check says why.
+            if state == "asking":
+                verb, note, style = tool.asks, f" — {step.doubt}" if step.doubt else "", "yellow"
+            elif state in ("waiting", "checking", "running"):
+                verb, note, style = doing, "…", ""
+            elif step.failed:
+                verb, note, style = done, f"{ended} — {step.reason}".rstrip(" —"), "red"
+            else:
+                verb, note, style = done, ended, ""
+            if name == "task":
+                href = (
+                    f"action:transcript:{step.id}"
+                    if step.subagent in harness.subagents.SUBAGENTS
+                    else f"action:details:{step.id}"
+                )
+            elif step.artifact:
+                href = Path(step.artifact).as_uri()
+            else:
+                href = f"action:details:{step.id}" if harness.transcript.build_details(step, printed, preview) else ""
+            parts = [
+                (f"{tool.icon} ", "icon"),
+                (f"{verb} " if subject else verb, "prose"),
+                (subject, kind),
+                (after + note, "prose"),
+            ]
+            if href.startswith("action:details:"):
+                parts += [(" ", "prose"), (CHEVRON_OPEN if shown else CHEVRON, "icon")]
+            return CallLine(parts, len(markdown), style, href)
+
         places = [place for place in self._places.values() if place["row"] == row]
         places = [place for place in places if not isinstance(place["step"], MessageStep)]
         turn = next(
@@ -332,16 +404,14 @@ class ConversationView(QObject):
         if turn is None:
             return
         markdown = ""
-        lines: list[WebSearch | ToolCallLine] = []
-        searching = False
+        lines: list[CallLine] = []
         for place in places:
             step = place["step"]
             if markdown:
                 markdown += "\n\n"
             if isinstance(step, TextStep):
-                start = len(markdown)
-                lines += [WebSearch(search.query, start + search.at) for search in step.searches]
                 searching = step is self._conversation.text and self._conversation.searching
+                lines += gui.markdown.build_search_lines(step.searches, len(markdown), searching)
                 markdown += step.text
                 continue
             # What a call waiting to be allowed would change is read once, as it starts to wait.
@@ -349,16 +419,11 @@ class ConversationView(QObject):
                 place["preview"] = harness.tools.preview(self._files, step.name, step.arguments or {})
             printed, preview = self._printed(step), place.get("preview")
             shown = place["expanded"] or step.state == "asking"
-            line, style, href = harness.transcript.build_line(
-                step, harness.subagents.SUBAGENTS, printed, preview, shown
-            )
-            lines.append(ToolCallLine(line, len(markdown), style, href))
+            lines.append(build_line(step, printed, preview, shown))
             if shown:
                 markdown += harness.transcript.build_details(step, printed, preview)
         last = turn.truncated and self._conversation.replying is None and turn.steps[-1] is places[-1]["step"]
-        output = (
-            gui.markdown.render(markdown, self._theme, self._fonts, lines, searching, last) if lines or markdown else ""
-        )
+        output = gui.markdown.render(markdown, self._theme, self._fonts, lines, last) if lines or markdown else ""
         asking = any(isinstance(place["step"], ToolCallStep) and place["step"].state == "asking" for place in places)
         self.blocks.update(row, "output", output)
         self.blocks.update(row, "output_actions", [APPROVE, DENY] if asking else [])

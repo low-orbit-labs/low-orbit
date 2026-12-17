@@ -2,7 +2,7 @@ from PySide6.QtCore import QObject, QProcess, QUrl
 from gui.meta_commands import MetaCommandError
 from gui.status import Segments
 from harness.command_runner import CommandRunner
-from harness.saved_sessions import SavedSessions
+from harness.sessions import SavedSessions
 from harness.subagents import Subagents
 
 import contextlib
@@ -11,12 +11,12 @@ import time
 import PySide6.QtCore
 import shiboken6
 
+import gui.dialogues
 import gui.response_blocks
-import gui.saved_dialogues
 import gui.status
-import harness.saved_sessions
 import harness.subagents
 import harness.tools
+import harness.workspace
 
 # Codicons' unlock, on the status bar while outside mode is on.
 OUTSIDE_ICON = "\ueb74"
@@ -127,7 +127,7 @@ class HarnessStatus(QObject):
         return [
             gui.status.make_row(
                 "item",
-                harness.saved_sessions.describe_folder(folder),
+                harness.workspace.describe_folder(folder),
                 FOLDER_ICON,
                 "accent",
                 target=str(folder),
@@ -139,7 +139,7 @@ class HarnessStatus(QObject):
     # The files the user gave with messages, each with a button that deletes it from them.
     @PySide6.QtCore.Property(list, notify=left_changed)
     def attachments(self) -> list[dict]:
-        return gui.saved_dialogues.make_attachment_rows(self._session.sent_attachments)
+        return gui.dialogues.make_attachment_rows(self._session.sent_attachments)
 
     # The running commands, each under the name the assistant gave it, or as typed until it has one, with a button
     # that kills it.
@@ -232,10 +232,10 @@ class HarnessStatus(QObject):
                 gui.status.make_segment(FOLDER_ICON, str(len(added)) if len(added) > 1 else "", "accent", "folders")
             )
         # The same for the files the user gave with messages, with the paperclip.
-        if files := gui.saved_dialogues.make_attachment_rows(self._session.sent_attachments):
+        if files := gui.dialogues.make_attachment_rows(self._session.sent_attachments):
             segments.append(
                 gui.status.make_segment(
-                    gui.saved_dialogues.ATTACHMENTS_ICON,
+                    gui.dialogues.ATTACHMENTS_ICON,
                     str(len(files)) if len(files) > 1 else "",
                     "accent3",
                     "attachments",

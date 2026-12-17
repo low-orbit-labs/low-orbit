@@ -1,3 +1,4 @@
+from typing import final
 from PySide6.QtCore import QObject, QTimer
 from PySide6.QtGui import QGuiApplication, QSyntaxHighlighter, QTextCharFormat
 from gui.fonts import Fonts
@@ -7,7 +8,6 @@ from gui.theme import Theme
 
 import os
 import re
-import typing
 
 import PySide6.QtCore
 
@@ -179,7 +179,7 @@ class MetaCommandHighlighter(QSyntaxHighlighter):
         if fonts is not None:
             fonts.changed.connect(self.rehighlight)
 
-    @typing.final
+    @final
     def highlightBlock(self, text: str):
         document = self.document().toPlainText()
         span = find_name_span(document)
@@ -204,7 +204,7 @@ class MetaCommandHighlighter(QSyntaxHighlighter):
         pass
 
     # The format for code: the code font, or no change without fonts.
-    @typing.final
+    @final
     def make_code_format(self) -> QTextCharFormat:
         if self.__fonts is None:
             return QTextCharFormat()

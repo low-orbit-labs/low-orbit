@@ -16,9 +16,9 @@ installer:
     - pip install uv
   script:
     - uv sync
-    - uv run python buildtools/build.py terminal
+    - uv run python buildtools/build.py
   artifacts:
-    name: lo-terminal
+    name: low-orbit-installers
     paths:
-      - build/install-lo-terminal.sh
+      - build/install-lo-*.sh
     expire_in: 30 days

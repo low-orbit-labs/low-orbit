@@ -15,7 +15,7 @@ from shell.shell import Shell
 from terminal.apps import Apps
 from terminal.command_completer import CommandCompleter
 from terminal.command_highlighter import CommandHighlighter
-from terminal.terminal_status import TerminalStatus
+from terminal.status import TerminalStatus
 
 import collections
 import html

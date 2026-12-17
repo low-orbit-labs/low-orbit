@@ -5,10 +5,11 @@ from fakes import BackendAccounts, Fonts, Theme
 from gui.meta_commands import MetaCommandError, MetaCommands
 from gui.sounds import Sounds
 from harness.diffs import DiffApps
-from harness.harness_tab import HarnessTab
 from harness.recent_workspaces import RecentWorkspaces
-from harness.saved_sessions import ToolCallStep
+from harness.sessions import ToolCallStep
+from harness.tab import HarnessTab
 from harness.tool_calls import ToolCalls
+from harness.workspace import Workspace
 
 import subprocess
 import tomllib
@@ -18,22 +19,23 @@ import pytest
 
 import ai.picked_backend
 import fakes
+import gui.dialogues
 import gui.meta_commands
-import gui.saved_dialogues
 import gui.settings
 import harness.bubblewrap
 import harness.conversation
 import harness.conversation_view
-import harness.harness_status
-import harness.harness_tab
 import harness.message_queue
 import harness.pending_changes
 import harness.prompts
 import harness.review
-import harness.saved_sessions
+import harness.sessions
+import harness.status
 import harness.subagents
+import harness.tab
 import harness.tool_calls
 import harness.transcript
+import harness.workspace
 
 
 def start_session(qtbot, workspace, answers, mode="auto"):
@@ -97,7 +99,7 @@ def test_the_agent_writes_and_runs(qtbot, places):
     assert "Use tabs." in picked_backend.instructions[0] and str(places) in picked_backend.instructions[0]
     path = Path(session.target.toLocalFile())
     saved = sessions.load(path)
-    assert harness.saved_sessions.read_workspace(path) == str(places) and len(saved.turns) == 1
+    assert harness.workspace.read_workspace(path) == str(places) and len(saved.turns) == 1
     session.close()
 
 
@@ -234,7 +236,7 @@ def test_outside_mode_reaches_files_outside(qtbot, places):
         session.submit("Read the notes")
     assert "/confine" in picked_backend.asked[1][-1]["results"][0]["content"]
     assert session.run_command("confine", "") and session.outside
-    assert any(segment["icon"] == harness.harness_status.OUTSIDE_ICON for segment in session.status.left._segments)
+    assert any(segment["icon"] == harness.status.OUTSIDE_ICON for segment in session.status.left._segments)
     with qtbot.waitSignal(session.finished, timeout=5000):
         session.submit("Change the notes")
     # File changes aren't checked, even outside the workspace.
@@ -341,7 +343,7 @@ def test_sandbox_can_be_turned_off(qtbot, places):
             session.run_command("sandbox", "")
         pytest.skip("the sandbox can't run here, so it can't be turned off")
     assert session.run_command("sandbox", "") and session.unsandboxed
-    assert any(segment["icon"] == harness.harness_status.WARNING_ICON for segment in session.status.left._segments)
+    assert any(segment["icon"] == harness.status.WARNING_ICON for segment in session.status.left._segments)
     picked_backend.checks.append(fakes.make_reply("deny: It runs outside the sandbox."))
     with qtbot.waitSignal(session.finished, timeout=5000):
         session.submit("Say hi")
@@ -353,7 +355,7 @@ def test_sandbox_can_be_turned_off(qtbot, places):
 
 @needs_bubblewrap
 def test_folders_can_be_added(qtbot, places):
-    if not harness.pending_changes.is_possible(places, harness.saved_sessions.FOLDER):
+    if not harness.pending_changes.is_possible(places, harness.workspace.FOLDER):
         pytest.skip("bubblewrap can't mount a layer here")
     other = places.parent / "other"
     other.mkdir()
@@ -374,7 +376,7 @@ def test_folders_can_be_added(qtbot, places):
     with qtbot.waitSignal(session.pick_folder):
         assert session.run_command("add-dir", "")
     assert session.run_command("add-dir", "../other") and session.added == [other.resolve()]
-    assert any(segment["icon"] == harness.harness_status.FOLDER_ICON for segment in session.status.left._segments)
+    assert any(segment["icon"] == harness.status.FOLDER_ICON for segment in session.status.left._segments)
     with qtbot.waitSignal(session.finished, timeout=20000):
         session.submit("Change the other folder")
     assert str(other.resolve()) in picked_backend.instructions[0]
@@ -393,7 +395,7 @@ def test_folders_can_be_added(qtbot, places):
 
 @needs_bubblewrap
 def test_rewind_puts_files_back_exactly(qtbot, places):
-    if not harness.pending_changes.is_possible(places, harness.saved_sessions.FOLDER):
+    if not harness.pending_changes.is_possible(places, harness.workspace.FOLDER):
         pytest.skip("bubblewrap can't mount a layer here")
     original = b"caf\xe9 au lait\n"
     (places / "latin.txt").write_bytes(original)
@@ -589,7 +591,7 @@ def test_the_scratchpad_is_the_agents_own(qtbot, places):
     assert session._conversation.turns[0].changes == {}
     assert str(scratch) in picked_backend.instructions[0]
     path = Path(session.target.toLocalFile())
-    assert harness.saved_sessions.get_scratchpad(path) == scratch
+    assert path.parent / harness.sessions.SCRATCH == scratch
     session.close()
     assert scratch.exists()
     sessions.act("delete", QUrl.fromLocalFile(str(path)).toString())
@@ -615,10 +617,9 @@ def test_artifacts_open_in_the_browser(qtbot, places, monkeypatch, mode):
     assert page.read_text() == "<p>one</p>" and opened == [str(page)]
     assert picked_backend.asked[1][-1]["results"][0]["content"] == f"Made {page}, and opened it in the user's browser."
     assert session._conversation.turns[0].changes == {} and str(session._artifacts) in picked_backend.instructions[0]
-    step = next(step for step in session._conversation.turns[0].tool_calls if step.name == "make_artifact")
-    assert harness.transcript.build_line(step, {})[2] == page.as_uri()
+    assert page.as_uri() in session.blocks.get(1, "output")
     path = Path(session.target.toLocalFile())
-    assert harness.saved_sessions.get_artifacts(path) == session._artifacts
+    assert path.parent / harness.sessions.ARTIFACTS == session._artifacts
     session.close()
     sessions.act("delete", QUrl.fromLocalFile(str(path)).toString())
     assert not page.exists()
@@ -648,7 +649,7 @@ def test_artifacts_are_reached_like_the_scratchpad(qtbot, places, monkeypatch):
     with qtbot.waitSignal(session.open) as opened:
         session.act("fork", 0)
     path = Path(opened.args[0].toLocalFile())
-    copy = harness.saved_sessions.get_artifacts(path).resolve() / "logos.html"
+    copy = (path.parent / harness.sessions.ARTIFACTS).resolve() / "logos.html"
     assert copy.read_text() == '<img src="two.svg">'
     calls = sessions.load(path).turns[0].tool_calls
     assert next(step for step in calls if step.name == "make_artifact").artifact == str(copy)
@@ -664,7 +665,7 @@ def test_the_agent_keeps_memories(qtbot, places, mode):
     def make_memory_call(number, tool, **arguments):
         return {"id": f"call_{number}", "name": tool, "arguments": arguments}
 
-    memories = harness.saved_sessions.get_workspace_folder(str(places.resolve())) / "memories"
+    memories = Workspace(str(places.resolve()), fakes.Settings({})).memories
     note = "Tabs, not spaces.\nThe user asked for tabs.\nIn every file.\nEven Makefiles."
     session, picked_backend, _ = start_session(qtbot, places, [], mode=mode)
     picked_backend.answers = [
@@ -707,7 +708,7 @@ def test_the_agent_keeps_memories(qtbot, places, mode):
 # A session's pending folder is made in the session's folder once it runs a command, and stays after its tab closes.
 @needs_bubblewrap
 def test_pending_is_kept_in_the_sessions_folder(qtbot, places):
-    if not harness.pending_changes.is_possible(places, harness.saved_sessions.FOLDER):
+    if not harness.pending_changes.is_possible(places, harness.workspace.FOLDER):
         pytest.skip("bubblewrap can't mount a layer here")
     answers = [fakes.make_reply("", fakes.make_call(1, "run", command="touch made")), fakes.make_reply("Done.")]
     session, _, _ = start_session(qtbot, places, answers)
@@ -724,19 +725,15 @@ def test_pending_is_kept_in_the_sessions_folder(qtbot, places):
 def test_a_tab_makes_nothing_until_it_works(qtbot, places):
     session, _, _ = start_session(qtbot, places, [])
     session.close()
-    folder = harness.saved_sessions.get_workspace_folder(str(places.resolve()))
+    folder = Workspace(str(places.resolve()), fakes.Settings({})).folder
     assert [file.name for file in folder.iterdir()] == ["workspace.txt"]
 
 
 # Each workspace has its own folder, named after its path. Its settings.toml overrides the shared settings in its
 # sessions. Setting a value there changes only that file.
 def test_workspaces_have_their_own_folders_and_settings(qtbot, places, tmp_path):
-    assert (
-        harness.saved_sessions.get_workspace_folder("/home/me/Documents/low-orbit").name
-        == "home-me-Documents-low-orbit"
-    )
-    folder = harness.saved_sessions.get_workspace_folder(str(places))
-    folder.mkdir(parents=True)
+    assert Workspace("/home/me/Documents/low-orbit", fakes.Settings({})).folder.name == "home-me-Documents-low-orbit"
+    folder = Workspace(str(places), fakes.Settings({})).folder
     recent_workspaces = RecentWorkspaces(fakes.Settings({}))
     shared = gui.settings.Settings(tmp_path / "settings.toml", "harness")
     shared.set("harness.permissions", "ask")
@@ -842,7 +839,7 @@ def test_a_file_deleted_mid_turn_isnt_sent_again(qtbot, places, tmp_path):
     session.status.act("delete_attachment", session.status.attachments[0]["target"])
     with qtbot.waitSignal(session.finished, timeout=5000):
         session.act("approve", session.blocks.rowCount() - 1)
-    assert picked_backend.asked[-1][0] == {"role": "user", "content": gui.saved_dialogues.NO_FILES, "attachments": []}
+    assert picked_backend.asked[-1][0] == {"role": "user", "content": gui.dialogues.NO_FILES, "attachments": []}
 
 
 def test_a_missing_include_isnt_sent(qtbot, places):
@@ -864,7 +861,7 @@ def test_fork(qtbot, places):
         session.act("fork", 0)
     path = Path(opened.args[0].toLocalFile())
     fork = sessions.load(path)
-    assert fork.name.endswith("(Fork)") and harness.saved_sessions.read_workspace(path) == str(places)
+    assert fork.name.endswith("(Fork)") and harness.workspace.read_workspace(path) == str(places)
     assert len(fork.turns) == 1 and fork.turns[0].changes == {}
 
 
@@ -895,12 +892,16 @@ def test_pin_and_search(qtbot, places):
     with qtbot.waitSignal(session.finished, timeout=5000):
         session.submit("First")
     saved = Path(session.target.toLocalFile())
-    assert sessions.is_pinned(saved) and read_own_settings(session)["pinned"]
+    assert gui.dialogues.is_pinned(saved) and read_own_settings(session)["pinned"]
     assert sessions.find_dialogues()[0]["icon_button"]["name"] == "unpin"
-    assert session.run_command("pin", "") and not sessions.is_pinned(saved) and not session.badges
+    assert session.run_command("pin", "") and not gui.dialogues.is_pinned(saved) and not session.badges
+    # A pin from the list shows on the tab, and the tab's own settings written after it keep it.
+    sessions.act("pin", session.target.toString())
+    assert session.badges
     assert session.search_is_allowed
     assert session.run_command("search", "") and not session.search_is_allowed
-    assert read_own_settings(session)["ai"]["search"] is False
+    own = read_own_settings(session)
+    assert own["ai"]["search"] is False and own["pinned"]
 
 
 @needs_bubblewrap
@@ -1049,7 +1050,7 @@ def make_repository(folder):
 
 @needs_bubblewrap
 def test_commands_changes_are_the_sessions(qtbot, places, monkeypatch):
-    if not harness.pending_changes.is_possible(places, harness.saved_sessions.FOLDER):
+    if not harness.pending_changes.is_possible(places, harness.workspace.FOLDER):
         pytest.skip("bubblewrap can't mount a layer here")
     opened = []
     monkeypatch.setattr(DiffApps, "open", lambda self, *folders: opened.append(folders) or True)
@@ -1095,7 +1096,7 @@ def test_commands_changes_are_the_sessions(qtbot, places, monkeypatch):
 @needs_bubblewrap
 # With the sandbox off, and in the background, what commands change in the workspace still counts as the session's.
 def test_unsandboxed_and_background_changes_are_the_sessions(qtbot, places, monkeypatch):
-    if not harness.pending_changes.is_possible(places, harness.saved_sessions.FOLDER):
+    if not harness.pending_changes.is_possible(places, harness.workspace.FOLDER):
         pytest.skip("bubblewrap can't mount a layer here")
     opened = []
     monkeypatch.setattr(DiffApps, "open", lambda self, *folders: opened.append(folders) or True)
@@ -1210,7 +1211,7 @@ def test_a_subagent_is_done_once_its_background_work_is(qtbot, places):
 # undone.
 @needs_bubblewrap
 def test_rewinding_stops_what_its_turns_started(qtbot, places):
-    if not harness.pending_changes.is_possible(places, harness.saved_sessions.FOLDER):
+    if not harness.pending_changes.is_possible(places, harness.workspace.FOLDER):
         pytest.skip("bubblewrap can't mount a layer here")
 
     def answer_starting(messages, instructions):
@@ -1372,7 +1373,7 @@ def test_git_segment_shows_the_sessions_files(qtbot, places, monkeypatch):
 
 # A meta-command that can't be done says why, naming itself, for a popup to show.
 def test_a_failed_meta_command_says_why(qtbot, places, tmp_path, monkeypatch):
-    monkeypatch.setattr(gui.meta_commands, "COMMANDS", gui.meta_commands.COMMANDS | harness.harness_tab.COMMANDS)
+    monkeypatch.setattr(gui.meta_commands, "COMMANDS", gui.meta_commands.COMMANDS | harness.tab.COMMANDS)
     session, _, _ = start_session(qtbot, places, [])
     commands = MetaCommands(None, Sounds(gui.settings.Settings(tmp_path / "s.toml", "harness")), Theme(), Fonts())
     reasons = []
