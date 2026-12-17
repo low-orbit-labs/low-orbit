@@ -1,9 +1,9 @@
 from pathlib import Path, PurePosixPath
 from PySide6.QtCore import QUrl
 from fakes import BackendAccounts, Fonts, Settings, Theme
-from harness.harness_tab import HarnessTab
 from harness.hosts import Hosts
 from harness.recent_workspaces import RecentWorkspaces
+from harness.tab import HarnessTab
 from harness.workspace_files import Missing, RemoteFiles, ToolError, WorkspaceFiles
 from shell.ssh import SshHost
 

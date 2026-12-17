@@ -1,14 +1,13 @@
 from collections.abc import Callable
-from gui.markdown import WebSearch
-from gui.saved_dialogues import Attachment
-from harness.saved_sessions import MessageStep, SessionTurn, TextStep, ToolCallStep
+from gui.dialogues import Attachment, WebSearch
+from harness.sessions import MessageStep, SessionTurn, TextStep, ToolCallStep
 
-import gui.saved_dialogues
+import gui.dialogues
 
 STOPPED = "The user stopped this."
 
 
-# A session's turns, each a harness.saved_sessions.SessionTurn, and the one the agent is working on.
+# A session's turns, each a harness.sessions.SessionTurn, and the one the agent is working on.
 class Conversation:
     def __init__(self):
         self.turns = []
@@ -194,7 +193,7 @@ class Conversation:
 
         def build_user_message(earlier: SessionTurn) -> dict:
             attachments = read_files([*earlier.attached, *earlier.included])
-            content = earlier.message or ("" if attachments else gui.saved_dialogues.NO_FILES)
+            content = earlier.message or ("" if attachments else gui.dialogues.NO_FILES)
             return {"role": "user", "content": content, "attachments": attachments}
 
         # An earlier turn's messages. Those sent while the agent worked get their attachments back from their steps.

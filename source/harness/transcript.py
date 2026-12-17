@@ -1,15 +1,11 @@
 from collections.abc import Callable
-from pathlib import Path
-from gui.saved_dialogues import Attachment
-from harness.saved_sessions import MessageStep, SessionTurn, TextStep, ToolCallStep
+from gui.dialogues import Attachment
+from harness.sessions import MessageStep, SessionTurn, TextStep, ToolCallStep
 
 import re
 
 import harness.tools
 
-# Codicons' chevrons, after a line whose details can be shown, pointing down while they are.
-CHEVRON = "\ueab6"
-CHEVRON_OPEN = "\ueab4"
 # The most lines of a call's details shown.
 DETAIL_LINES = 60
 # How many characters of the start and of the end of a command's output the model is told. The middle is cut.
@@ -53,72 +49,6 @@ def get_last_text(turn: SessionTurn) -> str:
 # Counts a file as changed in the turn: what it held before its first change there, and what it holds now.
 def record_change(turn: SessionTurn, path: str, before: str | dict | None, after: str | dict | None):
     turn.changes.setdefault(path, {"before": before})["after"] = after
-
-
-# A call as a line in its reply, as (parts, style, href), with parts in the form gui.markdown.render takes. The style
-# is red if the call failed, and yellow while it waits to be allowed. printed and preview are as build_details takes
-# them. shown is whether the line's details show, which its chevron reflects.
-def build_line(
-    step: ToolCallStep, subagents: dict, printed: bytes | None = None, preview: str | None = None, shown: bool = False
-) -> tuple[list[tuple[str, str]], str, str]:
-    arguments = step.arguments or {}
-    state = step.state
-    name = step.name
-    tool = harness.tools.find_tool(name)
-    doing, done, subject = tool.doing, tool.done, arguments.get(tool.subject, "")
-    # kind is how the subject is shown, as code unless set otherwise. after is the text that follows the subject, and
-    # ended is the text that follows that once the call is done.
-    kind, after, ended = "code", "", ""
-    if tool.edits and step.diff:
-        lines = step.diff.split("\n")
-        added = sum(line.startswith("+") for line in lines)
-        removed = sum(line.startswith("-") for line in lines)
-        ended = f"  +{added} −{removed}"
-    elif name == "run":
-        subject = " ".join(str(subject).split())
-        subject = subject if len(subject) <= 80 else subject[:79] + "…"
-        after = " in the scratchpad" if arguments.get("scratch") is True else ""
-        if arguments.get("background"):
-            doing = done = "Started"
-            after += " in the background"
-            if step.code is not None:
-                ended = " · it ended" + (f", exit {step.code}" if step.code else "")
-        else:
-            ended += f" · {step.duration}" if step.duration else ""
-            ended += f" · exit {step.code}" if step.code else ""
-    elif name == "task":
-        kind = "prose"
-        if step.reply is not None:
-            ended = " · done"
-    elif name == "recall":
-        kind = "prose"
-        # recall without a query lists every memory.
-        if not subject:
-            doing, done = "Recalling memories", "Recalled memories"
-    # A call that the checker turned down or couldn't check says why.
-    if state == "asking":
-        verb, note, style = tool.asks, f" — {step.doubt}" if step.doubt else "", "yellow"
-    elif state in ("waiting", "checking", "running"):
-        verb, note, style = doing, "…", ""
-    elif step.failed:
-        verb, note, style = done, f"{ended} — {step.reason}".rstrip(" —"), "red"
-    else:
-        verb, note, style = done, ended, ""
-    if name == "task":
-        href = f"action:transcript:{step.id}" if step.subagent in subagents else f"action:details:{step.id}"
-    elif step.artifact:
-        href = Path(step.artifact).as_uri()
-    else:
-        href = f"action:details:{step.id}" if build_details(step, printed, preview) else ""
-    parts = [
-        (f"{tool.icon} ", "icon"),
-        (f"{verb} " if subject else verb, "prose"),
-        (subject, kind),
-        (after + note, "prose"),
-    ]
-    if href.startswith("action:details:"):
-        parts += [(" ", "prose"), (CHEVRON_OPEN if shown else CHEVRON, "icon")]
-    return parts, style, href
 
 
 # What a call's line shows when it's clicked, as Markdown, or "" for nothing. printed is what the call's command has

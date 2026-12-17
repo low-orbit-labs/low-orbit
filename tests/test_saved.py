@@ -1,11 +1,10 @@
 from pathlib import Path
 from PySide6.QtCore import QUrl
-from chat.saved_chats import ChatTurn, SavedChats
+from chat.chats import ChatTurn, SavedChats
 from gui.auto_delete_setting import AutoDeleteSetting
-from gui.markdown import WebSearch
-from gui.saved_dialogues import Attachment, Dialogue
+from gui.dialogues import Attachment, Dialogue, WebSearch
 from harness.recent_workspaces import RecentWorkspaces
-from harness.saved_sessions import MessageStep, SessionTurn, TextStep
+from harness.sessions import MessageStep, SessionTurn, TextStep
 from harness.workspace import Workspace
 
 import dataclasses
@@ -14,9 +13,10 @@ import os
 import time
 
 import fakes
-import gui.saved_dialogues
+import gui.dialogues
 import harness.recent_workspaces
-import harness.saved_sessions
+import harness.sessions
+import harness.workspace
 import shell.ssh
 
 
@@ -30,7 +30,7 @@ def test_chats_save_pin_find_and_delete(qtbot, tmp_path):
     assert [row["text"] for row in chats.find_dialogues("")] == ["No chats are saved yet."]
     data = b"hello"
     first = chats.make_path()
-    attachment = gui.saved_dialogues.keep_attachment(first.parent, "a.txt", "text/plain", data)
+    attachment = gui.dialogues.keep_attachment(first.parent, "a.txt", "text/plain", data)
     file_name = attachment.file_name
     chats.save(first, make_chat("First", attachment))
     second = chats.make_path()
@@ -42,7 +42,7 @@ def test_chats_save_pin_find_and_delete(qtbot, tmp_path):
     # Pinning changes only the chat's settings, so its turns' file keeps its modified time.
     changed = first.stat().st_mtime_ns
     chats.act("pin", target)
-    assert chats.is_pinned(first) and "pinned = true" in (first.parent / "settings.toml").read_text()
+    assert gui.dialogues.is_pinned(first) and "pinned = true" in (first.parent / "settings.toml").read_text()
     assert first.stat().st_mtime_ns == changed
     rows = chats.find_dialogues("")
     assert [row["text"] for row in rows] == ["First", "Second", "Delete all"]
@@ -55,17 +55,18 @@ def test_chats_save_pin_find_and_delete(qtbot, tmp_path):
     # A new SavedChats reads the pin and the attachment back from disk.
     again = SavedChats(tmp_path, fakes.Settings({}))
     saved = Attachment("a.txt", "text/plain", file_name)
-    assert again.is_pinned(first) and gui.saved_dialogues.read_files(first.parent, [saved])[0]["data"] == data
+    assert again.rows[0]["icon_button"]["name"] == "unpin"
+    assert gui.dialogues.read_files(first.parent, [saved])[0]["data"] == data
     with qtbot.waitSignal(chats.deleted_by_user):
         chats.delete_all()
     assert not second.parent.exists() and first.exists()
     chats.act("delete", target)
     assert not first.parent.exists()
-    # A chat that isn't in a folder of its own, like one opened from elsewhere, is deleted with only its files.
+    # A list deletes only the chats in its folder, not a file opened from elsewhere.
     loose = tmp_path / "loose.json"
     chats.save(loose, make_chat("Loose"))
     chats.act("delete", QUrl.fromLocalFile(str(loose)).toString())
-    assert not loose.exists() and not (tmp_path / "name.txt").exists() and tmp_path.exists()
+    assert loose.exists()
 
 
 # A chat is kept as files: its turns, those its summary covers marked, its name, its summary and its tokens. Each is
@@ -91,7 +92,7 @@ def test_a_chat_is_kept_as_files(tmp_path):
     chats.save(other, make_chat("Other"))
     changed = path.stat().st_mtime_ns
     chats.save(path, dataclasses.replace(saved, name="Renamed"))
-    assert path.stat().st_mtime_ns == changed and chats.paths == [other, path] and chats.get_name(path) == "Renamed"
+    assert path.stat().st_mtime_ns == changed and chats.paths == [other, path] and chats.load(path).name == "Renamed"
     chats.save(path, dataclasses.replace(saved, compaction_summary=None, summary_cutoff=0))
     assert chats.paths == [path, other] and not (path.parent / "compaction_summary.txt").exists()
 
@@ -166,31 +167,32 @@ def test_a_session_turn_is_parsed_without_what_isnt_as_expected():
 def test_a_sessions_attachments_are_kept_as_files(saved_sessions):
     sessions = Workspace("/a", fakes.Settings({})).sessions
     path = sessions.make_path()
-    asked = gui.saved_dialogues.keep_attachment(path.parent, "a.txt", "text/plain", b"asked")
-    told = gui.saved_dialogues.keep_attachment(path.parent, "b.txt", "text/plain", b"told")
+    asked = gui.dialogues.keep_attachment(path.parent, "a.txt", "text/plain", b"asked")
+    told = gui.dialogues.keep_attachment(path.parent, "b.txt", "text/plain", b"told")
     step = MessageStep("More", [], [told], True)
     turn = SessionTurn(message="Hi", attached=[asked], steps=[step])
     sessions.save(path, Dialogue("Files", turns=[turn]))
     # A new SavedSessions reads the session back, and its attachments come from their files.
     loaded = Workspace("/a", fakes.Settings({})).sessions.load(path)
     assert loaded == Dialogue("Files", turns=[turn])
-    files = gui.saved_dialogues.read_files(path.parent, loaded.attachments)
+    files = gui.dialogues.read_files(path.parent, loaded.attachments)
     assert [file["data"] for file in files] == [b"asked", b"told"]
     fork = sessions.make_path()
-    gui.saved_dialogues.copy_attachments(path.parent, fork.parent, [asked])
+    gui.dialogues.copy_attachments(path.parent, fork.parent, [asked])
     assert [file.name for file in (fork.parent / "attachments").iterdir()] == [asked.file_name]
 
 
 def test_sessions_are_found_by_workspace(saved_sessions):
     sessions = Workspace("/a", fakes.Settings({})).sessions
     here = sessions.make_path()
-    sessions.save(here, Dialogue("Here"), pin=True)
+    sessions.save(here, Dialogue("Here"))
+    sessions.act("pin", QUrl.fromLocalFile(str(here)).toString())
     others = Workspace("/b", fakes.Settings({})).sessions
     others.save(others.make_path(), Dialogue("There"))
     rows = sessions.find_dialogues(current=QUrl.fromLocalFile(str(here)).toString())
     assert [(row["text"], row["current"]) for row in rows] == [("Here", True)]
-    assert Workspace("/a", fakes.Settings({})).sessions.is_pinned(here)
-    assert harness.saved_sessions.read_workspace(here) == "/a"
+    assert gui.dialogues.is_pinned(here)
+    assert harness.workspace.read_workspace(here) == "/a"
     # Of two workspaces whose paths give their folders the same name, the one opened first keeps the name, even before
     # it saves a session, and the other gets a number after it.
     spaced = Workspace("/a b", fakes.Settings({}))
@@ -208,8 +210,9 @@ def test_sessions_are_deleted_with_their_scratchpads(saved_sessions):
     named = {}
     for name, store in [("Kept", sessions), ("Gone", sessions), ("Other", others)]:
         named[name] = store.make_path()
-        store.save(named[name], Dialogue(name), pin=name == "Kept")
-        harness.saved_sessions.get_scratchpad(named[name]).mkdir(parents=True)
+        store.save(named[name], Dialogue(name))
+        (named[name].parent / harness.sessions.SCRATCH).mkdir(parents=True)
+    sessions.act("pin", QUrl.fromLocalFile(str(named["Kept"])).toString())
     (named["Gone"].parent / "pending" / "work").mkdir(parents=True, mode=0)
     rows = sessions.find_dialogues()
     assert [row["text"] for row in rows] == ["Kept", "Gone", "Delete all"]
@@ -220,7 +223,7 @@ def test_sessions_are_deleted_with_their_scratchpads(saved_sessions):
     assert deleted == [QUrl.fromLocalFile(str(named["Gone"])).toString()]
     assert [row["text"] for row in sessions.find_dialogues()] == ["Kept"]
     assert not named["Gone"].parent.exists()
-    assert harness.saved_sessions.get_scratchpad(named["Kept"]).exists() and named["Other"].exists()
+    assert (named["Kept"].parent / harness.sessions.SCRATCH).exists() and named["Other"].exists()
     target = QUrl.fromLocalFile(str(named["Kept"])).toString()
     sessions.act("unpin", target)
     sessions.act("delete", target)
@@ -254,11 +257,12 @@ def test_old_dialogues_are_deleted_with_the_setting_on(saved_sessions, tmp_path)
     chats = SavedChats(tmp_path / "chats", fakes.Settings({}))
     old, pinned, new = (chats.make_path() for _ in range(3))
     for path in (old, pinned, new):
-        chats.save(path, make_chat(path.parent.name), pin=path == pinned)
+        chats.save(path, make_chat(path.parent.name))
+    chats.act("pin", QUrl.fromLocalFile(str(pinned)).toString())
     sessions = Workspace("/a", fakes.Settings({})).sessions
     old_session = sessions.make_path()
     sessions.save(old_session, Dialogue("Old"))
-    (old_session.parent / "scratch").mkdir()
+    (old_session.parent / harness.sessions.SCRATCH).mkdir()
     month_ago = time.time() - 31 * 24 * 60 * 60
     for path in (old, pinned, old_session):
         os.utime(path, (month_ago, month_ago))
@@ -280,13 +284,21 @@ def test_auto_delete_is_switched_in_the_apps_settings(qtbot, tmp_path):
 
 # A session's folder stays whether or not the session was saved, and so do the workspace's memories.
 def test_starting_deletes_nothing(saved_sessions):
-    folder = harness.saved_sessions.get_workspace_folder("/workspace")
+    folder = Workspace("/workspace", fakes.Settings({})).folder
     left = folder / "sessions" / "left"
     (left / "scratch").mkdir(parents=True)
     (left / "pending" / "tmp").mkdir(parents=True)
     (folder / "memories").mkdir()
     Workspace("/workspace", fakes.Settings({}))
     assert (left / "scratch").exists() and (left / "pending" / "tmp").exists() and (folder / "memories").exists()
+
+
+# Two windows' visits are both kept, since each reads the recent folders again before adding its own.
+def test_recent_folders_are_kept_across_windows(saved_sessions):
+    first, second = RecentWorkspaces(fakes.Settings({})), RecentWorkspaces(fakes.Settings({}))
+    first.visit("/a")
+    second.visit("/b")
+    assert harness.recent_workspaces.read_recent_folders() == ["/b", "/a"]
 
 
 def test_open_tabs_are_kept_by_folder(saved_sessions, tmp_path):

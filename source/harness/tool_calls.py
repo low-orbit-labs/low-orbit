@@ -3,7 +3,7 @@ from typing import Final
 from PySide6.QtCore import QObject, QTimer
 from ai.llm import LLM
 from ai.picked_backend import PickedBackend
-from harness.saved_sessions import ToolCallStep
+from harness.sessions import ToolCallStep
 
 import re
 

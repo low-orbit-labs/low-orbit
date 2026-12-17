@@ -1,4 +1,5 @@
 from collections.abc import Callable
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Final
 from PySide6.QtCore import QObject, QProcess
@@ -6,7 +7,6 @@ from PySide6.QtGui import QFont, QTextCharFormat
 from gui.meta_commands import MetaCommandHighlighter
 from gui.theme import Theme
 
-import dataclasses
 import itertools
 import os
 import re
@@ -16,7 +16,7 @@ import terminal.shells
 
 
 # How the input shows one kind of span. color is the name of one of the theme's colors.
-@dataclasses.dataclass(frozen=True)
+@dataclass(frozen=True)
 class HighlightStyle:
     color: str | None = None
     bold: bool = False

@@ -9,7 +9,7 @@ import functools
 import PySide6.QtCore
 import pytest
 
-import gui.saved_dialogues
+import gui.dialogues
 import harness.includes
 
 
@@ -35,7 +35,7 @@ def files(tmp_path):
 
 
 def test_collect_reads_files_and_folders(files, tmp_path):
-    keep = functools.partial(gui.saved_dialogues.keep_attachment, tmp_path)
+    keep = functools.partial(gui.dialogues.keep_attachment, tmp_path)
     text = "See @[src/main.py], @[src] and @[notes file.md]."
     included, problems = harness.includes.collect_included(files, text, keep)
     assert problems == []
@@ -44,7 +44,7 @@ def test_collect_reads_files_and_folders(files, tmp_path):
         ("src/", "text/plain"),
         ("notes file.md", "text/plain"),
     ]
-    assert gui.saved_dialogues.read_files(tmp_path, [included[1]])[0]["data"] == b"src/main.py"
+    assert gui.dialogues.read_files(tmp_path, [included[1]])[0]["data"] == b"src/main.py"
 
 
 def test_collect_says_why_it_cant(files):

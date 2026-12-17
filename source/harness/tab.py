@@ -6,11 +6,11 @@ from ai.backend_accounts import BackendAccounts
 from ai.compactor import Compactor
 from ai.llm import LLM, TokenUsage
 from ai.picked_backend import PickedBackend
+from gui.dialogues import Attachment, Dialogue
 from gui.fonts import Fonts
 from gui.history import History
 from gui.meta_commands import MetaCommandError, MetaCommandInputError
 from gui.response_blocks import ResponseBlocks
-from gui.saved_dialogues import Attachment, Dialogue
 from gui.settings import Settings
 from gui.theme import Theme
 from harness.agent import Agent
@@ -18,12 +18,12 @@ from harness.command_runner import CommandRunner
 from harness.conversation import Conversation
 from harness.conversation_view import ConversationView
 from harness.diffs import DiffApps
-from harness.harness_status import HarnessStatus
 from harness.includes import IncludeCompleter, IncludeHighlighter
 from harness.message_queue import MessageQueue
 from harness.recent_workspaces import RecentWorkspaces
 from harness.review import Review
-from harness.saved_sessions import MessageStep, SessionTurn, ToolCallStep
+from harness.sessions import MessageStep, SessionTurn, ToolCallStep
+from harness.status import HarnessStatus
 from harness.subagents import Subagents
 from harness.tool_calls import ToolCalls
 from harness.workspace_files import RemoteFiles, ToolError
@@ -41,9 +41,9 @@ import PySide6.QtCore
 import ai.attachments
 import ai.llm
 import ai.markdown
+import gui.dialogues
 import gui.markdown
 import gui.response_blocks
-import gui.saved_dialogues
 import gui.status
 import harness.artifacts
 import harness.conversation
@@ -53,10 +53,11 @@ import harness.includes
 import harness.memories
 import harness.prompts
 import harness.sandbox
-import harness.saved_sessions
+import harness.sessions
 import harness.subagents
 import harness.tools
 import harness.transcript
+import harness.workspace
 import harness.workspace_files
 import shell.ssh
 
@@ -170,9 +171,7 @@ class HarnessTab(QObject):
         # and only in memory before. A subagent's are only in memory, over its parent's.
         if not subagent:
             settings = settings.override_with(own.settings_file)
-        self._settings = settings.override_with(
-            path.parent / gui.saved_dialogues.SETTINGS if path is not None else None
-        )
+        self._settings = settings.override_with(path.parent / gui.dialogues.SETTINGS if path is not None else None)
         self._theme = theme
         self._fonts = fonts
         # Set by _open_session: the scratchpad, the artifacts folder, the file the session is or will be saved in, and
@@ -305,8 +304,8 @@ class HarnessTab(QObject):
         accounts.changed.connect(self.reach_changed)
         # The worktree where /git shows the session's changes to stage, while it's open.
         self._review = Review(self)
-        # Whether to pin the session once it's saved, as when /pin comes before the first message.
-        self._pin = False
+        # A list's pin button writes the session's settings.toml, so the tab reads it again before it shows its pin.
+        self._sessions.changed.connect(self._settings.reload)
         self._sessions.changed.connect(self.badges_changed)
         self.target_changed.connect(self.badges_changed)
         self._status = HarnessStatus(self, self._sessions, self._commands, self._subagents, self)
@@ -628,7 +627,7 @@ class HarnessTab(QObject):
 
     @property
     def pinned(self) -> bool:
-        return self._pin or (self._path is not None and self._sessions.is_pinned(self._path))
+        return self._subagent is None and self._settings.get("pinned") is True
 
     # Whether a call waits to be allowed, which the list of subagents on the parent's status bar shows.
     @property
@@ -759,14 +758,11 @@ class HarnessTab(QObject):
             self._settings.set("ai.search", not self.search_is_allowed)
             self.reach_changed.emit()
             return True
-        # The tab shows the pin, so there's no notice. A session that isn't saved yet, like an empty one, is pinned once
-        # it's saved.
-        if name == "pin" and self._path is not None:
-            self._sessions.act("unpin" if self.pinned else "pin", self.target.toString())
-            return True
+        # The tab shows the pin, so there's no notice. The pin is one of the session's own settings, which a session
+        # that isn't saved yet, like an empty one, keeps in memory until it's saved.
         if name == "pin":
-            self._pin = not self._pin
-            self.badges_changed.emit()
+            self._settings.set("pinned", None if self.pinned else True)
+            self._sessions.changed.emit()
             return True
         if name == "compact":
             if self.busy:
@@ -828,7 +824,7 @@ class HarnessTab(QObject):
         noted = [file for note in self._notes for file in note["included"]]
         kept = [*Dialogue(turns=self._conversation.turns).attachments, *self._pending.items, *queued, *noted]
         if all(file.file_name != file_name for file in kept):
-            (self._folder / gui.saved_dialogues.ATTACHMENTS / file_name).unlink(missing_ok=True)
+            (self._folder / gui.dialogues.ATTACHMENTS / file_name).unlink(missing_ok=True)
 
     def close(self):
         self._stop()
@@ -865,7 +861,7 @@ class HarnessTab(QObject):
             return (
                 f"The folder {ai.markdown.make_code_span(str(folder))} is added already, or in one added, or holds one."
             )
-        if harness.saved_sessions.FOLDER.resolve().is_relative_to(folder):
+        if harness.workspace.FOLDER.resolve().is_relative_to(folder):
             return (
                 f"The folder {ai.markdown.make_code_span(str(folder))} holds the app's own files, so it can't be added."
             )
@@ -894,18 +890,20 @@ class HarnessTab(QObject):
         if self._subagent:
             self._scratch = self._subagent.get("scratch")
         elif self._host is None and harness.sandbox.find_sandbox_problem() is None:
-            self._scratch = harness.saved_sessions.get_scratchpad(self._own_path).resolve()
+            self._scratch = (self._folder / harness.sessions.SCRATCH).resolve()
         # Artifacts are kept on this machine even for a workspace on another, since they open in this machine's browser.
         if self._subagent:
             self._artifacts = self._subagent.get("artifacts")
         else:
-            self._artifacts = harness.saved_sessions.get_artifacts(self._own_path).resolve()
+            self._artifacts = (self._folder / harness.sessions.ARTIFACTS).resolve()
         # Reset so the session is given the memories as they are when it starts.
         self._remembered = None
-        # A session that can't be read starts anew, its settings only in memory until it's saved.
+        # A session that can't be read starts anew, its settings only in memory until it's saved. It isn't pinned, even
+        # if the session the tab had was.
         if saved is None:
             saved = Dialogue()
             self._settings.move_to(None)
+            self._settings.set("pinned", None)
         # The name from /name or from the assistant, or None while it has neither.
         self._name = None
         self._commands.unsandboxed = self._settings.get("unsandboxed") is True
@@ -1010,11 +1008,11 @@ class HarnessTab(QObject):
 
     # Keeps a file given with a message among the attachments in the session's folder.
     def _keep_attachment(self, name: str, mime_type: str, data: bytes) -> Attachment:
-        return gui.saved_dialogues.keep_attachment(self._folder, name, mime_type, data)
+        return gui.dialogues.keep_attachment(self._folder, name, mime_type, data)
 
     # Attachments as the files a message is sent with, each {name, mime_type, data}, without any that are gone.
     def _read_files(self, attachments: list[Attachment]) -> list[dict]:
-        return gui.saved_dialogues.read_files(self._folder, attachments)
+        return gui.dialogues.read_files(self._folder, attachments)
 
     # The model that checks commands in Auto mode: the tab's assistant, unless the Settings page picks the main model.
     # A subagent uses its parent's.
@@ -1328,11 +1326,11 @@ class HarnessTab(QObject):
             self._path = self._own_path
             self.target_changed.emit()
         try:
-            pin, self._pin = self._pin, False
-            # The session's settings, only in memory until now, go to its folder first, since its pin is written to them.
+            # The session's settings, only in memory until now, go to its folder with its first save, its pin among
+            # them.
             if first:
-                self._settings.move_to(self._path.parent / gui.saved_dialogues.SETTINGS)
-            self._sessions.save(self._path, self._build_session(self._conversation.turns), pin)
+                self._settings.move_to(self._path.parent / gui.dialogues.SETTINGS)
+            self._sessions.save(self._path, self._build_session(self._conversation.turns))
         except OSError as error:
             self.show_notice(f"Couldn't save the session: {error.strerror}")
             return
@@ -1359,17 +1357,17 @@ class HarnessTab(QObject):
         fork.name = f"{self.name} (Fork)"
         fork.num_tokens = sum(turn.num_tokens for turn in turns)
         path = self._sessions.make_path()
-        artifacts = harness.saved_sessions.get_artifacts(path).resolve()
+        artifacts = (path.parent / harness.sessions.ARTIFACTS).resolve()
         for step in [step for turn in turns for step in turn.tool_calls if step.artifact]:
             step.artifact = str(artifacts / Path(step.artifact).name)
         try:
-            gui.saved_dialogues.copy_attachments(self._folder, path.parent, fork.attachments)
-            self._settings.copy_to(path.parent / gui.saved_dialogues.SETTINGS)
+            gui.dialogues.copy_attachments(self._folder, path.parent, fork.attachments)
+            self._settings.copy_to(path.parent / gui.dialogues.SETTINGS)
             self._sessions.save(path, fork)
         except OSError as error:
             return f"Couldn't save the fork: {error.strerror}"
         for folder, target in [
-            (self._scratch, harness.saved_sessions.get_scratchpad(path)),
+            (self._scratch, path.parent / harness.sessions.SCRATCH),
             (self._artifacts, artifacts),
         ]:
             if folder is not None and folder.exists():

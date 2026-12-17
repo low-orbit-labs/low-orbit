@@ -2,8 +2,8 @@ from argparse import ArgumentParser
 from pathlib import Path
 from PySide6.QtCore import QObject, QUrl
 from ai.output_speech import OutputSpeech
-from chat.chat_tab import ChatTab
-from chat.saved_chats import SavedChats
+from chat.chats import SavedChats
+from chat.tab import ChatTab
 from gui.app import App
 from gui.auto_delete_setting import AutoDeleteSetting
 from gui.sounds import SoundPlayer
@@ -12,14 +12,14 @@ import sys
 
 import PySide6.QtQml
 
-import chat.chat_tab
-import chat.saved_chats
+import chat.chats
+import chat.tab
 
 
 def main() -> int:
     ArgumentParser(prog="lo-chat", description="Chat with the AI model of your choice.").parse_args()
     app = App("Low-Orbit Chat", "chat", Path(__file__).parent, assistant=True)
-    chats = SavedChats(chat.saved_chats.FOLDER, app.settings)
+    chats = SavedChats(chat.chats.FOLDER, app.settings)
     PySide6.QtQml.qmlRegisterSingletonInstance(SavedChats, "chat", 1, 0, "SavedChats", chats)
     auto_delete = AutoDeleteSetting(app.settings)
     PySide6.QtQml.qmlRegisterSingletonInstance(AutoDeleteSetting, "chat", 1, 0, "AutoDelete", auto_delete)
@@ -37,7 +37,7 @@ def main() -> int:
 
     return app.run(
         make_session,
-        chat.chat_tab.COMMANDS,
+        chat.tab.COMMANDS,
         tab_keys={"new_incognito_tab": ("New incognito tab", "Ctrl+Shift+N", "incognito:")},
         popup_keys={"toggle_chats": ("Toggle saved chats", "Ctrl+O", "chats")},
         command_keys={"read": "Ctrl+Shift+R"},

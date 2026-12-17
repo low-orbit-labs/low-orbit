@@ -8,13 +8,13 @@ from ai.compactor import Compactor
 from ai.llm import LLM, TokenUsage
 from ai.output_speech import OutputSpeech
 from ai.picked_backend import PickedBackend
-from chat.saved_chats import ChatTurn, SavedChats
+from chat.chats import ChatTurn, SavedChats
+from gui.dialogues import Attachment, Dialogue, WebSearch
 from gui.fonts import Fonts
 from gui.history import History
-from gui.markdown import MarkdownHighlighter, WebSearch
+from gui.markdown import MarkdownHighlighter
 from gui.meta_commands import MetaCommandError, MetaCommandInputError
 from gui.response_blocks import ResponseBlocks
-from gui.saved_dialogues import Attachment, Dialogue
 from gui.settings import Settings
 from gui.status import Segments
 from gui.theme import Theme
@@ -28,9 +28,9 @@ import ai.attachments
 import ai.llm
 import ai.markdown
 import ai.output_speech
+import gui.dialogues
 import gui.markdown
 import gui.response_blocks
-import gui.saved_dialogues
 import gui.status
 
 INSTRUCTIONS = (
@@ -146,9 +146,7 @@ class ChatTab(QObject):
         # The chat's own settings, over the app's: what the tab picked, like its model, and whether replies can search
         # the web. They're in the chat's settings.toml once it's saved, and only in memory before. A new chat the tab
         # starts keeps them.
-        self._settings = settings.override_with(
-            path.parent / gui.saved_dialogues.SETTINGS if path is not None else None
-        )
+        self._settings = settings.override_with(path.parent / gui.dialogues.SETTINGS if path is not None else None)
         # Searching follows the app's default until /search sets it, so the status bar follows the Settings page.
         accounts.changed.connect(self.search_is_allowed_changed)
         # The tab's own models, which the status bar's picker changes.
@@ -201,6 +199,8 @@ class ChatTab(QObject):
         # True once its chat is deleted from the list of chats. It's then no longer saved, and its tab closes.
         self._deleted = False
         chats.deleted_by_user.connect(self._on_deleted_by_user)
+        # A list's pin button writes the chat's settings.toml, so the tab reads it again before it shows its pin.
+        chats.changed.connect(self._settings.reload)
         chats.changed.connect(self.badges_changed)
         self.target_changed.connect(self.badges_changed)
         self.incognito_changed.connect(self.badges_changed)
@@ -397,8 +397,7 @@ class ChatTab(QObject):
 
     @property
     def pinned(self) -> bool:
-        saved = self._path is not None and self._chats.is_pinned(self._path)
-        return not self._incognito and (self._pin or saved)
+        return not self._incognito and self._settings.get("pinned") is True
 
     # The files the chat's messages have, which the status bar lists.
     @property
@@ -421,7 +420,7 @@ class ChatTab(QObject):
         if self._path is not None:
             folder = self._folder
             self._open_chat(None)
-            gui.saved_dialogues.copy_attachments(folder, self._folder, self._pending.items)
+            gui.dialogues.copy_attachments(folder, self._folder, self._pending.items)
         elif self._incognito and not self._turns:
             self._name = None
             self._namer.cancel()
@@ -465,13 +464,11 @@ class ChatTab(QObject):
             self.toggle_incognito()
         elif name == "pin" and self._incognito:
             raise MetaCommandError("The meta-command `/pin` can't pin an incognito chat, since it isn't saved.")
-        # The tab's icon shows the pin, so /pin prints nothing. A new chat isn't saved yet, so it's pinned later, once
-        # it's saved. One rewound to no turns is still saved.
-        elif name == "pin" and self._path is not None:
-            self._chats.act("unpin" if self.pinned else "pin", self.target.toString())
+        # The tab's icon shows the pin, so /pin prints nothing. The pin is one of the chat's own settings, which a new
+        # chat keeps in memory until it's saved.
         elif name == "pin":
-            self._pin = not self._pin
-            self.badges_changed.emit()
+            self._settings.set("pinned", None if self.pinned else True)
+            self._chats.changed.emit()
         # Opens the chat with exactly this name, or else the only chat that has every word. If several have them, opens
         # the list searched for the words.
         elif name == "resume" and argument:
@@ -531,7 +528,7 @@ class ChatTab(QObject):
         self._save()
         queued = [attachment for _, attachments, _ in self._queue for attachment in attachments]
         if all(attachment.file_name != file_name for attachment in [*self._pending.items, *queued]):
-            (self._folder / gui.saved_dialogues.ATTACHMENTS / file_name).unlink(missing_ok=True)
+            (self._folder / gui.dialogues.ATTACHMENTS / file_name).unlink(missing_ok=True)
 
     def close(self):
         self._stop()
@@ -561,7 +558,7 @@ class ChatTab(QObject):
 
     # Keeps a file for the next message, in the chat's folder.
     def _keep_attachment(self, name: str, mime_type: str, data: bytes) -> Attachment:
-        return gui.saved_dialogues.keep_attachment(self._folder, name, mime_type, data)
+        return gui.dialogues.keep_attachment(self._folder, name, mime_type, data)
 
     # A chat that was never saved, like an incognito one, leaves no folder behind, even when the app quits.
     def _remove_unsaved_folder(self):
@@ -574,12 +571,12 @@ class ChatTab(QObject):
         self._path = path if opened is not None else None
         # Where the chat is saved, or will be. The files given with its messages are kept there from the start.
         self._folder = (self._path or self._chats.make_path()).parent
-        # Whether the chat is pinned before it's saved, like while it's empty. Once it's saved, SavedChats knows.
-        self._pin = False
-        # A new chat's settings stay in memory until it's saved, and the file of the chat the tab had stays as it is.
+        # A new chat's settings stay in memory until it's saved, and the file of the chat the tab had stays as it is. It
+        # isn't pinned, even if that chat was.
         if opened is None:
             opened = Dialogue()
             self._settings.move_to(None)
+            self._settings.set("pinned", None)
         # The name from /name or from the assistant, or None while it has neither. A name still coming from the
         # assistant is for the chat the tab showed before.
         self._name = None
@@ -661,8 +658,8 @@ class ChatTab(QObject):
 
         # A turn's message with its attachments' data, without any that are gone.
         def build_user_message(asked: ChatTurn) -> dict:
-            files = gui.saved_dialogues.read_files(self._folder, asked.attachments)
-            content = asked.message or ("" if files else gui.saved_dialogues.NO_FILES)
+            files = gui.dialogues.read_files(self._folder, asked.attachments)
+            content = asked.message or ("" if files else gui.dialogues.NO_FILES)
             return {"role": "user", "content": content, "attachments": files}
 
         messages = []
@@ -859,8 +856,8 @@ class ChatTab(QObject):
         fork.num_tokens = sum(turn.num_tokens for turn in turns)
         path = self._chats.make_path()
         try:
-            gui.saved_dialogues.copy_attachments(self._folder, path.parent, fork.attachments)
-            self._settings.copy_to(path.parent / gui.saved_dialogues.SETTINGS)
+            gui.dialogues.copy_attachments(self._folder, path.parent, fork.attachments)
+            self._settings.copy_to(path.parent / gui.dialogues.SETTINGS)
             self._chats.save(path, fork)
         except OSError as error:
             return f"Couldn't save the fork: {error.strerror}"
@@ -898,14 +895,13 @@ class ChatTab(QObject):
             return
         first = self._path is None
         if first:
-            self._path = self._folder / gui.saved_dialogues.TURNS
+            self._path = self._folder / gui.dialogues.TURNS
             self.target_changed.emit()
-        pin, self._pin = self._pin, False
         try:
-            # The chat's settings, only in memory until now, go to its folder first, since its pin is written to them.
+            # The chat's settings, only in memory until now, go to its folder with its first save, its pin among them.
             if first:
-                self._settings.move_to(self._folder / gui.saved_dialogues.SETTINGS)
-            self._chats.save(self._path, self._build_chat(self._turns), pin)
+                self._settings.move_to(self._folder / gui.dialogues.SETTINGS)
+            self._chats.save(self._path, self._build_chat(self._turns))
         except OSError as error:
             self.show_notice(f"Couldn't save the chat: {error.strerror}")
 
@@ -949,7 +945,8 @@ class ChatTab(QObject):
         searching: bool = False,
         truncated: bool = False,
     ) -> str:
-        return gui.markdown.render(markdown, self._theme, self._fonts, searches, searching, truncated)
+        lines = gui.markdown.build_search_lines(searches, searching=searching)
+        return gui.markdown.render(markdown, self._theme, self._fonts, lines, truncated)
 
     def _show_usage(self):
         self._status.right.show(
@@ -980,8 +977,8 @@ class ChatStatus(QObject):
                 else []
             )
             incognito = [gui.status.make_segment(INCOGNITO_ICON, "", "purple")] if session.incognito else []
-            count = len(gui.saved_dialogues.make_attachment_rows(session.sent_attachments))
-            icon = gui.saved_dialogues.ATTACHMENTS_ICON
+            count = len(gui.dialogues.make_attachment_rows(session.sent_attachments))
+            icon = gui.dialogues.ATTACHMENTS_ICON
             files = [gui.status.make_segment(icon, str(count) if count > 1 else "", "accent3", "attachments")]
             voice = [gui.status.make_segment(VOICE_ICON, "", "green", "/voice")] if session.voice else []
             self._left.show(
@@ -1013,7 +1010,7 @@ class ChatStatus(QObject):
     # The files the chat's messages have, each with a button that deletes it from them.
     @PySide6.QtCore.Property(list, notify=attachments_changed)
     def attachments(self) -> list[dict]:
-        return gui.saved_dialogues.make_attachment_rows(self._session.sent_attachments)
+        return gui.dialogues.make_attachment_rows(self._session.sent_attachments)
 
     # The status bar asks every second, but nothing here changes by itself.
     @PySide6.QtCore.Slot()

@@ -1,4 +1,3 @@
-from argparse import ArgumentParser
 from pathlib import Path
 from PySide6.QtCore import QBuffer, QByteArray, QIODevice
 from PySide6.QtGui import QImage, QPainter
@@ -70,12 +69,8 @@ PACKAGE_NOTICES = {
 QT = {"pyside6", "pyside6-addons", "pyside6-essentials", "pyside6-pdf", "pyside6-webengine", "shiboken6"}
 
 
-# Builds an installer in build for the app named on the command line: a self-extracting script, or on Windows a
-# program made with Inno Setup.
-def main():
-    parser = ArgumentParser()
-    parser.add_argument("app", choices=APPS)
-    app = parser.parse_args().app
+# Builds an installer in build for the app: a self-extracting script, or on Windows a program made with Inno Setup.
+def build(app: str):
     title, command, own_data, own_folders, own_notices = APPS[app]
     name = f"low-orbit-{app}"
     project = Path(__file__).parent.parent
@@ -337,4 +332,6 @@ def main():
     installer.chmod(0o755)
 
 
-main()
+if __name__ == "__main__":
+    for app in APPS:
+        build(app)

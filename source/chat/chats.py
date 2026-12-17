@@ -1,16 +1,16 @@
+from dataclasses import dataclass
 from typing import Self
-from gui.markdown import WebSearch
-from gui.saved_dialogues import Attachment, DialogueTurn, SavedDialogues
+from gui.dialogues import Attachment, DialogueTurn, SavedDialogues, WebSearch
 
 import dataclasses
 
-import gui.saved_dialogues
+import gui.dialogues
 import places
 
 FOLDER = places.DATA / "chats"
 
 
-@dataclasses.dataclass
+@dataclass
 class ChatTurn(DialogueTurn):
     message: str = ""
     reply: str = ""
@@ -33,12 +33,8 @@ class ChatTurn(DialogueTurn):
     def parse(cls, saved: dict) -> Self:
         known = {field.name: saved[field.name] for field in dataclasses.fields(cls) if field.name in saved}
         turn = cls(**known)
-        items = turn.web_searches if isinstance(turn.web_searches, list) else []
-        turn.web_searches = []
-        for item in items:
-            if isinstance(item, dict) and isinstance(item.get("query"), str) and isinstance(item.get("at"), int):
-                turn.web_searches.append(WebSearch(item["query"], item["at"]))
-        turn.attached = gui.saved_dialogues.parse_attachments(turn.attached)
+        turn.web_searches = gui.dialogues.parse_web_searches(turn.web_searches)
+        turn.attached = gui.dialogues.parse_attachments(turn.attached)
         return turn
 
 

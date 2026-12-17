@@ -1,4 +1,5 @@
 from collections.abc import Iterable
+from dataclasses import dataclass
 from pathlib import Path, PurePath
 from gui.settings import Settings
 
@@ -184,7 +185,7 @@ UNSET = ["DBUS_SESSION_BUS_ADDRESS", "XDG_RUNTIME_DIR", "GPG_AGENT_INFO"]
 CACHE = Path.home() / ".cache" / "low-orbit" / "sandbox"
 
 
-@dataclasses.dataclass
+@dataclass
 class SandboxPolicy:
     workspace: Path
     home: Path
