@@ -8,13 +8,14 @@ from ai.compactor import Compactor
 from ai.llm import LLM, TokenUsage
 from ai.output_speech import OutputSpeech
 from ai.picked_backend import PickedBackend
-from chat.saved_chats import Chat, SavedChats, Turn
+from chat.saved_chats import ChatTurn, SavedChats
 from gui.fonts import Fonts
 from gui.history import History
 from gui.markdown import MarkdownHighlighter, WebSearch
 from gui.meta_commands import MetaCommandError, MetaCommandInputError
 from gui.response_blocks import ResponseBlocks
-from gui.saved_dialogues import Attachment
+from gui.saved_dialogues import Attachment, Dialogue
+from gui.settings import Settings
 from gui.status import Segments
 from gui.theme import Theme
 
@@ -111,6 +112,7 @@ class ChatTab(QObject):
         chats: SavedChats,
         speaker: OutputSpeech,
         path: Path | None,
+        settings: Settings,
         theme: Theme,
         fonts: Fonts,
         accounts: BackendAccounts,
@@ -141,16 +143,19 @@ class ChatTab(QObject):
         self._blocks = ResponseBlocks(fields, self)
         self._history = History(self, take_back=lambda: "\n\n".join(filter(None, self._unqueue())))
         self._highlighter = MarkdownHighlighter(theme, self, fonts)
-        # The tab's own model, which the status bar's picker changes and the chat saves. _saved_picked_models is what
-        # was last saved, or None while a chat is being opened, so restoring what it picked doesn't save it again.
-        self._saved_picked_models = None
-        self._picked_backend = accounts.make_tab_picked_backend(self)
-        self._picked_backend.changed.connect(self._on_picked_backend_changed)
-        self._picked_assistant_backend = accounts.make_tab_picked_backend(self, assistant=True)
-        self._picked_assistant_backend.changed.connect(self._on_picked_backend_changed)
-        # Whether replies can search the web. /search toggles it. It's saved with the chat, and kept when the tab starts
-        # a new one.
-        self._search_is_allowed = accounts.search_is_allowed
+        # The chat's own settings, over the app's: what the tab picked, like its model, and whether replies can search
+        # the web. They're in the chat's settings.toml once it's saved, and only in memory before. A new chat the tab
+        # starts keeps them.
+        self._settings = settings.override_with(
+            path.parent / gui.saved_dialogues.SETTINGS if path is not None else None
+        )
+        # Searching follows the app's default until /search sets it, so the status bar follows the Settings page.
+        accounts.changed.connect(self.search_is_allowed_changed)
+        # The tab's own models, which the status bar's picker changes.
+        self._picked_backend = accounts.make_tab_picked_backend(self, settings=self._settings)
+        self._picked_backend.changed.connect(self._show_usage)
+        self._picked_assistant_backend = accounts.make_tab_picked_backend(self, assistant=True, settings=self._settings)
+        self._picked_assistant_backend.changed.connect(self._show_usage)
         # The chat's turns, which _open_chat sets.
         self._turns = []
         self._status = ChatStatus(self, chats, self)
@@ -249,7 +254,7 @@ class ChatTab(QObject):
     def name(self) -> str:
         if self._name is not None:
             return self._name
-        turn = self._turns[0] if self._turns else Turn()
+        turn = self._turns[0] if self._turns else ChatTurn()
         first = " ".join(turn.message.split()) or next((attachment.name for attachment in turn.attachments), "New chat")
         return first if len(first) <= 30 else first[:29].rstrip() + "…"
 
@@ -262,10 +267,10 @@ class ChatTab(QObject):
     def incognito(self) -> bool:
         return self._incognito
 
-    # Whether replies can search the web.
+    # Whether replies can search the web. /search turns it on or off in the chat.
     @PySide6.QtCore.Property(bool, notify=search_is_allowed_changed)
     def search_is_allowed(self) -> bool:
-        return self._search_is_allowed
+        return self._settings.get("ai.search", True) is True
 
     # Whether replies are read aloud as they come.
     @PySide6.QtCore.Property(bool, notify=voice_changed)
@@ -383,14 +388,6 @@ class ChatTab(QObject):
             self._name = title
             self._save()
 
-    # A model picked in the tab, or an assistant's, is saved with the chat.
-    def _on_picked_backend_changed(self):
-        self._show_usage()
-        picked = (self._picked_backend.picked, self._picked_assistant_backend.picked)
-        if self._saved_picked_models is not None and picked != self._saved_picked_models:
-            self._saved_picked_models = picked
-            self._save()
-
     def _on_deleted_by_user(self, target: str):
         if self._path is not None and target == self.target.toString():
             self._deleted = True
@@ -457,9 +454,8 @@ class ChatTab(QObject):
             self._append_block("", "", -1)
             self._compact(row)
         elif name == "search":
-            self._search_is_allowed = not self._search_is_allowed
+            self._settings.set("ai.search", not self.search_is_allowed)
             self.search_is_allowed_changed.emit()
-            self._save()
         elif name == "incognito" and self._incognito:
             self.toggle_incognito()
         # A tab with a chat keeps it, and the incognito chat opens in a new tab.
@@ -479,7 +475,7 @@ class ChatTab(QObject):
         # Opens the chat with exactly this name, or else the only chat that has every word. If several have them, opens
         # the list searched for the words.
         elif name == "resume" and argument:
-            rows = [row for row in self._chats.find_chats(argument) if row.get("target")]
+            rows = [row for row in self._chats.find_dialogues(argument) if row.get("target")]
             named = [row for row in rows if row["text"].casefold() == argument.casefold()]
             if named or len(rows) == 1:
                 self.open.emit(QUrl((named or rows)[0]["target"]))
@@ -530,7 +526,7 @@ class ChatTab(QObject):
         for turn, row in zip(self._turns, self._rows):
             kept = [attachment for attachment in turn.attachments if attachment.file_name != file_name]
             if len(kept) < len(turn.attachments):
-                turn.attachments = kept
+                turn.attached = kept
                 self._blocks.update(row, "attachments", ai.attachments.make_chips(kept))
         self._save()
         queued = [attachment for _, attachments, _ in self._queue for attachment in attachments]
@@ -574,30 +570,26 @@ class ChatTab(QObject):
 
     # Shows the chat saved at path, or a new one if there's none or it can't be read.
     def _open_chat(self, path: Path | None):
-        opened = self._chats.load_chat(path) if path is not None else None
+        opened = self._chats.load(path) if path is not None else None
         self._path = path if opened is not None else None
         # Where the chat is saved, or will be. The files given with its messages are kept there from the start.
         self._folder = (self._path or self._chats.make_path()).parent
         # Whether the chat is pinned before it's saved, like while it's empty. Once it's saved, SavedChats knows.
         self._pin = False
+        # A new chat's settings stay in memory until it's saved, and the file of the chat the tab had stays as it is.
         if opened is None:
-            opened = Chat()
+            opened = Dialogue()
+            self._settings.move_to(None)
         # The name from /name or from the assistant, or None while it has neither. A name still coming from the
         # assistant is for the chat the tab showed before.
         self._name = None
         self._namer.cancel()
         self._divider_row = None
         self._compactor.restore(opened.compaction_summary, opened.summary_cutoff)
-        self._saved_picked_models = None
-        self._picked_backend.restore(opened.picked_model)
-        self._picked_assistant_backend.restore(opened.picked_assistant)
-        self._saved_picked_models = (self._picked_backend.picked, self._picked_assistant_backend.picked)
-        if opened.search_is_allowed is not None:
-            self._search_is_allowed = opened.search_is_allowed
-        self.search_is_allowed_changed.emit()
         self._turns = opened.turns
-        # The saved name is kept unless it's only the start of the first message, which the assistant can still name.
-        if opened.name != self.name:
+        # The saved name is kept unless it's only the start of the first message, which the assistant can still name. A
+        # new chat has no name yet.
+        if opened.name and opened.name != self.name:
             self._name = opened.name
         # The row of each turn's block, since notices come between them.
         self._rows = []
@@ -630,7 +622,7 @@ class ChatTab(QObject):
             self._compact()
             return
         message, attachments, row = self._queue.pop(0)
-        self._turns.append(Turn(message, attachments=attachments))
+        self._turns.append(ChatTurn(message, attached=attachments))
         self._rows.append(row)
         self._blocks.update(row, "command_actions", MESSAGE_BUTTONS)
         self._blocks.update(row, "divider", self._get_divider(len(self._turns) - 1))
@@ -639,7 +631,7 @@ class ChatTab(QObject):
     # Asks for the reply to the turn at index, replacing any reply it had.
     def _ask(self, index: int):
         previous = self._turns[index]
-        turn = Turn(previous.message, error=CUT_OFF, attachments=previous.attachments)
+        turn = ChatTurn(previous.message, error=CUT_OFF, attached=previous.attached)
         self._turns[index] = turn
         if index < self._compactor.summary_cutoff:
             self._forget_summary()
@@ -668,7 +660,7 @@ class ChatTab(QObject):
         start = self._compactor.summary_cutoff
 
         # A turn's message with its attachments' data, without any that are gone.
-        def build_user_message(asked: Turn) -> dict:
+        def build_user_message(asked: ChatTurn) -> dict:
             files = gui.saved_dialogues.read_files(self._folder, asked.attachments)
             content = asked.message or ("" if files else gui.saved_dialogues.NO_FILES)
             return {"role": "user", "content": content, "attachments": files}
@@ -677,7 +669,7 @@ class ChatTab(QObject):
         for asked in self._turns[start:index]:
             if not asked.error and asked.reply:
                 messages += [build_user_message(asked), {"role": "assistant", "content": asked.reply}]
-        self._llm.ask([*messages, build_user_message(turn)], instructions, self._search_is_allowed)
+        self._llm.ask([*messages, build_user_message(turn)], instructions, self.search_is_allowed)
 
     # Shows the coming reply now, or soon if it was just shown.
     def _show_soon(self):
@@ -700,7 +692,7 @@ class ChatTab(QObject):
             # Converting takes longer as the reply grows, so the next showing waits five times as long as this one took.
             self._show_timer.start(max(50, round((time.perf_counter() - start) * 5000)))
 
-    def _make_note(self, turn: Turn) -> str:
+    def _make_note(self, turn: ChatTurn) -> str:
         return gui.status.format_count(turn.num_tokens) if turn.num_tokens else ""
 
     def _show_duration(self):
@@ -722,7 +714,6 @@ class ChatTab(QObject):
         turn.reply = reply
         turn.error = error
         turn.duration = took
-        turn.model = "" if error else self._picked_backend.model
         # The final reply lacks the leading whitespace the coming one had, so its searches' places move back by as much.
         self._searching = False
         lead = len(self._reply) - len(self._reply.lstrip())
@@ -838,7 +829,7 @@ class ChatTab(QObject):
             self.fill.emit("\n\n".join(messages))
 
     # A message as text, with the names of its attachments, for the assistant, which can't see them.
-    def _format_message(self, turn: Turn) -> str:
+    def _format_message(self, turn: ChatTurn) -> str:
         names = ", ".join(attachment.name for attachment in turn.attachments)
         return f"{turn.message}\n\n(Attached: {names})".strip() if names else turn.message
 
@@ -869,7 +860,8 @@ class ChatTab(QObject):
         path = self._chats.make_path()
         try:
             gui.saved_dialogues.copy_attachments(self._folder, path.parent, fork.attachments)
-            self._chats.save_chat(path, fork)
+            self._settings.copy_to(path.parent / gui.saved_dialogues.SETTINGS)
+            self._chats.save(path, fork)
         except OSError as error:
             return f"Couldn't save the fork: {error.strerror}"
         self.open.emit(QUrl.fromLocalFile(str(path)))
@@ -887,14 +879,11 @@ class ChatTab(QObject):
             del self._rows[count:]
 
     # The chat as it's saved, with only the given turns.
-    def _build_chat(self, turns: list[Turn]) -> Chat:
+    def _build_chat(self, turns: list[ChatTurn]) -> Dialogue[ChatTurn]:
         summary, cutoff = self._compactor.get_saved_summary(len(turns))
-        built = Chat(
+        built = Dialogue(
             name=self.name,
-            picked_model=self._picked_backend.picked,
-            picked_assistant=self._picked_assistant_backend.picked,
             num_tokens=self._usage.total,
-            search_is_allowed=self._search_is_allowed,
             compaction_summary=summary,
             summary_cutoff=cutoff,
             turns=list(turns),
@@ -907,12 +896,16 @@ class ChatTab(QObject):
         self.sent_attachments_changed.emit()
         if self._deleted or self._incognito or (self._path is None and not self._turns):
             return
-        if self._path is None:
+        first = self._path is None
+        if first:
             self._path = self._folder / gui.saved_dialogues.TURNS
             self.target_changed.emit()
         pin, self._pin = self._pin, False
         try:
-            self._chats.save_chat(self._path, self._build_chat(self._turns), pin)
+            # The chat's settings, only in memory until now, go to its folder first, since its pin is written to them.
+            if first:
+                self._settings.move_to(self._folder / gui.saved_dialogues.SETTINGS)
+            self._chats.save(self._path, self._build_chat(self._turns), pin)
         except OSError as error:
             self.show_notice(f"Couldn't save the chat: {error.strerror}")
 
@@ -938,7 +931,7 @@ class ChatTab(QObject):
             if self._blocks.get(row, "output_actions") != buttons:
                 self._blocks.update(row, "output_actions", buttons)
 
-    def _render_output(self, turn: Turn) -> str:
+    def _render_output(self, turn: ChatTurn) -> str:
         if turn.error:
             return self._render(turn.error)
         return self._render(turn.reply, turn.web_searches, truncated=turn.truncated)
@@ -1034,6 +1027,4 @@ class ChatStatus(QObject):
     # The saved chats that match the query, with the tab's own marked current.
     @PySide6.QtCore.Slot(str, result=list)
     def find_chats(self, query: str) -> list[dict]:
-        mine = self._session.target.toString()
-        rows = [row | {"current": row.get("target") == mine} for row in self._chats.find_chats(query)]
-        return rows or [gui.status.make_row("note", "No chats are saved yet.", style="muted")]
+        return self._chats.find_dialogues(query, self._session.target.toString())

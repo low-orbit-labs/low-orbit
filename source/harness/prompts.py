@@ -98,6 +98,7 @@ SENT_WHILE_WORKING = "(The user sent this while you worked. Take it into account
 
 
 def build_instructions(workspace: Path, host: SshHost | None = None) -> str:
+
     # Returns the system's name, and each folder's instructions, outermost first, as (where they're from, their text).
     def read_local() -> tuple[str, list[tuple[str, str]]]:
         folders = [workspace]

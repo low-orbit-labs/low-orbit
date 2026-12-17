@@ -6,7 +6,7 @@ from ai.llm import LLM
 from ai.picked_backend import PickedBackend
 from harness.pending_changes import PendingChanges
 from harness.sandbox import SandboxPolicy
-from harness.saved_sessions import ToolCallStep, Turn
+from harness.saved_sessions import SessionTurn, ToolCallStep
 from shell.output import Output
 from shell.shell import Shell
 from shell.ssh import SshHost
@@ -36,7 +36,7 @@ DROPPED = "Its turn was dropped."
 @dataclasses.dataclass
 class CommandRun:
     step: ToolCallStep
-    turn: Turn | None
+    turn: SessionTurn | None
     started: float
     since: int
     layered: SandboxPolicy | None = None
@@ -201,7 +201,7 @@ class CommandRunner(QObject):
             self._shell.kill()
             self._kill_timer.start()
 
-    def run(self, step: ToolCallStep, turn: Turn | None):
+    def run(self, step: ToolCallStep, turn: SessionTurn | None):
         command = step.arguments.get("command")
         if not isinstance(command, str) or not command.strip():
             self.finished.emit(step, "It needs a command.", True)
@@ -237,7 +237,7 @@ class CommandRunner(QObject):
 
     # Starts a command in the background, in its own shell, sandboxed as the tab is now. The call is done at once, and
     # its line's details show what the command prints.
-    def run_background(self, step: ToolCallStep, turn: Turn | None):
+    def run_background(self, step: ToolCallStep, turn: SessionTurn | None):
         command = step.arguments.get("command")
         if not isinstance(command, str) or not command.strip():
             self.finished.emit(step, "It needs a command.", True)
@@ -355,7 +355,7 @@ class CommandRunner(QObject):
 
     # Applies a command's layer to the workspace, under the policy it ran with. What it changed counts as the turn's
     # changes, like the file tools' changes. Returns the changes that weren't kept, one "path: why" per line, or "".
-    def _apply_layer(self, policy: SandboxPolicy, since: int, turn: Turn | None) -> str:
+    def _apply_layer(self, policy: SandboxPolicy, since: int, turn: SessionTurn | None) -> str:
         changed, refused = self._pending.apply_layer(policy, since)
         if turn is not None:
             for path, (before, after) in changed.items():

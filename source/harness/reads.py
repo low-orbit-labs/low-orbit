@@ -77,6 +77,7 @@ PUNCTUATION = set("();<>|&")
 # Whether a command line runs only commands that read. Each must be in CLEARED, without the options that would make it
 # do more, and nothing may be written except to /dev/null.
 def is_cleared(command) -> bool:
+
     # The characters the shell reads as more than text: unquoted ones, and $ in double quotes.
     def find_live() -> list[str]:
         found, quote, escaped = [], "", False
@@ -123,6 +124,7 @@ def is_cleared(command) -> bool:
 
     # Whether a command, given as its words, is cleared.
     def is_reading(words: list[str]) -> bool:
+
         # Whether a word gives an option. Long options may be shortened, and short ones given together.
         def matches_option(word: str, option: str) -> bool:
             if option.startswith("--"):

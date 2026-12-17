@@ -73,7 +73,7 @@ class BackendAccounts(QObject):
 
     @PySide6.QtCore.Property(str, notify=changed)
     def url(self) -> str:
-        return self.settings.get("ai.custom_url", "")
+        return self.settings.get("providers.custom_url", "")
 
     # The app's default model, which new tabs start with.
     @PySide6.QtCore.Property(QObject, constant=True)
@@ -114,12 +114,13 @@ class BackendAccounts(QObject):
     def set_url(self, url: str):
         url = url.strip()
         if url != self.url:
-            self.settings.set("ai.custom_url", url or None)
+            self.settings.set("providers.custom_url", url or None)
             self._forget("custom")
             self._adopt("custom")
 
     @PySide6.QtCore.Slot()
     def refresh(self):
+
         def work(provider: str, client):
             try:
                 self._listed.emit(provider, client, ai.backends.router.list_models(provider, client), "")
@@ -143,9 +144,10 @@ class BackendAccounts(QObject):
             self.models[provider] = models
         self.changed.emit()
 
-    # A tab's model, or its assistant's, which follows the app's default until one is picked in the tab. With settings,
-    # like a workspace's own, the default is read from them instead.
+    # A tab's model, or its assistant's, which follows the app's default until one is picked in the tab. It's picked in
+    # settings, the tab's own, like a chat's, or else in memory over the app's.
     def make_tab_picked_backend(self, parent: QObject, assistant: bool = False, settings=None) -> PickedBackend:
+        settings = settings if settings is not None else self.settings.override_with(None)
         return PickedBackend(self, base=self._assistant if assistant else self._main, settings=settings, parent=parent)
 
     def is_configured(self, provider: str) -> bool:
@@ -160,7 +162,7 @@ class BackendAccounts(QObject):
     def connect(self, provider: str):
         if not self.is_configured(provider):
             missing = "server address" if provider == "custom" else f"{ai.backends.router.PROVIDERS[provider]} API key"
-            raise AIError(f"No {missing} was given. Add one under AI, in the gear menu.")
+            raise AIError(f"No {missing} was given. Add one under Settings, in the gear menu.")
         return self.get_client(provider)
 
     def _store(self, provider: str, key: str) -> bool:

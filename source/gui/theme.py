@@ -16,6 +16,7 @@ DEFAULT = "penumbra"
 
 
 def load_theme(name: str | None) -> dict:
+
     def find_file(name: str, seen: set[Path]) -> Path | None:
         for folder in FOLDERS:
             path = folder / f"{name}.toml"
@@ -46,6 +47,7 @@ def load_theme(name: str | None) -> dict:
 
 
 def _make_color(key: str, changed: PySide6.QtCore.Signal) -> PySide6.QtCore.Property:
+
     def get(self: Theme) -> QColor:
         return self.get_color(key)
 
@@ -75,11 +77,11 @@ class Theme(QObject):
     def __init__(self, settings: Settings, parent: QObject | None = None):
         super().__init__(parent)
         self._settings = settings
-        self._colors = load_theme(settings.get("theme"))
+        self._colors = load_theme(settings.get("appearance.theme"))
 
     @PySide6.QtCore.Property(str, notify=changed)
     def name(self) -> str:
-        return self._settings.get("theme", DEFAULT)
+        return self._settings.get("appearance.theme", DEFAULT)
 
     @PySide6.QtCore.Property(list, constant=True)
     def names(self) -> list[str]:
@@ -91,7 +93,7 @@ class Theme(QObject):
 
     @PySide6.QtCore.Slot(str)
     def pick(self, name: str):
-        self._settings.set("theme", name)
+        self._settings.set("appearance.theme", name)
         self._colors = load_theme(name)
         self.changed.emit()
 

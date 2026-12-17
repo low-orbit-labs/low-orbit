@@ -13,7 +13,7 @@ def test_opening_an_editor_says_why_it_cant(qtbot, tmp_path, monkeypatch):
     monkeypatch.setattr(terminal.apps.shutil, "which", lambda command: None)
     with pytest.raises(MetaCommandError, match="needs an editor, and none is set or installed"):
         Apps(fakes.Settings({})).open_editor(tmp_path)
-    apps = Apps(fakes.Settings({"editor": str(tmp_path / "my-editor")}))
+    apps = Apps(fakes.Settings({"apps.editor": str(tmp_path / "my-editor")}))
     with pytest.raises(MetaCommandError, match="The meta-command `/editor` couldn't start `my-editor`"):
         apps.open_editor(tmp_path)
     with pytest.raises(MetaCommandInputError, match="The meta-command `/editor` found no folder at"):

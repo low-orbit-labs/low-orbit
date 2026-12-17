@@ -98,7 +98,7 @@ class DiffApps(QObject):
 
     @PySide6.QtCore.Property(str, notify=changed)
     def diff_app(self) -> str:
-        return resolve_program(str(self._settings.get("diff_app", "")))
+        return resolve_program(str(self._settings.get("apps.diff", "")))
 
     # The options on the Settings page: the apps found installed, plus the program that's set if it isn't one of them.
     @PySide6.QtCore.Property(list, notify=changed)
@@ -112,7 +112,7 @@ class DiffApps(QObject):
 
     @PySide6.QtCore.Slot(str)
     def set_diff_app(self, program: str):
-        self._settings.set("diff_app", program or None)
+        self._settings.set("apps.diff", program or None)
         self.changed.emit()
 
     # A program picked in a file dialog, as its path.
@@ -124,7 +124,7 @@ class DiffApps(QObject):
     def program(self) -> str:
         if self.diff_app:
             return self.diff_app
-        editor = resolve_program(str(self._settings.get("editor", "")))
+        editor = resolve_program(str(self._settings.get("apps.editor", "")))
         found = (shutil.which(command) for _, commands in DIFF_APPS for command in commands)
         return editor if os.path.basename(editor) in NEW_WINDOW else next((path for path in found if path), "")
 

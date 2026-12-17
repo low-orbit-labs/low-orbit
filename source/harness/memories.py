@@ -35,6 +35,7 @@ def search_memories(folder: Path, query: str = "") -> str:
 # Runs a memory tool on the memories in folder and returns a result like harness.tools.run_tool's. Its changed is always
 # None, since memories aren't part of the work. Raises harness.workspace_files.ToolError.
 def run_tool(folder: Path, name: str, arguments: dict) -> dict:
+
     def get(key: str, default: str | None = None) -> str:
         value = arguments.get(key, default)
         if not isinstance(value, str):

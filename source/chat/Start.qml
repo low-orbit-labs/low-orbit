@@ -45,7 +45,7 @@ Item {
         Rectangle {
             Layout.fillWidth: true
             Layout.preferredHeight: savedColumn.implicitHeight + 8
-            visible: SavedChats.rows.length > 0
+            visible: SavedChats.rows.some(row => row.target)
             color: Theme.surface
             radius: 12
 
@@ -75,7 +75,7 @@ Item {
                     rows: {
                         // Read so this binding updates when the chats change, like when one is deleted.
                         SavedChats.rows;
-                        return SavedChats.find_chats(search.text);
+                        return SavedChats.find_dialogues(search.text);
                     }
                     onPicked: row => row.action === "delete_all" ? SavedChats.delete_all() : start.newTab(row.target)
                     onActed: (row, name) => SavedChats.act(name, row.target)

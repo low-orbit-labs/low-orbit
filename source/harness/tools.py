@@ -382,6 +382,7 @@ def apply_edit(before: str, old: str, new: str, every: bool) -> tuple[str, int]:
 # Runs a file tool and returns {content, changed}: what the model is told, and (path, content before) for the file it
 # changed, or None. A tool that changes text also returns diff, which the tab shows. Raises ToolError.
 def run_tool(files: WorkspaceFiles, name: str, arguments: dict) -> dict:
+
     def get(key: str, kind: type, default: str | int | bool | None = None):
         value = arguments.get(key, default)
         if value is None and default is None:

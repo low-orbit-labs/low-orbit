@@ -639,6 +639,7 @@ class TerminalTab(QObject):
             self.mode_changed.emit()
 
     def _check_busy(self):
+
         def is_session(name: str, arguments: list[str]) -> bool:
             sessions = {
                 "ssh", "mosh-client", "ipython", "bpython", "ptpython", "irb", "ghci", "psql", "mysql", "sqlite3", "gdb"

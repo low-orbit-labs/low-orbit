@@ -50,7 +50,7 @@ Item {
             color: Theme.surface
             radius: 12
 
-            // Typing finds sessions by their names, and Enter opens the first found.
+            // Typing finds sessions by what's in them, and Enter opens the first found.
             ColumnLayout {
                 id: savedColumn
                 anchors.fill: parent
@@ -77,7 +77,7 @@ Item {
                             return [];
                         // Read so the rows update when the sessions change, like when one is deleted.
                         start.sessions.rows;
-                        return start.sessions.find_sessions(sessionSearch.text);
+                        return start.sessions.find_dialogues(sessionSearch.text);
                     }
                     onPicked: row => row.action === "delete_all" ? start.sessions.delete_all() : start.newTab(row.target)
                     onActed: (row, name) => start.sessions.act(name, row.target)

@@ -172,6 +172,7 @@ def main():
     # The license texts for everything from others that Nuitka reported including: Python, Qt, each package and each
     # system library, plus those in licenses.
     def build_notices() -> str:
+
         def normalize(name: str) -> str:
             return re.sub(r"[-_.]+", "-", name).lower()
 

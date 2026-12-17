@@ -15,6 +15,7 @@ import ai.backends.wav
 # Asks one of Google's models and fills reply with the answer. Calls are sent back without ids, since Google doesn't
 # always give them.
 def ask(request: ModelRequest, reply: ModelReply):
+
     def build_content(message: dict) -> list[dict]:
         text, files = ai.backends.exchange.split(message)
         parts = [{"inline_data": {"mime_type": file["mime_type"], "data": file["data"]}} for file in files]

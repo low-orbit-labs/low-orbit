@@ -1,11 +1,11 @@
 from PySide6.QtCore import QObject
 from PySide6.QtGui import QColor, QFont
 from ai.backends.exchange import ModelRequest
-from ai.picked_backend import PickedModel
 
 import PySide6.QtCore
 
 import ai.backends.router
+import gui.settings
 import harness.tool_calls
 
 
@@ -51,7 +51,6 @@ class PickedBackend(QObject):
         self.checked = []
         self.model = "scripted"
         self.summary = "scripted"
-        self.picked = PickedModel()
 
     @property
     def effort_used(self):
@@ -64,9 +63,6 @@ class PickedBackend(QObject):
     @property
     def context(self):
         return None
-
-    def restore(self, picked):
-        self.picked = picked
 
     # Requests go to the scripted backend, registered below, with this object as the client.
     def prepare_request(self, thinking=True):
@@ -123,8 +119,9 @@ class Settings:
     def get(self, key, default=None):
         return self.values.get(key, default)
 
+    # Real settings over these, in a file or only in memory, like a workspace's or a session's own.
     def override_with(self, path):
-        return self
+        return gui.settings.Settings(path, "test", self)
 
 
 def make_reply(content, *calls, tokens=1):

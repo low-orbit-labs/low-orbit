@@ -32,6 +32,7 @@ def load_toolchains() -> dict[str, dict]:
 
 
 def find_toolchains(folder: Path, root: Path | None) -> list[tuple]:
+
     def list_contents(folder: Path) -> tuple[set[str], set[str], set[str]]:
         changed = folder.stat().st_mtime_ns
         listing = _listings.get(folder)

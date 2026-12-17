@@ -7,7 +7,7 @@ from gui.sounds import Sounds
 import PySide6.QtCore
 
 # The start page is the app's start view in a tab, for an app whose tabs need a target, like the harness's folder.
-PAGES = {"settings": "Settings", "keybindings": "Keybindings", "ai": "AI", "start": "New tab"}
+PAGES = {"settings": "Settings", "keybindings": "Keybindings", "start": "New tab"}
 
 
 class Page(QObject):

@@ -26,20 +26,20 @@ INPUTS = {
 }
 # The sample rate of speech input, which Whisper needs.
 RATE = 16000
-# Each provider's transcription model, unless speech.input_models names another.
+# Each provider's transcription model, unless ai.speech.input_models names another.
 INPUT_MODELS = {"openai": "gpt-transcribe", "grok": "grok-voice-transcribe-2.0", "custom": "whisper-1"}
 
 
 # The provider that hears speech, as the settings pick it.
 def get_input_provider(settings) -> str:
-    provider = settings.get("speech.input", "whisper")
+    provider = settings.get("ai.speech.input", "whisper")
     return provider if provider in INPUTS else "whisper"
 
 
-# A provider's transcription model, unless speech.input_models names another. Google's models change names, so its
+# A provider's transcription model, unless ai.speech.input_models names another. Google's models change names, so its
 # smallest and newest listed model is used.
 def get_input_model(settings, accounts: BackendAccounts, provider: str) -> str:
-    model = settings.get(f"speech.input_models.{provider}", "")
+    model = settings.get(f"ai.speech.input_models.{provider}", "")
     if not model and provider == "gemini":
         listed = [entry["id"] for entry in accounts.models.get("gemini", [])]
         model = next((name for size in ("flash-lite", "flash") for name in listed if size in name), "")
@@ -51,8 +51,8 @@ def get_input_model(settings, accounts: BackendAccounts, provider: str) -> str:
 # -1 to 1, and returns what was said. It's made on the thread that has the providers' clients, and called on another.
 def make_transcriber(settings, accounts: BackendAccounts, whisper: Whisper) -> Callable[[ndarray], str]:
     provider = get_input_provider(settings)
-    # Unless speech.language names one, the language is detected from the speech.
-    language = settings.get("speech.language", "")
+    # Unless ai.speech.language names one, the language is detected from the speech.
+    language = settings.get("ai.speech.language", "")
     if provider == "whisper":
         return functools.partial(whisper.transcribe, language)
     client = accounts.connect(provider)
@@ -66,7 +66,8 @@ def make_transcriber(settings, accounts: BackendAccounts, whisper: Whisper) -> C
     return transcribe
 
 
-# Voice input's settings, as the AI page shows them, and the transcription itself, which runs on another thread.
+# Voice input's settings, as the Settings page shows them, and the transcription itself, which runs on another
+# thread.
 class InputSpeech(QObject):
     changed = PySide6.QtCore.Signal()
     _heard = PySide6.QtCore.Signal(object, str, str)
@@ -85,7 +86,7 @@ class InputSpeech(QObject):
         accounts.changed.connect(self.changed)
         self._heard.connect(lambda done, text, error: done(text, error))
 
-    # What hears voice input, as the AI page shows it, like "Whisper · small".
+    # What hears voice input, as the Settings page shows it, like "Whisper · small".
     @PySide6.QtCore.Property(str, notify=changed)
     def summary(self) -> str:
         provider = get_input_provider(self._settings)
@@ -93,8 +94,8 @@ class InputSpeech(QObject):
             return "Whisper · small"
         return f"{INPUTS[provider]} · {get_input_model(self._settings, self._accounts, provider)}"
 
-    # The options in the AI page's voice input picker: Whisper, then each provider that's set up and has speech. Each
-    # is {id, name, model}.
+    # The options in the Settings page's voice input picker: Whisper, then each provider that's set up and has
+    # speech. Each is {id, name, model}.
     @PySide6.QtCore.Property(list, notify=changed)
     def listing(self) -> list[dict]:
         listed = [{"id": "whisper", "name": INPUTS["whisper"], "model": "small"}]
@@ -111,7 +112,7 @@ class InputSpeech(QObject):
 
     @PySide6.QtCore.Slot(str)
     def pick(self, provider: str):
-        self._settings.set("speech.input", provider)
+        self._settings.set("ai.speech.input", provider)
         self.changed.emit()
 
     # Loads Whisper's model while voice input listens, so transcription starts sooner. A failure is ignored here:

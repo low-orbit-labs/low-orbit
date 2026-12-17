@@ -2,13 +2,13 @@ from pathlib import Path
 from PySide6.QtCore import QObject, QUrl
 from gui.settings import Settings
 from harness.saved_sessions import SavedSessions
+from harness.workspace import Workspace
 
 import contextlib
 import json
 
 import PySide6.QtCore
 
-import gui.saved_dialogues
 import gui.status
 import harness.sandbox
 import harness.saved_sessions
@@ -38,11 +38,10 @@ def find_reopened(folder: str) -> list[QUrl]:
     return [QUrl.fromLocalFile(path) for path in paths if Path(path).is_file()]
 
 
-# The folders worked in last, for the start screen, and each workspace's saved sessions. Every tab in a workspace shares
-# its SavedSessions, so what one changes shows in the others.
+# The folders worked in last, for the start screen, and the workspaces opened. Every tab in a workspace shares its
+# Workspace, so what one changes in its saved sessions shows in the others.
 class RecentWorkspaces(QObject):
     folders_changed = PySide6.QtCore.Signal()
-    auto_delete_changed = PySide6.QtCore.Signal()
 
     def __init__(self, settings: Settings, parent: QObject | None = None):
         super().__init__(parent)
@@ -54,23 +53,13 @@ class RecentWorkspaces(QObject):
         self._recent = [folder for folder in recent if isinstance(folder, str)] if isinstance(recent, list) else []
         # The folders this window had tabs in.
         self._visited = set()
-        self._sessions = {}
+        self._workspaces = {}
 
-    # get_sessions for the start screen, which has a workspace's target instead of its key.
+    # The saved sessions of the workspace at target, for the start screen, which has a workspace's target instead of its
+    # key.
     @PySide6.QtCore.Slot(QUrl, result=QObject)
     def get_sessions_at(self, target: QUrl) -> SavedSessions:
-        return self.get_sessions(harness.saved_sessions.get_key(target))
-
-    # Whether sessions left unchanged for 30 days are deleted as their workspace's are first read, for the Settings
-    # page.
-    @PySide6.QtCore.Property(bool, notify=auto_delete_changed)
-    def auto_delete(self) -> bool:
-        return self._settings.get(gui.saved_dialogues.AUTO_DELETE) is True
-
-    @PySide6.QtCore.Slot(bool)
-    def set_auto_delete(self, auto_delete: bool):
-        self._settings.set(gui.saved_dialogues.AUTO_DELETE, auto_delete, own=True)
-        self.auto_delete_changed.emit()
+        return self.get_workspace(harness.saved_sessions.get_key(target)).sessions
 
     # The recent folders as rows for the start screen: those on this machine that can still be worked in, and all those
     # on other machines.
@@ -106,11 +95,11 @@ class RecentWorkspaces(QObject):
     def find_workspace_problem(self, folder: QUrl) -> str:
         return harness.sandbox.find_workspace_problem(folder.toLocalFile()) or ""
 
-    # The saved sessions of the workspace with key, which are read when first asked for.
-    def get_sessions(self, key: str) -> SavedSessions:
-        if key not in self._sessions:
-            self._sessions[key] = SavedSessions(key, self._settings, self)
-        return self._sessions[key]
+    # The workspace with key, made when first asked for, which claims its folder and reads its saved sessions.
+    def get_workspace(self, key: str) -> Workspace:
+        if key not in self._workspaces:
+            self._workspaces[key] = Workspace(key, self._settings, self)
+        return self._workspaces[key]
 
     def visit(self, folder: str):
         folder = str(folder)

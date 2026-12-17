@@ -90,22 +90,22 @@ class Sounds(QObject):
 
     @PySide6.QtCore.Property(bool, notify=changed)
     def enabled(self) -> bool:
-        return self._settings.get("sounds.enabled", True) is True
+        return self._settings.get("sound.enabled", True) is True
 
     @PySide6.QtCore.Slot(bool)
     def set_enabled(self, enabled: bool):
-        self._settings.set("sounds.enabled", enabled)
+        self._settings.set("sound.enabled", enabled)
         self.changed.emit()
 
     # From 0 to 100.
     @PySide6.QtCore.Property(int, notify=changed)
     def volume(self) -> int:
-        volume = self._settings.get("sounds.volume", 50)
+        volume = self._settings.get("sound.volume", 50)
         return max(0, min(100, volume)) if isinstance(volume, int) else 50
 
     @PySide6.QtCore.Slot(int)
     def set_volume(self, volume: int):
-        self._settings.set("sounds.volume", volume)
+        self._settings.set("sound.volume", volume)
         self.changed.emit()
 
     # Plays a sound by its name in SOUNDS, cutting off any that's playing.

@@ -146,6 +146,7 @@ class ToolCalls(QObject):
 
     # Runs the next call, or asks about it first. Once all have run, emits done with their results.
     def _run_next(self):
+
         # Whether a call is a sleep command while something runs in the background.
         def is_sleep_command(step: ToolCallStep) -> bool:
             command = (step.arguments or {}).get("command") if step.name == "run" else None

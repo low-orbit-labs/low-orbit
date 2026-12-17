@@ -1,14 +1,14 @@
 from collections.abc import Callable
 from gui.markdown import WebSearch
 from gui.saved_dialogues import Attachment
-from harness.saved_sessions import MessageStep, TextStep, ToolCallStep, Turn
+from harness.saved_sessions import MessageStep, SessionTurn, TextStep, ToolCallStep
 
 import gui.saved_dialogues
 
 STOPPED = "The user stopped this."
 
 
-# A session's turns, each a harness.saved_sessions.Turn, and the one the agent is working on.
+# A session's turns, each a harness.saved_sessions.SessionTurn, and the one the agent is working on.
 class Conversation:
     def __init__(self):
         self.turns = []
@@ -18,7 +18,7 @@ class Conversation:
         self.searching = False
 
     @property
-    def turn(self) -> Turn | None:
+    def turn(self) -> SessionTurn | None:
         return None if self.replying is None else self.turns[self.replying]
 
     @property
@@ -46,7 +46,7 @@ class Conversation:
                     attachments += [*step.attached, *step.included]
         return attachments
 
-    def load(self, turns: list[Turn]):
+    def load(self, turns: list[SessionTurn]):
         self.turns = turns
 
     # Adds a turn, which keeps its attached and included files as they were when it was sent. Returns its index.
@@ -57,7 +57,7 @@ class Conversation:
         included: list[Attachment],
         note: bool = False,
     ) -> int:
-        turn = Turn(note=note, message=text, attached=attached, included=included)
+        turn = SessionTurn(note=note, message=text, attached=attached, included=included)
         self.turns.append(turn)
         return len(self.turns) - 1
 
@@ -68,7 +68,6 @@ class Conversation:
         turn.messages = []
         turn.error = None
         turn.duration = ""
-        turn.model = ""
         turn.num_tokens = 0
         turn.truncated = False
         turn.context = 0
@@ -141,7 +140,7 @@ class Conversation:
     # Ends the turn being worked on, with an error if it failed, and returns it. sent is the messages exchanged with
     # the agent since the turn started, and batch is the steps of its last answer's calls. A call that didn't run, as
     # when the turn was stopped, gets STOPPED as its result, so the conversation can go on from there.
-    def end_turn(self, error: str | None, took: str, model: str, sent: list[dict], batch: list[ToolCallStep]) -> Turn:
+    def end_turn(self, error: str | None, took: str, sent: list[dict], batch: list[ToolCallStep]) -> SessionTurn:
         turn = self.turn
         self.replying = None
         # The messages are kept without their attachments, since the message steps keep those.
@@ -165,7 +164,6 @@ class Conversation:
         turn.messages = messages
         turn.error = error
         turn.duration = took
-        turn.model = model
         return turn
 
     # The files changed by the turns from index on, as {path: {before, after}}: each file's content before its first
@@ -193,13 +191,14 @@ class Conversation:
     def build_messages(
         self, start: int, index: int, read_files: Callable[[list[Attachment]], list[dict]]
     ) -> list[dict]:
-        def build_user_message(earlier: Turn) -> dict:
+
+        def build_user_message(earlier: SessionTurn) -> dict:
             attachments = read_files([*earlier.attached, *earlier.included])
             content = earlier.message or ("" if attachments else gui.saved_dialogues.NO_FILES)
             return {"role": "user", "content": content, "attachments": attachments}
 
         # An earlier turn's messages. Those sent while the agent worked get their attachments back from their steps.
-        def build_followups(earlier: Turn) -> list[dict]:
+        def build_followups(earlier: SessionTurn) -> list[dict]:
             sent = iter(step for step in earlier.steps if isinstance(step, MessageStep))
             messages = []
             for message in earlier.messages:
@@ -218,6 +217,7 @@ class Conversation:
 
     # Takes a file out of every message of the user's that has it.
     def delete_attachment(self, file_name: str):
+
         def keep(files: list[Attachment]) -> list[Attachment]:
             kept = [file for file in files if file.file_name != file_name]
             return kept

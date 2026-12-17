@@ -10,7 +10,7 @@ from gui.fonts import Fonts
 from gui.history import History
 from gui.meta_commands import MetaCommandError, MetaCommandInputError
 from gui.response_blocks import ResponseBlocks
-from gui.saved_dialogues import Attachment
+from gui.saved_dialogues import Attachment, Dialogue
 from gui.settings import Settings
 from gui.theme import Theme
 from harness.agent import Agent
@@ -23,7 +23,7 @@ from harness.includes import IncludeCompleter, IncludeHighlighter
 from harness.message_queue import MessageQueue
 from harness.recent_workspaces import RecentWorkspaces
 from harness.review import Review
-from harness.saved_sessions import MessageStep, Session, ToolCallStep, Turn
+from harness.saved_sessions import MessageStep, SessionTurn, ToolCallStep
 from harness.subagents import Subagents
 from harness.tool_calls import ToolCalls
 from harness.workspace_files import RemoteFiles, ToolError
@@ -87,7 +87,7 @@ MODES = {
 
 
 # The harness's defaults. The mode new tabs start in is set only in the settings file. Which model checks commands is
-# set on the AI page. problem is why commands can't be sandboxed, or "".
+# set on the Settings page. problem is why commands can't be sandboxed, or "".
 class HarnessDefaults(QObject):
     changed = PySide6.QtCore.Signal()
 
@@ -103,11 +103,11 @@ class HarnessDefaults(QObject):
     # Which of a tab's models checks commands in Auto mode: assistant or main.
     @PySide6.QtCore.Property(str, notify=changed)
     def checker(self) -> str:
-        return "main" if self._settings.get("harness.checker") == "main" else "assistant"
+        return "main" if self._settings.get("ai.checker") == "main" else "assistant"
 
     @PySide6.QtCore.Slot(str)
     def set_checker(self, model: str):
-        self._settings.set("harness.checker", model)
+        self._settings.set("ai.checker", model, own=True)
         self.changed.emit()
 
     @PySide6.QtCore.Property(str, constant=True)
@@ -163,11 +163,16 @@ class HarnessTab(QObject):
         self._host = subagent["host"] if subagent else host
         self._workspace = Path(workspace) if self._host else Path(workspace).resolve()
         self._recent_workspaces = recent_workspaces
-        self._sessions = recent_workspaces.get_sessions(self.key)
-        # The settings.toml in the workspace's own folder overrides the shared settings. A subagent uses its parent's.
+        own = recent_workspaces.get_workspace(self.key)
+        self._sessions = own.sessions
+        # The settings.toml in the workspace's own folder overrides the shared settings, and the session's own overrides
+        # both: what was picked or turned on in it, like its model or /confine. Those are in its folder once it's saved,
+        # and only in memory before. A subagent's are only in memory, over its parent's.
         if not subagent:
-            settings = settings.override_with(harness.saved_sessions.get_workspace_folder(self.key) / "settings.toml")
-        self._settings = settings
+            settings = settings.override_with(own.settings_file)
+        self._settings = settings.override_with(
+            path.parent / gui.saved_dialogues.SETTINGS if path is not None else None
+        )
         self._theme = theme
         self._fonts = fonts
         # Set by _open_session: the scratchpad, the artifacts folder, the file the session is or will be saved in, and
@@ -178,13 +183,15 @@ class HarnessTab(QObject):
         self._folder = None
         # The workspace's memories, kept on this machine even for a workspace on another. _remembered is what the agent
         # is told of them, read once when the session first asks the agent, or None before that.
-        self._memories = harness.saved_sessions.get_memories(self.key)
+        self._memories = own.memories
         self._remembered = None
         # The files hold the sandbox's policy, which the commands follow too.
         if self._host is None:
-            self._files = harness.workspace_files.make_local(harness.sandbox.make_policy(self._workspace, settings))
+            self._files = harness.workspace_files.make_local(
+                harness.sandbox.make_policy(self._workspace, self._settings)
+            )
         else:
-            policy = harness.sandbox.make_remote_policy(self._workspace, self._host.home, settings)
+            policy = harness.sandbox.make_remote_policy(self._workspace, self._host.home, self._settings)
             self._files = RemoteFiles(policy, self._host)
         self._conversation = Conversation()
         self._view = ConversationView(
@@ -203,17 +210,17 @@ class HarnessTab(QObject):
         self._pending = PendingAttachments(self._keep_attachment, self)
         self._pending.failed.connect(self.show_notice)
         self._picked_backend = (
-            subagent["picked_backend"] if subagent else accounts.make_tab_picked_backend(self, settings=settings)
+            subagent["picked_backend"] if subagent else accounts.make_tab_picked_backend(self, settings=self._settings)
         )
         self._picked_assistant_backend = (
             subagent["assistant"]
             if subagent
-            else accounts.make_tab_picked_backend(self, assistant=True, settings=settings)
+            else accounts.make_tab_picked_backend(self, assistant=True, settings=self._settings)
         )
         # A subagent can't start subagents of its own.
         self._tools = [tool.definition for tool in harness.tools.TOOLS if tool.name != "task" or not subagent]
         self._agent = Agent(self._picked_backend, self._tools, self)
-        mode = subagent["mode"] if subagent else HarnessDefaults(settings).permissions
+        mode = subagent["mode"] if subagent else HarnessDefaults(self._settings).permissions
         self._calls = ToolCalls(
             self._get_checker, mode, self._run, self._check_request, self._is_working_in_background, self
         )
@@ -241,7 +248,7 @@ class HarnessTab(QObject):
             self._host,
             lambda: self._files.policy,
             self._picked_assistant_backend,
-            harness.saved_sessions.get_workspace_folder(self.key),
+            own.folder,
             self,
         )
         self._commands.printed.connect(self._view.show_soon)
@@ -294,9 +301,8 @@ class HarnessTab(QObject):
         fonts.changed.connect(self.btw_changed)
         self._deleted = False
         self._sessions.deleted_by_user.connect(self._on_deleted_by_user)
-        # Whether the agent can search the web, which /search turns on or off. It's saved with the session, and kept
-        # when the tab starts a new one.
-        self._search_is_allowed = accounts.search_is_allowed
+        # Searching follows the app's default until /search sets it, so the status bar follows the Settings page.
+        accounts.changed.connect(self.reach_changed)
         # The worktree where /git shows the session's changes to stage, while it's open.
         self._review = Review(self)
         # Whether to pin the session once it's saved, as when /pin comes before the first message.
@@ -563,7 +569,7 @@ class HarnessTab(QObject):
             self.sent_attachments_changed.emit()
 
     # A turn that already ended was saved without what a background command changed since, so it's saved again.
-    def _on_commands_applied(self, turn: Turn):
+    def _on_commands_applied(self, turn: SessionTurn):
         if any(turn is kept for kept in self._conversation.turns):
             self._save()
 
@@ -599,9 +605,10 @@ class HarnessTab(QObject):
         self._end_compacting(count, f"Couldn't compact the session: {error}", 1)
         self._go_on()
 
+    # Whether the agent can search the web, which /search turns on or off in the session.
     @property
     def search_is_allowed(self) -> bool:
-        return self._search_is_allowed
+        return self._settings.get("ai.search", True) is True
 
     # Whether the file tools reach files outside the workspace too, which /confine turns on or off. It's saved with the
     # session; a new one starts without it.
@@ -680,7 +687,7 @@ class HarnessTab(QObject):
 
     def remove_folder(self, folder: str):
         self._add_folders([added for added in self.added if str(added) != folder])
-        self._save()
+        self._settings.set("added", [str(added) for added in self.added] or None)
 
     def set_permissions(self, mode: str):
         if mode in MODES:
@@ -722,7 +729,7 @@ class HarnessTab(QObject):
             messages.append({"role": "user", "content": f"{harness.prompts.BTW}\n\n{argument}"})
             self._btw = {"question": argument, "answer": "", "asking": True, "failed": False}
             self.btw_changed.emit()
-            self._btw_answerer.ask(messages, told, self._search_is_allowed, self._tools)
+            self._btw_answerer.ask(messages, told, self.search_is_allowed, self._tools)
             self.popup.emit("btw", "")
             return True
         if name == "add-dir":
@@ -738,20 +745,19 @@ class HarnessTab(QObject):
             return True
         if name == "confine":
             self._reach(not self._files.outside)
-            self._save()
+            self._settings.set("outside", self._files.outside or None)
             return True
         # Without bubblewrap, there's no sandbox to turn on.
         if name == "sandbox":
             if self._commands.problem:
                 raise MetaCommandError(f"The meta-command `/sandbox` failed. {self._commands.problem}")
             self._commands.unsandboxed = not self._commands.unsandboxed
+            self._settings.set("unsandboxed", self._commands.unsandboxed or None)
             self.reach_changed.emit()
-            self._save()
             return True
         if name == "search":
-            self._search_is_allowed = not self._search_is_allowed
+            self._settings.set("ai.search", not self.search_is_allowed)
             self.reach_changed.emit()
-            self._save()
             return True
         # The tab shows the pin, so there's no notice. A session that isn't saved yet, like an empty one, is pinned once
         # it's saved.
@@ -771,10 +777,13 @@ class HarnessTab(QObject):
             return True
         if name in ("retry", "rewind"):
             self._ask_about_changes(name, len(self._conversation.turns) - 1)
+        # Opens the session with exactly this name, or else the only session that has every word. If several have
+        # them, opens the list searched for the words.
         elif name == "resume" and argument:
-            rows = [row for row in self._sessions.find_sessions(argument) if row.get("target")]
-            if len(rows) == 1:
-                self.open.emit(QUrl(rows[0]["target"]))
+            rows = [row for row in self._sessions.find_dialogues(argument) if row.get("target")]
+            named = [row for row in rows if row["text"].casefold() == argument.casefold()]
+            if named or len(rows) == 1:
+                self.open.emit(QUrl((named or rows)[0]["target"]))
             elif rows:
                 self.popup.emit("sessions", argument)
             else:
@@ -817,7 +826,7 @@ class HarnessTab(QObject):
         self._save()
         queued = [file for item in self._queue.items for file in [*item["attached"], *item["included"]]]
         noted = [file for note in self._notes for file in note["included"]]
-        kept = [*Session(turns=self._conversation.turns).attachments, *self._pending.items, *queued, *noted]
+        kept = [*Dialogue(turns=self._conversation.turns).attachments, *self._pending.items, *queued, *noted]
         if all(file.file_name != file_name for file in kept):
             (self._folder / gui.saved_dialogues.ATTACHMENTS / file_name).unlink(missing_ok=True)
 
@@ -861,7 +870,7 @@ class HarnessTab(QObject):
                 f"The folder {ai.markdown.make_code_span(str(folder))} holds the app's own files, so it can't be added."
             )
         self._add_folders([*self.added, folder])
-        self._save()
+        self._settings.set("added", [str(added) for added in self.added])
         return None
 
     def _reach(self, outside: bool):
@@ -869,7 +878,7 @@ class HarnessTab(QObject):
         self.reach_changed.emit()
 
     def _open_session(self, path: Path | None):
-        saved = self._sessions.load_session(path) if path is not None else None
+        saved = self._sessions.load(path) if path is not None else None
         self._path = path if saved is not None else None
         # The session's folder is where it's saved, or will be. It holds the scratchpad and the commands' pending
         # changes, and nothing is made in it until the agent works. Nothing in it is deleted except with the session. A
@@ -893,28 +902,26 @@ class HarnessTab(QObject):
             self._artifacts = harness.saved_sessions.get_artifacts(self._own_path).resolve()
         # Reset so the session is given the memories as they are when it starts.
         self._remembered = None
+        # A session that can't be read starts anew, its settings only in memory until it's saved.
         if saved is None:
-            saved = Session()
+            saved = Dialogue()
+            self._settings.move_to(None)
         # The name from /name or from the assistant, or None while it has neither.
         self._name = None
-        if saved.search_is_allowed is not None:
-            self._search_is_allowed = saved.search_is_allowed
-        self._commands.unsandboxed = saved.unsandboxed
+        self._commands.unsandboxed = self._settings.get("unsandboxed") is True
         # The folders it added, except those that are gone or can't be worked in anymore.
         if self._host is None:
-            folders = [Path(folder) for folder in saved.added]
+            added = self._settings.get("added")
+            folders = [Path(folder) for folder in added if isinstance(folder, str)] if isinstance(added, list) else []
             self._add_folders(
                 [folder for folder in folders if folder.is_dir() and not harness.sandbox.find_workspace_problem(folder)]
             )
-        self._reach(saved.outside)
-        # A subagent's models are its parent's, which keep what was picked for them.
-        if not self._subagent:
-            self._picked_backend.restore(saved.picked_model)
-            self._picked_assistant_backend.restore(saved.picked_assistant)
+        self._reach(self._settings.get("outside") is True)
         self._usage.restore(saved.num_tokens)
         self._conversation.load(saved.turns)
-        # The saved name is kept unless it's only the start of the first message, which the assistant can still name.
-        if saved.name != self.name:
+        # The saved name is kept unless it's only the start of the first message, which the assistant can still name. A
+        # new session has no name yet.
+        if saved.name and saved.name != self.name:
             self._name = saved.name
         self._compactor.restore(saved.compaction_summary, saved.summary_cutoff)
         # The agent must read files again before changing them, since not all it read before is in what it's sent now.
@@ -958,7 +965,7 @@ class HarnessTab(QObject):
         self._save()
         told, messages = self._build_context(index)
         self._started_with = len(messages)
-        self._agent.start(messages, told, self._search_is_allowed)
+        self._agent.start(messages, told, self.search_is_allowed)
         # The user's messages still waiting can now be given to the agent.
         self._queue.offer()
 
@@ -1009,8 +1016,8 @@ class HarnessTab(QObject):
     def _read_files(self, attachments: list[Attachment]) -> list[dict]:
         return gui.saved_dialogues.read_files(self._folder, attachments)
 
-    # The model that checks commands in Auto mode: the tab's assistant, unless the AI page picks the main model. A
-    # subagent uses its parent's.
+    # The model that checks commands in Auto mode: the tab's assistant, unless the Settings page picks the main model.
+    # A subagent uses its parent's.
     def _get_checker(self) -> PickedBackend:
         if self._subagent:
             return self._subagent["checker"]()
@@ -1135,7 +1142,7 @@ class HarnessTab(QObject):
         batch = self._calls.stop(harness.conversation.STOPPED)
         took = gui.response_blocks.format_duration(time.monotonic() - self._asked)
         sent = self._agent.messages[self._started_with :]
-        turn = self._conversation.end_turn(error, took, self._picked_backend.model, sent, batch)
+        turn = self._conversation.end_turn(error, took, sent, batch)
         # The replies that hold the turn's last steps are shown again now that it has ended.
         self._view.end_turn(index, [*filter(None, [text]), *batch])
         self.busy_changed.emit()
@@ -1296,7 +1303,7 @@ class HarnessTab(QObject):
 
     # Stops the background commands and subagents these turns started, without telling the agent. What they wrote so
     # far counts as the turns' changes, for a rewind to undo or keep.
-    def _stop_started(self, turns: list[Turn]):
+    def _stop_started(self, turns: list[SessionTurn]):
         for turn in turns:
             for step in turn.tool_calls:
                 self._commands.drop(step)
@@ -1316,28 +1323,26 @@ class HarnessTab(QObject):
         self.sent_attachments_changed.emit()
         if self._deleted or self._subagent or (self._path is None and not self._conversation.turns):
             return
-        if self._path is None:
+        first = self._path is None
+        if first:
             self._path = self._own_path
             self.target_changed.emit()
         try:
             pin, self._pin = self._pin, False
-            self._sessions.save_session(self._path, self._build_session(self._conversation.turns), pin)
+            # The session's settings, only in memory until now, go to its folder first, since its pin is written to them.
+            if first:
+                self._settings.move_to(self._path.parent / gui.saved_dialogues.SETTINGS)
+            self._sessions.save(self._path, self._build_session(self._conversation.turns), pin)
         except OSError as error:
             self.show_notice(f"Couldn't save the session: {error.strerror}")
             return
 
     # The session as it's saved, with only the given turns.
-    def _build_session(self, turns: list[Turn]) -> Session:
+    def _build_session(self, turns: list[SessionTurn]) -> Dialogue[SessionTurn]:
         summary, cutoff = self._compactor.get_saved_summary(len(turns))
-        session = Session(
+        session = Dialogue(
             name=self.name,
-            picked_model=self._picked_backend.picked,
-            picked_assistant=self._picked_assistant_backend.picked,
             num_tokens=self._usage.total,
-            search_is_allowed=self._search_is_allowed,
-            outside=self._files.outside,
-            unsandboxed=self._commands.unsandboxed,
-            added=[str(folder) for folder in self.added],
             compaction_summary=summary,
             summary_cutoff=cutoff,
             turns=list(turns),
@@ -1359,7 +1364,8 @@ class HarnessTab(QObject):
             step.artifact = str(artifacts / Path(step.artifact).name)
         try:
             gui.saved_dialogues.copy_attachments(self._folder, path.parent, fork.attachments)
-            self._sessions.save_session(path, fork)
+            self._settings.copy_to(path.parent / gui.saved_dialogues.SETTINGS)
+            self._sessions.save(path, fork)
         except OSError as error:
             return f"Couldn't save the fork: {error.strerror}"
         for folder, target in [

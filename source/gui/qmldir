@@ -8,7 +8,6 @@ TitleBar TitleBar.qml
 CompletionBox CompletionBox.qml
 PageView PageView.qml
 PageSection PageSection.qml
-AIPage AIPage.qml
 SettingsPage SettingsPage.qml
 KeybindingsPage KeybindingsPage.qml
 ModelPicker ModelPicker.qml

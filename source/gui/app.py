@@ -131,8 +131,8 @@ class App:
             "start": "Start.qml",
             "statusPopups": "StatusPopups.qml",
             "popups": "Popups.qml",
+            "generalSection": "GeneralSection.qml",
             "aiSection": "AISection.qml",
-            "aiModels": "AIModels.qml",
             "settingsSection": "SettingsSection.qml",
         }
         for key, file in parts.items():

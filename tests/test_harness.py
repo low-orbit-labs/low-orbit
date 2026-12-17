@@ -11,6 +11,7 @@ from harness.saved_sessions import ToolCallStep
 from harness.tool_calls import ToolCalls
 
 import subprocess
+import tomllib
 
 import PySide6.QtCore
 import pytest
@@ -38,9 +39,14 @@ import harness.transcript
 def start_session(qtbot, workspace, answers, mode="auto"):
     accounts = BackendAccounts(answers)
     recent_workspaces = RecentWorkspaces(fakes.Settings({}))
-    settings = fakes.Settings({"harness.permissions": mode, "harness.checker": "main"})
+    settings = fakes.Settings({"harness.permissions": mode, "ai.checker": "main"})
     session = HarnessTab(recent_workspaces, workspace, None, settings, Theme(), Fonts(), accounts)
-    return session, accounts.picked_backend, recent_workspaces.get_sessions(session.key)
+    return session, accounts.picked_backend, recent_workspaces.get_workspace(session.key).sessions
+
+
+# What a saved session's own settings.toml holds.
+def read_own_settings(session):
+    return tomllib.loads((Path(session.target.toLocalFile()).parent / "settings.toml").read_text())
 
 
 def get_rows(session):
@@ -90,7 +96,7 @@ def test_the_agent_writes_and_runs(qtbot, places):
     assert "hello" in session.blocks.get(1, "output")
     assert "Use tabs." in picked_backend.instructions[0] and str(places) in picked_backend.instructions[0]
     path = Path(session.target.toLocalFile())
-    saved = sessions.load_session(path)
+    saved = sessions.load(path)
     assert harness.saved_sessions.read_workspace(path) == str(places) and len(saved.turns) == 1
     session.close()
 
@@ -201,7 +207,7 @@ def test_a_message_about_the_work_is_sent_with_the_results(qtbot, places):
     assert picked_backend.asked[1][-1] == {"role": "user", "content": sent, "attachments": []}
     assert [(row["command"], row["status"]) for row in get_rows(session)][2:] == [("Make it say y", 0), ("", 0)]
     assert [step.kind for step in session._conversation.turns[0].steps] == ["call", "message", "text"]
-    saved = sessions.load_session(Path(session.target.toLocalFile()))
+    saved = sessions.load(Path(session.target.toLocalFile()))
     assert [message["role"] for message in saved.turns[0].messages] == ["assistant", "tool", "user", "assistant"]
     # A retry folds the message sent while working into the turn's own message.
     picked_backend.answers.append(fakes.make_reply("Again."))
@@ -223,7 +229,7 @@ def test_outside_mode_reaches_files_outside(qtbot, places):
         fakes.make_reply("", read, fakes.make_call(2, "write_file", path=str(notes), content="new")),
         fakes.make_reply("Done."),
     ]
-    session, picked_backend, sessions = start_session(qtbot, places, answers)
+    session, picked_backend, _ = start_session(qtbot, places, answers)
     with qtbot.waitSignal(session.finished, timeout=5000):
         session.submit("Read the notes")
     assert "/confine" in picked_backend.asked[1][-1]["results"][0]["content"]
@@ -234,7 +240,7 @@ def test_outside_mode_reaches_files_outside(qtbot, places):
     # File changes aren't checked, even outside the workspace.
     assert notes.read_text() == "new" and picked_backend.checked == []
     assert harness.prompts.OUTSIDE in picked_backend.instructions[2]
-    assert sessions.load_session(Path(session.target.toLocalFile())).outside is True
+    assert read_own_settings(session)["outside"] is True
 
 
 @needs_bubblewrap
@@ -264,8 +270,8 @@ def test_commands_are_checked_in_auto(qtbot, places):
     session.close()
 
 
-# The assistant model checks commands unless the AI page picks the main model. An open tab follows that setting when
-# it changes.
+# The assistant model checks commands unless the Settings page picks the main model. An open tab follows that setting
+# when it changes.
 @needs_bubblewrap
 def test_the_assistant_checks_commands_by_default(qtbot, places):
     answers = [
@@ -280,7 +286,7 @@ def test_the_assistant_checks_commands_by_default(qtbot, places):
     with qtbot.waitSignal(session.finished, timeout=20000):
         session.submit("List them")
     assert len(accounts.assistant.checked) == 1 and accounts.picked_backend.checked == []
-    settings.values["harness.checker"] = "main"
+    settings.values["ai.checker"] = "main"
     with qtbot.waitSignal(session.finished, timeout=20000):
         session.submit("List them again")
     assert len(accounts.assistant.checked) == 1 and len(accounts.picked_backend.checked) == 1
@@ -329,7 +335,7 @@ def test_commands_that_approve_code_arent_run(qtbot, command, refused):
 
 def test_sandbox_can_be_turned_off(qtbot, places):
     answers = [fakes.make_reply("", fakes.make_call(1, "run", command="touch hi")), fakes.make_reply("Ok.")]
-    session, picked_backend, sessions = start_session(qtbot, places, answers)
+    session, picked_backend, _ = start_session(qtbot, places, answers)
     if session._commands.problem:
         with pytest.raises(MetaCommandError, match="can't be sandboxed"):
             session.run_command("sandbox", "")
@@ -341,7 +347,7 @@ def test_sandbox_can_be_turned_off(qtbot, places):
         session.submit("Say hi")
     assert harness.prompts.UNSANDBOXED in picked_backend.instructions[0]
     assert "outside the sandbox, as the user" in picked_backend.checked[0][-1]["content"]
-    assert sessions.load_session(Path(session.target.toLocalFile())).unsandboxed is True
+    assert read_own_settings(session)["unsandboxed"] is True
     assert session.run_command("sandbox", "") and not session.unsandboxed
 
 
@@ -361,7 +367,7 @@ def test_folders_can_be_added(qtbot, places):
         ),
         fakes.make_reply("Done."),
     ]
-    session, picked_backend, sessions = start_session(qtbot, places, answers)
+    session, picked_backend, _ = start_session(qtbot, places, answers)
     for given in [str(Path.home()), str(places), "missing"]:
         with pytest.raises(MetaCommandError):
             session.run_command("add-dir", given)
@@ -373,7 +379,7 @@ def test_folders_can_be_added(qtbot, places):
         session.submit("Change the other folder")
     assert str(other.resolve()) in picked_backend.instructions[0]
     assert (other / "notes.txt").read_text() == "new" and (other / "made.txt").read_text() == "made\n"
-    assert sessions.load_session(Path(session.target.toLocalFile())).added == [str(other.resolve())]
+    assert read_own_settings(session)["added"] == [str(other.resolve())]
     # Changes in the added folder, including those made by commands, are undone like the workspace's.
     with qtbot.waitSignal(session.question) as asked:
         session.run_command("rewind", "")
@@ -644,7 +650,7 @@ def test_artifacts_are_reached_like_the_scratchpad(qtbot, places, monkeypatch):
     path = Path(opened.args[0].toLocalFile())
     copy = harness.saved_sessions.get_artifacts(path).resolve() / "logos.html"
     assert copy.read_text() == '<img src="two.svg">'
-    calls = sessions.load_session(path).turns[0].tool_calls
+    calls = sessions.load(path).turns[0].tool_calls
     assert next(step for step in calls if step.name == "make_artifact").artifact == str(copy)
     session.close()
 
@@ -653,11 +659,12 @@ def test_artifacts_are_reached_like_the_scratchpad(qtbot, places, monkeypatch):
 # the session's changes. A later session is given each memory's first lines, as they were when it started.
 @pytest.mark.parametrize("mode", ["ask", "chat"])
 def test_the_agent_keeps_memories(qtbot, places, mode):
+
     # A memory tool's call. fakes.make_call can't build it, since its own name parameter would take the name argument.
     def make_memory_call(number, tool, **arguments):
         return {"id": f"call_{number}", "name": tool, "arguments": arguments}
 
-    memories = harness.saved_sessions.get_memories(str(places.resolve()))
+    memories = harness.saved_sessions.get_workspace_folder(str(places.resolve())) / "memories"
     note = "Tabs, not spaces.\nThe user asked for tabs.\nIn every file.\nEven Makefiles."
     session, picked_backend, _ = start_session(qtbot, places, [], mode=mode)
     picked_backend.answers = [
@@ -712,15 +719,17 @@ def test_pending_is_kept_in_the_sessions_folder(qtbot, places):
     assert pending.exists()
 
 
-# A tab makes nothing in its workspace's folder until the agent works in it.
+# A tab makes nothing in its workspace's folder until the agent works in it, except the file that claims the folder for
+# the workspace.
 def test_a_tab_makes_nothing_until_it_works(qtbot, places):
     session, _, _ = start_session(qtbot, places, [])
     session.close()
-    assert not harness.saved_sessions.get_workspace_folder(str(places)).exists()
+    folder = harness.saved_sessions.get_workspace_folder(str(places.resolve()))
+    assert [file.name for file in folder.iterdir()] == ["workspace.txt"]
 
 
 # Each workspace has its own folder, named after its path. Its settings.toml overrides the shared settings in its
-# sessions. Setting a value changes that file only if the file already sets it, and the shared settings otherwise.
+# sessions. Setting a value there changes only that file.
 def test_workspaces_have_their_own_folders_and_settings(qtbot, places, tmp_path):
     assert (
         harness.saved_sessions.get_workspace_folder("/home/me/Documents/low-orbit").name
@@ -736,9 +745,9 @@ def test_workspaces_have_their_own_folders_and_settings(qtbot, places, tmp_path)
     assert session.mode == "Chat"
     own = shared.override_with(folder / "settings.toml")
     own.set("harness.permissions", "auto")
-    own.set("harness.checker", "main")
+    own.set("ai.checker", "main", own=True)
     assert own.get("harness.permissions") == "auto" and shared.get("harness.permissions") == "ask"
-    assert shared.get("harness.checker") == "main"
+    assert own.get("ai.checker") == "main" and shared.get("ai.checker") is None
     session.close()
 
 
@@ -854,7 +863,7 @@ def test_fork(qtbot, places):
     with qtbot.waitSignal(session.open) as opened:
         session.act("fork", 0)
     path = Path(opened.args[0].toLocalFile())
-    fork = sessions.load_session(path)
+    fork = sessions.load(path)
     assert fork.name.endswith("(Fork)") and harness.saved_sessions.read_workspace(path) == str(places)
     assert len(fork.turns) == 1 and fork.turns[0].changes == {}
 
@@ -886,12 +895,12 @@ def test_pin_and_search(qtbot, places):
     with qtbot.waitSignal(session.finished, timeout=5000):
         session.submit("First")
     saved = Path(session.target.toLocalFile())
-    assert sessions.is_pinned(saved) and sessions.load(saved).settings["pinned"]
-    assert sessions.find_sessions()[0]["icon_button"]["name"] == "unpin"
+    assert sessions.is_pinned(saved) and read_own_settings(session)["pinned"]
+    assert sessions.find_dialogues()[0]["icon_button"]["name"] == "unpin"
     assert session.run_command("pin", "") and not sessions.is_pinned(saved) and not session.badges
     assert session.search_is_allowed
     assert session.run_command("search", "") and not session.search_is_allowed
-    assert sessions.load_session(saved).search_is_allowed is False
+    assert read_own_settings(session)["ai"]["search"] is False
 
 
 @needs_bubblewrap
@@ -965,7 +974,6 @@ def answer_splitting(messages, instructions):
 
 def test_subagents_work_in_the_background(qtbot, places):
     session, picked_backend, _ = start_session(qtbot, places, answer_splitting)
-    picked = picked_backend.picked = ai.picked_backend.PickedModel(model="picked")
     session.submit("Split it up")
 
     # The agent is told of each subagent's end, with its calls' results if it's still working, or else in a turn of
@@ -985,13 +993,14 @@ def test_subagents_work_in_the_background(qtbot, places):
     key = opened.args[0].path()
     subagent = harness.subagents.SUBAGENTS[key]
     assert subagent.read_only and subagent.name == "Look around" and subagent.last_output == "Found it."
-    # A subagent shares the tab's models, and leaves what the tab picked for them.
-    assert picked_backend.picked == picked
+    # A subagent shares the tab's models.
+    assert subagent.picked_assistant_backend is session.picked_assistant_backend
     session.close()
     assert key not in harness.subagents.SUBAGENTS
 
 
 def test_a_subagent_waits_for_you(qtbot, places):
+
     def answer_writing(messages, instructions):
         last = messages[-1]
         if "You're a subagent" in instructions:
@@ -1027,6 +1036,7 @@ def test_a_subagent_waits_for_you(qtbot, places):
 
 # Makes folder a repository with its files committed, and returns a function that runs git there.
 def make_repository(folder):
+
     def run_git(*arguments):
         command = ["git", "-c", "user.name=t", "-c", "user.email=t@t", "-C", str(folder), *arguments]
         return subprocess.run(command, check=True, capture_output=True, text=True).stdout
@@ -1129,6 +1139,7 @@ def test_unsandboxed_and_background_changes_are_the_sessions(qtbot, places, monk
 
 @needs_bubblewrap
 def test_background_commands_tell_when_they_end(qtbot, places):
+
     def answer_building(messages, instructions):
         last = messages[-1]
         if last["role"] == "user" and last["content"].startswith("(Background) The command"):
@@ -1147,6 +1158,7 @@ def test_background_commands_tell_when_they_end(qtbot, places):
 
 
 def test_the_agent_doesnt_sleep_on_background_work(qtbot, places):
+
     def answer_waiting(messages, instructions):
         last = messages[-1]
         if "You're a subagent" in instructions:
@@ -1171,6 +1183,7 @@ def test_the_agent_doesnt_sleep_on_background_work(qtbot, places):
 # again.
 @needs_bubblewrap
 def test_a_subagent_is_done_once_its_background_work_is(qtbot, places):
+
     def answer_building(messages, instructions):
         last = messages[-1]
         if "You're a subagent" in instructions:
@@ -1254,6 +1267,7 @@ def test_the_agent_can_sleep_beside_a_server(qtbot, places):
 # The checker is told what the user asked, never a note the harness started a turn with.
 @needs_bubblewrap
 def test_the_checker_isnt_told_notes_as_asked(qtbot, places):
+
     def answer_checking(messages, instructions):
         last = messages[-1]
         told = any(m["role"] == "user" and m["content"].startswith("(Background)") for m in messages)

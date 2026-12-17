@@ -82,6 +82,7 @@ class MarkdownStyles:
         theme: Theme,
         code: QTextCharFormat,
     ) -> Iterator[tuple[int, int, QTextCharFormat]]:
+
         # A line's inline styles as (start, end, style). The block marks before start are skipped.
         def find_inline(line: str, start: int) -> list[tuple[int, int, dict]]:
             styles = []

@@ -85,6 +85,7 @@ class _Scanner:
             self.spans.append((start, end, style))
 
     def scan_commands(self, i: int, closer: str | None) -> int:
+
         def has_argument(option: str, letters: str) -> bool:
             if option.startswith("--"):
                 return False
@@ -226,6 +227,7 @@ class _Scanner:
         return i
 
     def scan_dollar(self, i: int, quoted: bool) -> int:
+
         def find_matching(text: str, i: int, opening: str, closing: str) -> int:
             depth = 0
             for j in range(i, len(text)):
@@ -326,6 +328,7 @@ class CommandHighlighter(MetaCommandHighlighter):
     # are stripped first, so the I'm of "I'm sorry" is checked too. A command that starts with an expansion, like
     # "$EDITOR", passes.
     def is_command(self, text: str) -> bool:
+
         def get_command_style(word: str, plain: bool) -> str | None:
             if not plain:
                 word = re.sub(r"\\(.)|['\"]", r"\1", word)
@@ -337,6 +340,7 @@ class CommandHighlighter(MetaCommandHighlighter):
         return bool(text.strip()) and all(style != "unknown-token" for _, _, style in found)
 
     def highlight_input(self, text: str, document: str):
+
         def get_command_style(word: str, plain: bool) -> str | None:
             return self._get_command_style(word) if plain else None
 
