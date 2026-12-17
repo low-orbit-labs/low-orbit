@@ -89,11 +89,6 @@ def merge_contents(current: bytes | None, base: bytes | None, theirs: bytes | No
     return done.stdout, done.returncode == 0
 
 
-# Whether a file still has the conflict markers that merge put in.
-def is_marked(held: bytes | None) -> bool:
-    return held is not None and CONFLICT.search(held) is not None
-
-
 def read(path: Path) -> bytes | None:
     try:
         return path.read_bytes() if path.is_file() and not path.is_symlink() else None
@@ -141,45 +136,48 @@ class Review(QObject):
         name: str,
         files: WorkspaceFiles,
     ) -> Path:
-        self.close()
-        found = run_git(workspace, "rev-parse", "--show-toplevel", "--show-prefix")
-        lines = os.fsdecode(found.stdout).split("\n")
-        if found.returncode != 0 or len(lines) < 2:
-            raise MetaCommandError("The meta-command `/git` needs the workspace to be in a git repository.")
-        root, prefix = Path(lines[0]), lines[1]
-        given = [prefix + path for path in paths]
-        before = {path: change["before"] for path, change in changes.items()}
-        after = {path: harness.diffs.get_data(change.get("after")) for path, change in changes.items()}
-        for old in folder.glob("*/"):
-            drop(old)
-        run_git(root, "worktree", "prune")
+
+        # The repository's top folder, and the workspace's path in it.
+        def find_repository() -> tuple[Path, str]:
+            found = run_git(workspace, "rev-parse", "--show-toplevel", "--show-prefix")
+            lines = os.fsdecode(found.stdout).split("\n")
+            if found.returncode != 0 or len(lines) < 2:
+                raise MetaCommandError("The meta-command `/git` needs the workspace to be in a git repository.")
+            root, prefix = Path(lines[0]), lines[1]
+            return root, prefix
+
         # The worktree starts from HEAD or, in a repository with no commit yet, from an empty commit on no branch.
-        base = os.fsdecode(run_git(root, "rev-parse", "--verify", "--quiet", "HEAD^{commit}").stdout).strip()
-        if not base:
-            empty = os.fsdecode(run_git(root, "hash-object", "-t", "tree", "-w", "--stdin", given=b"").stdout).strip()
-            identity = ["-c", "user.name=Low-Orbit", "-c", "user.email=low-orbit@localhost"]
-            made = run_git(root, *identity, "commit-tree", empty, "-m", "Nothing committed yet")
-            base = os.fsdecode(made.stdout).strip() if made.returncode == 0 else ""
-        worktree = folder / (re.sub(r"[^\w .-]+", "", name).strip() or "Session")
-        folder.mkdir(parents=True, exist_ok=True)
-        if (
-            not base
-            or run_git(root, "worktree", "add", "--no-checkout", "--detach", str(worktree), base).returncode != 0
-        ):
-            raise MetaCommandError("The meta-command `/git` couldn't make a worktree for the review.")
-        # Its index holds everything in its commit, but only the session's files are in its working tree. The others
-        # are marked skip-worktree, so git doesn't look for them.
-        run_git(worktree, "read-tree", base)
-        kept = {os.fsencode(path) for path in given}
-        listed = run_git(worktree, "ls-files", "-z").stdout.split(b"\0")
-        others = b"".join(path + b"\0" for path in listed if path and path not in kept)
-        run_git(worktree, "update-index", "-z", "--skip-worktree", "--stdin", given=others)
-        # The session's files are staged as the repository has them staged.
-        self._repository = list_staged(root, given)
-        restage(worktree, given, self._repository)
-        self._tools = files
-        self._held = {}
-        for path, inner in zip(paths, given, strict=True):
+        def find_base() -> str:
+            base = os.fsdecode(run_git(root, "rev-parse", "--verify", "--quiet", "HEAD^{commit}").stdout).strip()
+            if not base:
+                empty = os.fsdecode(
+                    run_git(root, "hash-object", "-t", "tree", "-w", "--stdin", given=b"").stdout
+                ).strip()
+                identity = ["-c", "user.name=Low-Orbit", "-c", "user.email=low-orbit@localhost"]
+                made = run_git(root, *identity, "commit-tree", empty, "-m", "Nothing committed yet")
+                base = os.fsdecode(made.stdout).strip() if made.returncode == 0 else ""
+            return base
+
+        # Adds the review's worktree, which starts from base.
+        def add_worktree(base: str) -> Path:
+            worktree = folder / (re.sub(r"[^\w .-]+", "", name).strip() or "Session")
+            folder.mkdir(parents=True, exist_ok=True)
+            if (
+                not base
+                or run_git(root, "worktree", "add", "--no-checkout", "--detach", str(worktree), base).returncode != 0
+            ):
+                raise MetaCommandError("The meta-command `/git` couldn't make a worktree for the review.")
+            # Its index holds everything in its commit, but only the session's files are in its working tree. The others
+            # are marked skip-worktree, so git doesn't look for them.
+            run_git(worktree, "read-tree", base)
+            kept = {os.fsencode(path) for path in given}
+            listed = run_git(worktree, "ls-files", "-z").stdout.split(b"\0")
+            others = b"".join(path + b"\0" for path in listed if path and path not in kept)
+            run_git(worktree, "update-index", "-z", "--skip-worktree", "--stdin", given=others)
+            return worktree
+
+        # Writes the file to the worktree, with the session's changes merged in.
+        def merge_file(path: str, inner: str):
             there = self._read_theirs(path)
             current = run_git(root, "cat-file", "blob", f":0:{inner}")
             current = current.stdout if current.returncode == 0 else there
@@ -193,6 +191,23 @@ class Review(QObject):
             # What each side last held, and the base that a worktree change is carried to the workspace from: the
             # worktree's file or, until its conflicts are resolved, the session's version, which the workspace has.
             self._held[inner] = (mine, there, mine if clean else after.get(path))
+
+        self.close()
+        root, prefix = find_repository()
+        given = [prefix + path for path in paths]
+        before = {path: change["before"] for path, change in changes.items()}
+        after = {path: harness.diffs.get_data(change.get("after")) for path, change in changes.items()}
+        for old in folder.glob("*/"):
+            drop(old)
+        run_git(root, "worktree", "prune")
+        worktree = add_worktree(find_base())
+        # The session's files are staged as the repository has them staged.
+        self._repository = list_staged(root, given)
+        restage(worktree, given, self._repository)
+        self._tools = files
+        self._held = {}
+        for path, inner in zip(paths, given, strict=True):
+            merge_file(path, inner)
         self._folder, self._root, self._workspace = worktree, root, workspace
         self._files, self._paths = list(paths), given
         self._staged = list_staged(worktree, given)
@@ -241,6 +256,11 @@ class Review(QObject):
     # changed, the workspace's change wins. A worktree file that still has conflict markers isn't carried to the
     # workspace until they're resolved.
     def _follow(self):
+
+        # Whether a file still has the conflict markers that merge put in.
+        def is_marked(held: bytes | None) -> bool:
+            return held is not None and CONFLICT.search(held) is not None
+
         if self._folder is None:
             return
         # A file staged in the repository from outside is staged the same way in the worktree, and recorded as already

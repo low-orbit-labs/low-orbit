@@ -203,8 +203,6 @@ class WorkspaceFiles:
     # a link or have other hard links. Opening never waits on something like a named pipe.
     @final
     def open(self, path: str, flags: int, mode: int = 0o644) -> int:
-        relative = self.make_relative(path)
-        writing = bool(flags & (os.O_WRONLY | os.O_RDWR | os.O_CREAT))
 
         def check(real: Path):
             if harness.sandbox.is_hidden(self.policy, real) or harness.sandbox.is_secret_file(real):
@@ -214,6 +212,46 @@ class WorkspaceFiles:
                     f"{path} is kept read-only: it's git's, which the user does, or it would run commands outside the sandbox."
                 )
 
+        # A path in an added folder or one of the agent's own is opened beneath that folder, like one in the workspace.
+        # A path outside them all, which outside mode allows, is absolute and may lead anywhere.
+        def find_base() -> tuple[Path, str, int]:
+            base, inside, resolve = self.policy.workspace, relative, RESOLVE_BENEATH | RESOLVE_NO_MAGICLINKS
+            if os.path.isabs(relative):
+                given = Path(relative)
+                folder = next((folder for folder in self.policy.added if given.is_relative_to(folder)), None)
+                folder = folder or self.find_own(given)
+                if folder is not None:
+                    base, inside = folder, str(given.relative_to(folder)) or "."
+                else:
+                    resolve = RESOLVE_NO_MAGICLINKS
+            return base, inside, resolve
+
+        # Opens inside, beneath base, and returns its descriptor, or -1 if that fails.
+        def open_beneath(base: Path, inside: str, resolve: int) -> int:
+            try:
+                root = os.open(base, os.O_PATH | os.O_DIRECTORY | os.O_CLOEXEC)
+            except FileNotFoundError:
+                raise Missing(f"{path} doesn't exist.") from None
+            try:
+                how = _How(flags | os.O_CLOEXEC, mode if flags & os.O_CREAT else 0, resolve)
+                descriptor = _libc.syscall(OPENAT2, root, os.fsencode(inside), ctypes.byref(how), ctypes.sizeof(how))
+            finally:
+                os.close(root)
+            return descriptor
+
+        # Raises the error that opening failed with, as a ToolError.
+        def raise_open_error():
+            number = ctypes.get_errno()
+            if number == errno.EXDEV:
+                raise ToolError(f"{path} leads outside the workspace.")
+            if number == errno.ENOENT:
+                raise Missing(f"{path} doesn't exist.")
+            if number == errno.ELOOP and writing:
+                raise ToolError(f"{path} is a link. Change the file it leads to instead.")
+            raise ToolError(f"Couldn't open {path}: {os.strerror(number)}.")
+
+        relative = self.make_relative(path)
+        writing = bool(flags & (os.O_WRONLY | os.O_RDWR | os.O_CREAT))
         if writing:
             folder = self.open(os.path.dirname(relative) or ".", os.O_PATH | os.O_DIRECTORY)
             try:
@@ -224,35 +262,10 @@ class WorkspaceFiles:
             flags |= os.O_NOFOLLOW
         if not flags & os.O_PATH:
             flags |= os.O_NONBLOCK
-        # A path in an added folder or one of the agent's own is opened beneath that folder, like one in the workspace.
-        # A path outside them all, which outside mode allows, is absolute and may lead anywhere.
-        base, inside, resolve = self.policy.workspace, relative, RESOLVE_BENEATH | RESOLVE_NO_MAGICLINKS
-        if os.path.isabs(relative):
-            given = Path(relative)
-            folder = next((folder for folder in self.policy.added if given.is_relative_to(folder)), None)
-            folder = folder or self.find_own(given)
-            if folder is not None:
-                base, inside = folder, str(given.relative_to(folder)) or "."
-            else:
-                resolve = RESOLVE_NO_MAGICLINKS
-        try:
-            root = os.open(base, os.O_PATH | os.O_DIRECTORY | os.O_CLOEXEC)
-        except FileNotFoundError:
-            raise Missing(f"{path} doesn't exist.") from None
-        try:
-            how = _How(flags | os.O_CLOEXEC, mode if flags & os.O_CREAT else 0, resolve)
-            descriptor = _libc.syscall(OPENAT2, root, os.fsencode(inside), ctypes.byref(how), ctypes.sizeof(how))
-        finally:
-            os.close(root)
+        base, inside, resolve = find_base()
+        descriptor = open_beneath(base, inside, resolve)
         if descriptor < 0:
-            number = ctypes.get_errno()
-            if number == errno.EXDEV:
-                raise ToolError(f"{path} leads outside the workspace.")
-            if number == errno.ENOENT:
-                raise Missing(f"{path} doesn't exist.")
-            if number == errno.ELOOP and writing:
-                raise ToolError(f"{path} is a link. Change the file it leads to instead.")
-            raise ToolError(f"Couldn't open {path}: {os.strerror(number)}.")
+            raise_open_error()
         try:
             check(Path(os.readlink(f"/proc/self/fd/{descriptor}")))
             found = os.fstat(descriptor)

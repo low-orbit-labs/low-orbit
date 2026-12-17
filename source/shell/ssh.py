@@ -214,11 +214,43 @@ class SshHost:
     # Logs in, unless a tab already has, and finds the machine's home and whether it can sandbox. Returns the folder's
     # real path, or raises OSError.
     def connect(self, folder: PurePath | str, password: str = "") -> PurePosixPath:
+
+        # Starts the shared login, which keeps running in the background, so it mustn't hold any of this process's
+        # pipes. What ssh says goes to a file instead, which tells why a login failed.
+        def log_in():
+            words = ["ssh", "-oStrictHostKeyChecking=accept-new", "-oConnectTimeout=20"]
+            environment = None
+            secret = None
+            if password:
+                given, secret = write_password(password)
+                environment = os.environ | dict(entry.split("=", 1) for entry in given)
+                words.append("-oNumberOfPasswordPrompts=1")
+            else:
+                words.append("-oBatchMode=yes")
+            try:
+                with tempfile.TemporaryFile() as said:
+                    done = subprocess.run(
+                        [*words, *build_options(), "-fN", *self.arguments],
+                        check=False,
+                        env=environment,
+                        stdin=subprocess.DEVNULL,
+                        stdout=subprocess.DEVNULL,
+                        stderr=said,
+                        timeout=40,
+                    )
+                    said.seek(0)
+                    why = os.fsdecode(said.read()).replace("\r", "").strip().splitlines()
+            finally:
+                if secret is not None:
+                    Path(secret).unlink(missing_ok=True)
+            if done.returncode:
+                raise OSError(why[-1] if why else f"Couldn't log in to {self.name}.")
+
         try:
             check = ["ssh", *build_options(), "-Ocheck", *self.arguments]
             alive = subprocess.run(check, check=False, capture_output=True, timeout=10).returncode == 0
             if not alive:
-                self._log_in(password)
+                log_in()
         except TimeoutExpired:
             raise OSError(f"{self.name} didn't answer.") from None
         script = (
@@ -263,34 +295,3 @@ class SshHost:
     # is bubblewrap's arguments, to start zsh sandboxed.
     def build_program(self, folder: PurePath, confine: list[str] | None = None) -> list[str]:
         return ["ssh", "-tt", *build_options(), *self.arguments, build_remote(build_bootstrap(folder, confine))]
-
-    # Starts the shared login, which keeps running in the background, so it mustn't hold any of this process's pipes.
-    # What ssh says goes to a file instead, which tells why a login failed.
-    def _log_in(self, password: str):
-        words = ["ssh", "-oStrictHostKeyChecking=accept-new", "-oConnectTimeout=20"]
-        environment = None
-        secret = None
-        if password:
-            given, secret = write_password(password)
-            environment = os.environ | dict(entry.split("=", 1) for entry in given)
-            words.append("-oNumberOfPasswordPrompts=1")
-        else:
-            words.append("-oBatchMode=yes")
-        try:
-            with tempfile.TemporaryFile() as said:
-                done = subprocess.run(
-                    [*words, *build_options(), "-fN", *self.arguments],
-                    check=False,
-                    env=environment,
-                    stdin=subprocess.DEVNULL,
-                    stdout=subprocess.DEVNULL,
-                    stderr=said,
-                    timeout=40,
-                )
-                said.seek(0)
-                why = os.fsdecode(said.read()).replace("\r", "").strip().splitlines()
-        finally:
-            if secret is not None:
-                Path(secret).unlink(missing_ok=True)
-        if done.returncode:
-            raise OSError(why[-1] if why else f"Couldn't log in to {self.name}.")

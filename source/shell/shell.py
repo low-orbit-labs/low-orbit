@@ -21,16 +21,6 @@ if sys.platform == "win32":
 INTEGRATION = Path(__file__).parent / "rc" / "zsh"
 
 
-# The environment that starts zsh from the integration. LOW_ORBIT_ZDOTDIR tells the integration where the user's own
-# startup files are.
-def make_environment() -> dict[str, str]:
-    return os.environ | {
-        "TERM": "xterm-256color",
-        "ZDOTDIR": str(INTEGRATION),
-        "LOW_ORBIT_ZDOTDIR": os.environ.get("ZDOTDIR", ""),
-    }
-
-
 # A shell's name from its program: zsh, bash or fish. Each has an integration in rc/<name>.
 def get_kind(program: str) -> str:
     name = Path(program).name
@@ -53,6 +43,16 @@ def find_default() -> str:
 
 # The command line and environment that start a shell from its integration.
 def build_startup(program: str) -> tuple[list[str], dict[str, str]]:
+
+    # The environment that starts zsh from the integration. LOW_ORBIT_ZDOTDIR tells the integration where the user's own
+    # startup files are.
+    def make_environment() -> dict[str, str]:
+        return os.environ | {
+            "TERM": "xterm-256color",
+            "ZDOTDIR": str(INTEGRATION),
+            "LOW_ORBIT_ZDOTDIR": os.environ.get("ZDOTDIR", ""),
+        }
+
     folder = Path(__file__).parent / "rc"
     variables = os.environ | {"TERM": "xterm-256color"}
     match get_kind(program):
@@ -110,6 +110,32 @@ class Shell(QObject):
             elif not self._prompted:
                 self.before = (self.before + chunk)[-16384:]
 
+        # The shell is at its prompt. It also sends this mark once when it starts. The mark names the machine only when
+        # it's another one, and the first mark from there ends /ssh's command with status 0.
+        def reach_prompt(status: int, remote: str):
+            if remote != self._remote:
+                status = 0 if remote else status
+                self._remote = remote
+                self.remote_changed.emit(remote)
+            # A command with nothing to run, like one that's all comments or can't be parsed, ends without having
+            # started, so it's started here. The shell then repeats the previous command's status, unless this one
+            # couldn't be parsed, so a blank or all-comments command gets 0.
+            if self._sent is not None and not self._running:
+                self._running = True
+                self.started.emit()
+                if not self._sent.strip() or self._sent.lstrip().startswith("#"):
+                    status = 0
+            self._sent = None
+            if self._running:
+                self._running = False
+                self.finished.emit(status)
+            self._at_prompt = True
+            self._prompted = True
+            if not self._remote and sys.platform != "win32":
+                with contextlib.suppress(OSError):
+                    self._group = os.tcgetpgrp(self._process.fd)
+            self._send_command()
+
         try:
             data = self._unread + self._process.read(65536)
         except EOFError:
@@ -143,32 +169,7 @@ class Shell(QObject):
                     self._running = True
                     self.started.emit()
             else:
-                # The shell is at its prompt. It also sends this mark once when it starts. The mark names the machine
-                # only when it's another one, and the first mark from there ends /ssh's command with status 0.
-                status = int(mark[1])
-                remote = os.fsdecode(mark[2] or b"")
-                if remote != self._remote:
-                    status = 0 if remote else status
-                    self._remote = remote
-                    self.remote_changed.emit(remote)
-                # A command with nothing to run, like one that's all comments or can't be parsed, ends without
-                # having started, so it's started here. The shell then repeats the previous command's status, unless
-                # this one couldn't be parsed, so a blank or all-comments command gets 0.
-                if self._sent is not None and not self._running:
-                    self._running = True
-                    self.started.emit()
-                    if not self._sent.strip() or self._sent.lstrip().startswith("#"):
-                        status = 0
-                self._sent = None
-                if self._running:
-                    self._running = False
-                    self.finished.emit(status)
-                self._at_prompt = True
-                self._prompted = True
-                if not self._remote and sys.platform != "win32":
-                    with contextlib.suppress(OSError):
-                        self._group = os.tcgetpgrp(self._process.fd)
-                self._send_command()
+                reach_prompt(int(mark[1]), os.fsdecode(mark[2] or b""))
         pass_on(data[position:])
 
     # How the process ended, once it has: its exit status, or None if a signal ended it.

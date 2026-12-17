@@ -59,14 +59,6 @@ def collect_included(
     return included, problems
 
 
-def has_path(files: WorkspaceFiles, path: str) -> bool:
-    try:
-        files.get_kind(path.strip())
-    except ToolError:
-        return False
-    return True
-
-
 # Colors the input as Markdown, and each @[path] in it green if the workspace has it, or red if it doesn't.
 class IncludeHighlighter(MarkdownHighlighter):
     def __init__(
@@ -80,10 +72,18 @@ class IncludeHighlighter(MarkdownHighlighter):
         self._files = files
 
     def highlight_input(self, text: str, document: str):
+
+        def has_path(path: str) -> bool:
+            try:
+                self._files.get_kind(path.strip())
+            except ToolError:
+                return False
+            return True
+
         super().highlight_input(text, document)
         for match in INCLUDE.finditer(text):
             style = self.make_code_format()
-            style.setForeground(self._theme.get_color("green" if has_path(self._files, match.group(1)) else "red"))
+            style.setForeground(self._theme.get_color("green" if has_path(match.group(1)) else "red"))
             self.setFormat(match.start(), match.end() - match.start(), style)
 
 
@@ -116,6 +116,26 @@ class IncludeCompleter(QObject):
 
     @PySide6.QtCore.Slot(str, int)
     def on_input_changed(self, text: str, cursor: int):
+
+        def list_paths() -> list[str]:
+            files = list(itertools.islice(self._files.walk("."), LISTED))
+            folders = {str(parent) + "/" for path in files for parent in PurePath(path).parents if str(parent) != "."}
+            return [*sorted(folders), *files]
+
+        def match_paths(typed: str) -> list[str]:
+            folded = typed.casefold()
+            if not folded:
+                return [path for path in self._paths if path.rstrip("/").count("/") == 0][:SHOWN]
+
+            def rank(path: str) -> tuple[int, int, str]:
+                lowered = path.casefold()
+                name = PurePath(path).name.casefold()
+                order = 0 if lowered.startswith(folded) else 1 if name.startswith(folded) else 2
+                return order, path.rstrip("/").count("/"), lowered
+
+            found = [path for path in self._paths if folded in path.casefold()]
+            return sorted(found, key=rank)[:SHOWN]
+
         self._text, self._cursor = text, cursor
         if text != self._dismissed:
             self._dismissed = None
@@ -127,8 +147,8 @@ class IncludeCompleter(QObject):
             return
         self._typing = (match.start(), match.group(1) if match.group(1) is not None else match.group(2))
         if self._paths is None:
-            self._paths = self._list_paths()
-        self._show([] if self._dismissed is not None else self._match_paths(self._typing[1]))
+            self._paths = list_paths()
+        self._show([] if self._dismissed is not None else match_paths(self._typing[1]))
 
     @PySide6.QtCore.Slot()
     def on_tab_pressed(self):
@@ -159,25 +179,6 @@ class IncludeCompleter(QObject):
         start = self._typing[0]
         text = self._text[:start] + inserted + self._text[self._cursor :]
         self.replace.emit(text, start + len(inserted))
-
-    def _list_paths(self) -> list[str]:
-        files = list(itertools.islice(self._files.walk("."), LISTED))
-        folders = {str(parent) + "/" for path in files for parent in PurePath(path).parents if str(parent) != "."}
-        return [*sorted(folders), *files]
-
-    def _match_paths(self, typed: str) -> list[str]:
-        folded = typed.casefold()
-        if not folded:
-            return [path for path in self._paths if path.rstrip("/").count("/") == 0][:SHOWN]
-
-        def rank(path: str) -> tuple[int, int, str]:
-            lowered = path.casefold()
-            name = PurePath(path).name.casefold()
-            order = 0 if lowered.startswith(folded) else 1 if name.startswith(folded) else 2
-            return order, path.rstrip("/").count("/"), lowered
-
-        found = [path for path in self._paths if folded in path.casefold()]
-        return sorted(found, key=rank)[:SHOWN]
 
     def _show(self, matches: list[str]):
         if matches != self._matches:

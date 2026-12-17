@@ -47,25 +47,6 @@ def get_input_model(settings, accounts: BackendAccounts, provider: str) -> str:
     return model or INPUT_MODELS[provider]
 
 
-# A function that transcribes speech with the provider the settings pick. It takes mono samples at RATE, as floats from
-# -1 to 1, and returns what was said. It's made on the thread that has the providers' clients, and called on another.
-def make_transcriber(settings, accounts: BackendAccounts, whisper: Whisper) -> Callable[[ndarray], str]:
-    provider = get_input_provider(settings)
-    # Unless ai.speech.language names one, the language is detected from the speech.
-    language = settings.get("ai.speech.language", "")
-    if provider == "whisper":
-        return functools.partial(whisper.transcribe, language)
-    client = accounts.connect(provider)
-    model = get_input_model(settings, accounts, provider)
-    key = accounts.keys.get(provider, "")
-
-    def transcribe(samples: ndarray) -> str:
-        data = ai.backends.wav.pack((numpy.clip(samples, -1, 1) * 32767).astype("<i2").tobytes(), RATE)
-        return ai.backends.router.hear(provider, client, key, model, language, data)
-
-    return transcribe
-
-
 # Voice input's settings, as the Settings page shows them, and the transcription itself, which runs on another
 # thread.
 class InputSpeech(QObject):
@@ -129,8 +110,28 @@ class InputSpeech(QObject):
 
     # Transcribes mono samples at RATE, as floats from -1 to 1, then calls done(text, error), with error "" for none.
     def transcribe(self, samples: ndarray, done: Callable[[str, str], None]):
+
+        # A function that transcribes speech with the provider the settings pick. It takes mono samples at RATE, as
+        # floats from -1 to 1, and returns what was said. It's made on the thread that has the providers' clients, and
+        # called on another.
+        def make_transcriber() -> Callable[[ndarray], str]:
+            provider = get_input_provider(self._settings)
+            # Unless ai.speech.language names one, the language is detected from the speech.
+            language = self._settings.get("ai.speech.language", "")
+            if provider == "whisper":
+                return functools.partial(self._whisper.transcribe, language)
+            client = self._accounts.connect(provider)
+            model = get_input_model(self._settings, self._accounts, provider)
+            key = self._accounts.keys.get(provider, "")
+
+            def transcribe(samples: ndarray) -> str:
+                data = ai.backends.wav.pack((numpy.clip(samples, -1, 1) * 32767).astype("<i2").tobytes(), RATE)
+                return ai.backends.router.hear(provider, client, key, model, language, data)
+
+            return transcribe
+
         try:
-            transcriber = make_transcriber(self._settings, self._accounts, self._whisper)
+            transcriber = make_transcriber()
         except AIError as error:
             done("", str(error))
             return

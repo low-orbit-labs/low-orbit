@@ -27,7 +27,6 @@ import urllib.parse
 
 import PySide6.QtCore
 
-import ai.llm
 import ai.markdown
 import gui.code_blocks
 import gui.markdown
@@ -395,7 +394,14 @@ class TerminalTab(QObject):
         self._colors.update(shell.output.make_palette(self._theme))
 
     def _on_llm_answered(self, suggestion: str):
-        command = ai.llm.strip_fences(suggestion)
+
+        def strip_fences(text: str) -> str:
+            lines = text.strip().splitlines()
+            if len(lines) >= 2 and lines[0].startswith("```") and lines[-1].strip() == "```":
+                return "\n".join(lines[1:-1]).strip()
+            return text.strip()
+
+        command = strip_fences(suggestion)
         # Only this machine's commands can be checked, so an answer for another machine is always staged.
         staged = bool(self._remote) or self._highlighter.is_command(command)
         self._mode = "Staged" if staged else "Failed"

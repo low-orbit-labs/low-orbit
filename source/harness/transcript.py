@@ -14,12 +14,6 @@ OUTPUT_TAIL = 20_000
 ANSI = re.compile(rb"\x1b\[[0-?]*[ -/]*[@-~]|\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)|\x1b[@-Z\\-_]")
 
 
-def fence_text(text: str, language: str = "") -> str:
-    longest = max((len(run) for run in re.findall(r"`+", text)), default=0)
-    fence = "`" * max(3, longest + 1)
-    return f"{fence}{language}\n{text}\n{fence}"
-
-
 # The given files that are text, each {name, mime_type, data}, joined into one text with each under its name, for where
 # files can't be attached.
 def read_attached_text(files: list[dict], most: int = 4000) -> str:
@@ -54,6 +48,12 @@ def record_change(turn: SessionTurn, path: str, before: str | dict | None, after
 # What a call's line shows when it's clicked, as Markdown, or "" for nothing. printed is what the call's command has
 # printed so far, if that's known. preview is the diff of what a call waiting to be allowed would change.
 def build_details(step: ToolCallStep, printed: bytes | None = None, preview: str | None = None) -> str:
+
+    def fence_text(text: str, language: str = "") -> str:
+        longest = max((len(run) for run in re.findall(r"`+", text)), default=0)
+        fence = "`" * max(3, longest + 1)
+        return f"{fence}{language}\n{text}\n{fence}"
+
     arguments = step.arguments or {}
     name = step.name
     if harness.tools.find_tool(name).edits:

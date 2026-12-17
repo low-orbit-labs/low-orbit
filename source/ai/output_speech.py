@@ -37,30 +37,30 @@ DEFAULT_VOICES = {"gemini": "Kore", "grok": "eve", "custom": "alloy"}
 BATCH = 600
 
 
-# The part of a reply's Markdown that's read aloud: its prose, without code, math or link addresses.
-def extract_prose(markdown: str) -> str:
-    text = re.sub(r"(?ms)^ {0,3}(`{3,}|~{3,}).*?(?:^ {0,3}\1\s*$|\Z)", "\n", markdown)
-    text = re.sub(r"(?s)\$\$.*?(?:\$\$|\Z)", " ", text)
-    text = re.sub(r"(?s)\\\[.*?(?:\\\]|\Z)", " ", text)
-    text = re.sub(r"\\\(.*?\\\)", " ", text)
-    text = re.sub(r"\$[^$\n]+\$", " ", text)
-    text = re.sub(r"!?\[([^\]]*)\]\([^)]*\)", r"\1", text)
-    text = re.sub(r"<[^>\n]+>", "", text)
-    text = re.sub(r"https?://\S+", "", text)
-    # Drops a table's rule lines, and turns each row into its cells, separated by commas.
-    text = re.sub(r"(?m)^[ \t]*\|?[ \t:|-]*-{3,}[ \t:|-]*$", "", text)
-    text = re.sub(
-        r"(?m)^[ \t]*\|(.*)\|[ \t]*$", lambda row: ", ".join(cell.strip() for cell in row[1].split("|")), text
-    )
-    # Drops horizontal rules, then the marks that start headings, quotes and list items.
-    text = re.sub(r"(?m)^ {0,3}([-*_][ \t]*){3,}$", "", text)
-    text = re.sub(r"(?m)^[ \t]*(#{1,6}|>|[-*+]|\d+[.)])[ \t]+", "", text)
-    return re.sub(r"\*\*|__|~~|[*`]", "", text)
-
-
 # A reply's speakable text as the pieces it's said in: the sentences of each line. Each piece ends with punctuation, so
 # there's a pause after a heading or a list item.
 def split_pieces(markdown: str) -> list[str]:
+
+    # The part of a reply's Markdown that's read aloud: its prose, without code, math or link addresses.
+    def extract_prose(markdown: str) -> str:
+        text = re.sub(r"(?ms)^ {0,3}(`{3,}|~{3,}).*?(?:^ {0,3}\1\s*$|\Z)", "\n", markdown)
+        text = re.sub(r"(?s)\$\$.*?(?:\$\$|\Z)", " ", text)
+        text = re.sub(r"(?s)\\\[.*?(?:\\\]|\Z)", " ", text)
+        text = re.sub(r"\\\(.*?\\\)", " ", text)
+        text = re.sub(r"\$[^$\n]+\$", " ", text)
+        text = re.sub(r"!?\[([^\]]*)\]\([^)]*\)", r"\1", text)
+        text = re.sub(r"<[^>\n]+>", "", text)
+        text = re.sub(r"https?://\S+", "", text)
+        # Drops a table's rule lines, and turns each row into its cells, separated by commas.
+        text = re.sub(r"(?m)^[ \t]*\|?[ \t:|-]*-{3,}[ \t:|-]*$", "", text)
+        text = re.sub(
+            r"(?m)^[ \t]*\|(.*)\|[ \t]*$", lambda row: ", ".join(cell.strip() for cell in row[1].split("|")), text
+        )
+        # Drops horizontal rules, then the marks that start headings, quotes and list items.
+        text = re.sub(r"(?m)^ {0,3}([-*_][ \t]*){3,}$", "", text)
+        text = re.sub(r"(?m)^[ \t]*(#{1,6}|>|[-*+]|\d+[.)])[ \t]+", "", text)
+        return re.sub(r"\*\*|__|~~|[*`]", "", text)
+
     found = []
     for line in extract_prose(markdown).splitlines():
         # What was taken out, like math, can leave a space before punctuation.
