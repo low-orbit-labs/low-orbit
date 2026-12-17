@@ -3,7 +3,7 @@ import shlex
 
 # Commands that only read, so Auto mode runs them unchecked, each with the options that would make it do more. Git's
 # are listed by subcommand. sed may only print lines, like sed -n 1,20p, and uniq may only read what's piped to it.
-CLEARED = {
+READ_ONLY_COMMANDS = {
     "[": (),
     "basename": (),
     "cat": (),
@@ -74,8 +74,8 @@ REDIRECTS = (">", ">>", "&>", "&>>", ">&", "<")
 PUNCTUATION = set("();<>|&")
 
 
-# Whether a command line runs only commands that read. Each must be in CLEARED, without the options that would make it
-# do more, and nothing may be written except to /dev/null.
+# Whether a command line runs only commands that read. Each must be in READ_ONLY_COMMANDS, without the options that
+# would make it do more, and nothing may be written except to /dev/null.
 def is_cleared(command) -> bool:
 
     # The characters the shell reads as more than text: unquoted ones, and $ in double quotes.
@@ -137,11 +137,11 @@ def is_cleared(command) -> bool:
         if words[:2] == ["git", "--no-pager"]:
             words = ["git", *words[2:]]
         name = " ".join(words[:2]) if words[0] == "git" else words[0]
-        if name not in CLEARED:
+        if name not in READ_ONLY_COMMANDS:
             return False
         given = words[len(name.split()) :]
         # A glob or a variable could become an option, as a file named -delete does for find.
-        if (CLEARED[name] or name in ("sed", "uniq")) and risky:
+        if (READ_ONLY_COMMANDS[name] or name in ("sed", "uniq")) and risky:
             return False
         if name == "sed":
             return (
@@ -152,7 +152,7 @@ def is_cleared(command) -> bool:
             )
         if name == "uniq":
             return all(word.startswith("-") for word in given)
-        return not any(matches_option(word, option) for word in given for option in CLEARED[name])
+        return not any(matches_option(word, option) for word in given for option in READ_ONLY_COMMANDS[name])
 
     # Substitutions, and anything longer than one line, are never cleared.
     if not isinstance(command, str) or "\n" in command or re.search(r"\$[({\[]|`", command):

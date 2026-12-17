@@ -35,7 +35,7 @@ def home(tmp_path, monkeypatch):
 def run(qtbot, running, command):
     output = []
     running.output.connect(output.append)
-    with qtbot.waitSignal(running.finished, timeout=10000) as finished:
+    with qtbot.waitSignal(running.command_finished, timeout=10000) as finished:
         running.run(command)
     return b"".join(output).decode(), finished.args[0]
 
@@ -65,7 +65,7 @@ def test_a_killed_command_stops_its_line(qtbot, home, name):
             running.run("sleep 5; echo after")
         # The command starts a moment after the shell says so.
         qtbot.wait(300)
-        with qtbot.waitSignal(running.finished, timeout=5000):
+        with qtbot.waitSignal(running.command_finished, timeout=5000):
             running.kill()
         assert b"after" not in b"".join(output)
     finally:
@@ -87,7 +87,7 @@ def test_tab_completes_files(qtbot, home, name, typed, completed):
     completer = CommandCompleter(home / "project", shutil.which(name), None)
     try:
         completer.on_input_changed(typed, len(typed))
-        with qtbot.waitSignal(completer.replace, timeout=10000) as replaced:
+        with qtbot.waitSignal(completer.replace_requested, timeout=10000) as replaced:
             completer.on_tab_pressed()
         assert replaced.args == [completed, len(completed)]
     finally:
@@ -101,7 +101,7 @@ def test_bash_completes_over_a_connection(qtbot, home, monkeypatch):
     completer = CommandCompleter(home / "project", shutil.which("bash"), None)
     try:
         completer.on_input_changed("ls sr", 5)
-        with qtbot.waitSignal(completer.replace, timeout=10000) as replaced:
+        with qtbot.waitSignal(completer.replace_requested, timeout=10000) as replaced:
             completer.on_tab_pressed()
         assert replaced.args == ["ls src/", 7]
         completer.on_input_changed("ls src/fo", 9)
@@ -120,7 +120,7 @@ def test_tab_lists_the_options_and_picks_one(qtbot, home, name):
         with qtbot.waitSignal(completer.options_changed, timeout=10000):
             completer.on_tab_pressed()
         assert [option["word"] for option in completer.options] == ["fob.py", "foo.py"]
-        with qtbot.waitSignal(completer.replace, timeout=10000) as replaced:
+        with qtbot.waitSignal(completer.replace_requested, timeout=10000) as replaced:
             completer.pick(1)
         assert replaced.args[0] == "ls src/foo.py "
     finally:

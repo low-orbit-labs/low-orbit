@@ -12,7 +12,7 @@ import places
 
 ANSI_NAMES = ("black", "red", "green", "yellow", "blue", "purple", "cyan", "white")
 FOLDERS = (places.CONFIG / "themes", Path(__file__).parent / "themes")
-DEFAULT = "penumbra"
+DEFAULT_THEME = "penumbra"
 
 
 def load_theme(name: str | None) -> dict:
@@ -26,20 +26,20 @@ def load_theme(name: str | None) -> dict:
 
     themes = []
     seen = set()
-    name = name or DEFAULT
+    name = name or DEFAULT_THEME
     while True:
         path = find_file(name, seen)
         if path is None:
-            if name == DEFAULT:
+            if name == DEFAULT_THEME:
                 break
             problem = "inherits from itself" if find_file(name, set()) else "doesn't exist"
-            print(f"The theme {name!r} {problem}, so {DEFAULT!r} is used in its place.", file=sys.stderr)
-            name = DEFAULT
+            print(f"The theme {name!r} {problem}, so {DEFAULT_THEME!r} is used in its place.", file=sys.stderr)
+            name = DEFAULT_THEME
             continue
         seen.add(path)
         with path.open("rb") as file:
             themes.append(tomllib.load(file))
-        name = themes[-1].get("inherits", DEFAULT)
+        name = themes[-1].get("inherits", DEFAULT_THEME)
     colors = {}
     for theme in reversed(themes):
         colors |= theme
@@ -81,7 +81,7 @@ class Theme(QObject):
 
     @PySide6.QtCore.Property(str, notify=changed)
     def name(self) -> str:
-        return self._settings.get("appearance.theme", DEFAULT)
+        return self._settings.get("appearance.theme", DEFAULT_THEME)
 
     @PySide6.QtCore.Property(list, constant=True)
     def names(self) -> list[str]:

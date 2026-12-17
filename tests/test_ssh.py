@@ -48,7 +48,7 @@ def host(tmp_path, monkeypatch):
     (home / ".zshrc").write_text("")
     monkeypatch.setenv("PATH", f"{folder}:{os.environ['PATH']}")
     monkeypatch.setenv("FAKE_HOME", str(home))
-    monkeypatch.setattr(shell.ssh, "SOCKETS", tmp_path / "sockets")
+    monkeypatch.setattr(shell.ssh, "SOCKETS_FOLDER", tmp_path / "sockets")
     return SshHost(["-p", "2222", "me@box"])
 
 
@@ -127,7 +127,7 @@ def work_on(qtbot, workspace, host, command, mode=None):
     )
     if mode is not None:
         session.set_permissions(mode)
-    with qtbot.waitSignal(session.finished, timeout=30000):
+    with qtbot.waitSignal(session.response_finished, timeout=30000):
         session.submit("Where are you?")
     session.close()
     return session, accounts.picked_backend
@@ -151,7 +151,7 @@ def test_a_password_is_given_to_ssh_once(host):
     program, secret = shell.ssh.build_login(["me@box"], "it's secret")
     assert "SSH_ASKPASS_REQUIRE=force" in program and "-oNumberOfPasswordPrompts=1" in program
     assert "it's secret" not in " ".join(program) and Path(secret).stat().st_mode & 0o777 == 0o600
-    askpass = shell.ssh.SOCKETS / "askpass"
+    askpass = shell.ssh.SOCKETS_FOLDER / "askpass"
     given = subprocess.run([askpass, "Password:"], env={"LOW_ORBIT_PASSWORD": secret}, capture_output=True, check=False)
     assert given.stdout == b"it's secret" and not Path(secret).exists()
     # Without a password, ssh never prompts: it logs in with keys or not at all.

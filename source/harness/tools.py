@@ -16,7 +16,7 @@ import harness.workspace_files
 # The most lines and bytes of a file that read_file returns at once, and the most results of listing or searching.
 READ_LINES = 2000
 READ_BYTES = 256_000
-FOUND = 500
+FOUND_LIMIT = 500
 
 # The icons on a call's line: Codicons' file, folder, search and edit for the file tools, terminal for a command,
 # lightbulb for the agent's memories, and globe for a page opened in the browser.
@@ -146,8 +146,8 @@ TOOLS = [
     Tool(
         name="list_files",
         description=(
-            f"List the files in the workspace whose paths match a glob pattern, like **/*.py, at most {FOUND}. "
-            f"Skips {', '.join(sorted(harness.sandbox.SKIPPED))}."
+            f"List the files in the workspace whose paths match a glob pattern, like **/*.py, at most {FOUND_LIMIT}. "
+            f"Skips {', '.join(sorted(harness.sandbox.GENERATED_FOLDERS))}."
         ),
         parameters={
             "type": "object",
@@ -166,7 +166,7 @@ TOOLS = [
         name="search_files",
         description=(
             f"Search the text files in the workspace for a regular expression, as Python writes them, giving each line "
-            f"that matches as its path, line number and text, at most {FOUND}. Skips the folders list_files does."
+            f"that matches as its path, line number and text, at most {FOUND_LIMIT}. Skips the folders list_files does."
         ),
         parameters={
             "type": "object",
@@ -485,11 +485,11 @@ def run_tool(files: WorkspaceFiles, name: str, arguments: dict) -> dict:
         for path in files.walk(get("path", str, ".")):
             if PurePath(path).full_match(pattern) or fnmatch.fnmatch(os.path.basename(path), pattern):
                 found.append(path)
-                if len(found) == FOUND:
+                if len(found) == FOUND_LIMIT:
                     break
         content = "\n".join(found) if found else "No files match."
-        if len(found) == FOUND:
-            content += f"\n\n(Only the first {FOUND}.)"
+        if len(found) == FOUND_LIMIT:
+            content += f"\n\n(Only the first {FOUND_LIMIT}.)"
         return {"content": content, "changed": None}
 
     def search_files() -> dict:
@@ -509,13 +509,13 @@ def run_tool(files: WorkspaceFiles, name: str, arguments: dict) -> dict:
             for number, line in enumerate((text or "").splitlines(), 1):
                 if expression.search(line):
                     found.append(f"{path}:{number}:{harness.workspace_files.format_for_display(line[:300])}")
-                    if len(found) == FOUND:
+                    if len(found) == FOUND_LIMIT:
                         break
-            if len(found) == FOUND:
+            if len(found) == FOUND_LIMIT:
                 break
         content = "\n".join(found) if found else "Nothing matches."
-        if len(found) == FOUND:
-            content += f"\n\n(Only the first {FOUND}.)"
+        if len(found) == FOUND_LIMIT:
+            content += f"\n\n(Only the first {FOUND_LIMIT}.)"
         return {"content": content, "changed": None}
 
     runners = {

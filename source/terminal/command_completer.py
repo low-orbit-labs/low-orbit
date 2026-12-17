@@ -14,14 +14,14 @@ import shell.shell
 import terminal.shells
 
 # Meta-commands whose argument the shell completes, as {name: the shell command it's completed as}.
-ARGUMENTS = {"cat": "cat", "editor": "cat", "harness": "cd"}
+COMPLETED_ARGUMENTS = {"cat": "cat", "editor": "cat", "harness": "cd"}
 
 
 class CommandCompleter(QObject):
     ghost_changed = PySide6.QtCore.Signal()
     options_changed = PySide6.QtCore.Signal()
     # Asks the input box to show this text, with its cursor at this position.
-    replace = PySide6.QtCore.Signal(str, int)
+    replace_requested = PySide6.QtCore.Signal(str, int)
 
     def __init__(self, directory: Path, program: str, parent: QObject | None):
         super().__init__(parent)
@@ -84,7 +84,7 @@ class CommandCompleter(QObject):
         if not self._can_complete(self._text, self._cursor):
             return
         if self._taken is not None and self._typed == self._text and self._cursor == len(self._text):
-            self.replace.emit(*self._taken)
+            self.replace_requested.emit(*self._taken)
         else:
             # The typing pause's request would be newer, and so take the place of Tab's while it waits for the shell.
             self._pause.stop()
@@ -170,13 +170,13 @@ class CommandCompleter(QObject):
         self._notifier = QSocketNotifier(self._process.fd, QSocketNotifier.Type.Read, self)
         self._notifier.activated.connect(self._on_notifier_activated)
 
-    # Shell commands are completed while the completer is enabled. The arguments of the meta-commands in ARGUMENTS
-    # always are, and other meta-commands never are.
+    # Shell commands are completed while the completer is enabled. The arguments of the meta-commands in
+    # COMPLETED_ARGUMENTS always are, and other meta-commands never are.
     def _can_complete(self, text: str, cursor: int) -> bool:
         span = gui.meta_commands.find_name_span(text)
         if span is None:
             return self._enabled
-        return text[span[0] + 1 : span[1]] in ARGUMENTS and cursor > span[1]
+        return text[span[0] + 1 : span[1]] in COMPLETED_ARGUMENTS and cursor > span[1]
 
     def _show_ghost(self, ghost: str, taken: tuple[str, int] | None):
         self._taken = taken
@@ -203,7 +203,7 @@ class CommandCompleter(QObject):
         number, _, before, after, pick = self._sent
         # The shell is asked about a meta-command's argument as its shell command's, like /cat's file as cat's.
         if (span := gui.meta_commands.find_name_span(before + after)) is not None:
-            before = before[: span[0]] + ARGUMENTS[before[span[0] + 1 : span[1]]] + before[span[1] :]
+            before = before[: span[0]] + COMPLETED_ARGUMENTS[before[span[0] + 1 : span[1]]] + before[span[1] :]
         request = f"{number}\n{self._directory}\n{pick}\n{before}"
         if self._connection is not None:
             self._connection.write(f"{request}\0".encode())
@@ -255,7 +255,7 @@ class CommandCompleter(QObject):
             # The argument was completed as its shell command's, so the meta-command's name goes back in.
             if (span := gui.meta_commands.find_name_span(before + after)) is not None:
                 name = before[span[0] : span[1]]
-                left = left[: span[0]] + name + left[span[0] + len(ARGUMENTS[name[1:]]) :]
+                left = left[: span[0]] + name + left[span[0] + len(COMPLETED_ARGUMENTS[name[1:]]) :]
             self._timeout.stop()
             options = parse_options(matches)
             completed = left + right
@@ -271,10 +271,10 @@ class CommandCompleter(QObject):
                     self._listed = (before, after)
                     self._list(options, completed + after)
                 if completed != before:
-                    self.replace.emit(completed + after, len(left))
+                    self.replace_requested.emit(completed + after, len(left))
             elif kind == "pick" and self._text == self._listed_text:
                 self._list([], None)
-                self.replace.emit(completed + after, len(left))
+                self.replace_requested.emit(completed + after, len(left))
             self._send_request()
 
         data = self._unread + data

@@ -108,7 +108,7 @@ def swap_characters(document: QTextDocument, anchor: int, position: int) -> tupl
 
 
 # The edits, by their actions on the Keybindings page.
-EDITS = {
+EDITS_BY_ACTION = {
     "delete_line": delete_line,
     "delete_to_line_start": functools.partial(delete_to_line_edge, end=False),
     "delete_to_line_end": functools.partial(delete_to_line_edge, end=True),
@@ -122,4 +122,4 @@ EDITS = {
 class Editing(QObject):
     @PySide6.QtCore.Slot(str, QQuickTextDocument, int, int, result=list)
     def edit(self, action: str, document: QQuickTextDocument, anchor: int, position: int) -> list[int]:
-        return list(EDITS[action](document.textDocument(), anchor, position))
+        return list(EDITS_BY_ACTION[action](document.textDocument(), anchor, position))

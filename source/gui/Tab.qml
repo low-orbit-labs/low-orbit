@@ -282,8 +282,8 @@ FocusScope {
             modeStyle: tab.session.mode_style ?? ""
             history: tab.session.history
             completion: completion
-            // Meta-commands, like /name, are the same in every app. Anything else goes to the session. A failed
-            // meta-command stays in the input to fix, and a refused one goes through. Either way, a popup says why.
+            // Meta-commands, like /name, are the same in every app. Anything else goes to the session. A meta-command
+            // that fails stays in the input, outlined red, and a popup says why.
             onSubmitted: text => {
                 const result = MetaCommands.run(tab.session, text);
                 if (result === "other")
@@ -592,43 +592,38 @@ FocusScope {
     }
 
     Connections {
-        target: MetaCommands
-
-        function onRefused(session, reason) {
-            if (session === tab.session)
-                errorReasonPopup.show(reason);
-        }
-    }
-
-    Connections {
         target: tab.session
         // Only some sessions ask to open a tab, like the chat's for a fork, or a status bar popup, like its /resume.
         ignoreUnknownSignals: true
 
-        function onFill(text) {
+        function onError_popup_requested(reason) {
+            errorReasonPopup.show(reason);
+        }
+
+        function onFill_requested(text) {
             inputBox.fill(text);
         }
 
-        function onOpen(target) {
+        function onOpen_requested(target) {
             tab.openTab(target);
         }
 
-        function onPick_files() {
+        function onPick_files_requested() {
             fileDialog.open();
         }
 
-        function onPick_folder(title) {
+        function onPick_folder_requested(title) {
             folderDialog.title = title;
             folderDialog.open();
         }
 
-        function onPopup(action, query) {
+        function onPopup_requested(action, query) {
             if (!appPopups.item?.open(action, query))
                 statusBar.openAction(action, query);
         }
 
         // As {name, text, button, other}; the answer goes back by the question's name, as "button" or "other".
-        function onQuestion(question) {
+        function onAnswer_requested(question) {
             const session = tab.session;
             questionDialog.ask(question, () => session.answer(question.name, "button"),
                 question.other ? () => session.answer(question.name, "other") : null);
@@ -646,6 +641,11 @@ FocusScope {
                 inputBox.insertText(text);
             if (send)
                 inputBox.submit();
+        }
+
+        function onListening_failed(owner, error) {
+            if (owner === tab.session)
+                errorReasonPopup.show(error);
         }
     }
 }

@@ -16,7 +16,7 @@ import gui.status
 import terminal.toolchains
 
 
-class TerminalStatus(QObject):
+class TerminalStatusBar(QObject):
     entries_changed = PySide6.QtCore.Signal()
     changes_changed = PySide6.QtCore.Signal()
 

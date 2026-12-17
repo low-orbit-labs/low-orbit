@@ -7,7 +7,7 @@ import tomlkit
 
 # The settings file's tables, in the order of the Settings page's blocks and then the Keybindings page. Any other table,
 # like an app's own, comes after them, and the tables in it, like [chat.general], follow the same order.
-BLOCKS = ("general", "ai", "providers", "appearance", "sound", "apps", "keys")
+SETTINGS_TABLES = ("general", "ai", "providers", "appearance", "sound", "apps", "keys")
 
 
 # Settings in a file, over the settings under them: the shared settings all the apps have, as one app reads them, then a
@@ -107,13 +107,13 @@ class Settings:
             value = value[part]
         return value
 
-    # Writes the settings to the file at path: their tables, and those in an app's own table, in the order of BLOCKS,
-    # with a blank line between each. Values outside any table, which TOML has first, stay first. Settings with nothing
-    # in them have no file.
+    # Writes the settings to the file at path: their tables, and those in an app's own table, in the order of
+    # SETTINGS_TABLES, with a blank line between each. Values outside any table, which TOML has first, stay first.
+    # Settings with nothing in them have no file.
     def _write(self, path: Path):
 
         # Puts what's in a container outside its tables, comments too, in own, and gives the names of its tables in the
-        # order of BLOCKS.
+        # order of SETTINGS_TABLES.
         def split(container: Container, own: Container | Table) -> list[str]:
             names = []
             for header, item in container.body:
@@ -121,7 +121,10 @@ class Settings:
                     own.append(header, item)
                 elif header.key not in names:
                     names.append(header.key)
-            return sorted(names, key=lambda table: BLOCKS.index(table) if table in BLOCKS else len(BLOCKS))
+            return sorted(
+                names,
+                key=lambda table: SETTINGS_TABLES.index(table) if table in SETTINGS_TABLES else len(SETTINGS_TABLES),
+            )
 
         loose = tomlkit.document()
         names = split(self._document, loose)
@@ -129,7 +132,7 @@ class Settings:
         for name in names:
             table = self._document[name]
             # A table that's in another part of the file too isn't one Table, so what's in it keeps its order.
-            if name in BLOCKS or not isinstance(table, Table):
+            if name in SETTINGS_TABLES or not isinstance(table, Table):
                 texts.append(tomlkit.dumps({name: table}))
                 continue
             values = tomlkit.table()

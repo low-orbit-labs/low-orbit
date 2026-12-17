@@ -29,7 +29,7 @@ TRUSTING = (
 
 
 # The instructions of the checker, which checks a command in Auto mode before it runs.
-CHECKING = (
+CHECKING_INSTRUCTIONS = (
     "You check the commands an agent runs for its user, before they run, in a mode where the user isn't asked. Allow "
     "what's reasonable for the work the user asked for, like building, testing, searching, or installing what the "
     "project needs. Turn down anything that could do harm the user wouldn't want: deleting or overwriting more than "
@@ -57,7 +57,7 @@ class ToolCalls(QObject):
     # A call started waiting for the user to allow it.
     asked = PySide6.QtCore.Signal()
     # Every call has run: their results, for the agent.
-    done = PySide6.QtCore.Signal(list)
+    calls_finished = PySide6.QtCore.Signal(list)
 
     # checker() returns the model that checks commands, and is called again for each check.
     def __init__(
@@ -77,9 +77,11 @@ class ToolCalls(QObject):
         self.batch = []
         self._checker = checker
         # Checks commands in Auto mode, one at a time. _checking is the step being checked.
-        self.checker: Final = LLM(checker(), CHECKING, self, thinking=False)
+        self.checker: Final = LLM(checker(), CHECKING_INSTRUCTIONS, self, thinking=False)
         self.checker.answered.connect(self._take_check)
-        self.checker.failed.connect(lambda error: self._take_check(f"It couldn't be checked: {error}", failed=True))
+        self.checker.answering_failed.connect(
+            lambda error: self._take_check(f"It couldn't be checked: {error}", failed=True)
+        )
         self._checking = None
 
     # Whether a call waits for the user to allow it.
@@ -195,7 +197,7 @@ class ToolCalls(QObject):
                 return
         if self.batch:
             batch, self.batch = self.batch, []
-            self.done.emit(
+            self.calls_finished.emit(
                 [{"id": step.id, "name": step.name, "content": step.content, "failed": step.failed} for step in batch]
             )
 

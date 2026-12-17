@@ -6,8 +6,8 @@ import dataclasses
 
 import gui.dialogues
 
-SCRATCH = "scratch"
-ARTIFACTS = "artifacts"
+SCRATCH_FOLDER = "scratch"
+ARTIFACTS_FOLDER = "artifacts"
 
 
 @dataclass

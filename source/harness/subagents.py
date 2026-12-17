@@ -18,9 +18,9 @@ class Subagents(QObject):
     # A subagent started, ended, or changed whether it's working or waiting for the user.
     changed = PySide6.QtCore.Signal()
     # A call is done: its step, what the agent is told, and whether it failed.
-    finished = PySide6.QtCore.Signal(object, str, bool)
+    call_finished = PySide6.QtCore.Signal(object, str, bool)
     # A subagent is done: its call's step.
-    ended = PySide6.QtCore.Signal(object)
+    subagent_finished = PySide6.QtCore.Signal(object)
     # A message for the agent, with its attached files, like the reply of a subagent that's done.
     told = PySide6.QtCore.Signal(str, list)
 
@@ -55,7 +55,7 @@ class Subagents(QObject):
         arguments = step.arguments
         name, prompt = arguments.get("description"), arguments.get("prompt")
         if not isinstance(name, str) or not isinstance(prompt, str) or not prompt.strip():
-            self.finished.emit(step, "It needs a description and a prompt.", True)
+            self.call_finished.emit(step, "It needs a description and a prompt.", True)
             return
         key = secrets.token_hex(4)
         name = name.strip() or "Subagent"
@@ -63,7 +63,7 @@ class Subagents(QObject):
         self._subagents[key] = subagent
         self._tasks[key] = step
         step.subagent = key
-        subagent.finished.connect(lambda code: self._end(step, subagent))
+        subagent.response_finished.connect(lambda code: self._end(step, subagent))
         subagent.busy_changed.connect(self.changed)
         subagent.asking_changed.connect(self.changed)
         # The subagent works in the background: the call is done at once, and the agent is told its reply later.
@@ -74,7 +74,7 @@ class Subagents(QObject):
             f"A subagent, {name}, is working on it in the background. Go on, or end your turn: you're told "
             "when it's done, with its reply."
         )
-        self.finished.emit(step, told, False)
+        self.call_finished.emit(step, told, False)
 
     # Stops the subagent that a step's call started, if it's still working, without telling the agent, as when the
     # agent's turn is dropped. What the subagent changed so far counts as the turn's changes.
@@ -104,7 +104,7 @@ class Subagents(QObject):
         step.ended = True
         self._merge_changes(step, subagent)
         step.reply = subagent.last_output or subagent.last_error or "The subagent gave no reply."
-        self.ended.emit(step)
+        self.subagent_finished.emit(step)
         self.changed.emit()
         name = step.arguments["description"]
         self.told.emit(
@@ -120,6 +120,6 @@ class Subagents(QObject):
     def _remove(self, key: str):
         subagent = self._subagents.pop(key)
         subagent.close()
-        subagent.ended.emit()
+        subagent.close_requested.emit()
         SUBAGENTS.pop(key, None)
         return subagent

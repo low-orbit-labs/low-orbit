@@ -17,8 +17,8 @@ class Agent(QObject):
     # An answer's calls, each {id, name, arguments}. Their results go to give.
     called = PySide6.QtCore.Signal(object)
     # Once an answer calls no tools.
-    finished = PySide6.QtCore.Signal()
-    failed = PySide6.QtCore.Signal(str)
+    turn_finished = PySide6.QtCore.Signal()
+    turn_failed = PySide6.QtCore.Signal(str)
     searched = PySide6.QtCore.Signal(str, bool)
     truncated = PySide6.QtCore.Signal()
     spent = PySide6.QtCore.Signal(int)
@@ -39,7 +39,7 @@ class Agent(QObject):
         self._llm.streamed.connect(self.streamed)
         self._llm.answered.connect(self.answered)
         self._llm.replied.connect(self._on_llm_replied)
-        self._llm.failed.connect(self.failed)
+        self._llm.answering_failed.connect(self.turn_failed)
         self._llm.searched.connect(self.searched)
         self._llm.truncated.connect(self.truncated)
         self._llm.spent.connect(self.spent)
@@ -50,7 +50,7 @@ class Agent(QObject):
         if reply.calls:
             self.called.emit(reply.calls)
         else:
-            self.finished.emit()
+            self.turn_finished.emit()
 
     # The conversation so far, with its answers and the results of their calls, as answer takes it.
     @property

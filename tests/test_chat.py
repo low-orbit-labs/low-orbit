@@ -23,14 +23,22 @@ import gui.sounds
 
 @pytest.fixture
 def chats(tmp_path, monkeypatch):
-    monkeypatch.setattr(chat.chats, "FOLDER", tmp_path / "chats")
-    return SavedChats(chat.chats.FOLDER, fakes.Settings({}))
+    monkeypatch.setattr(chat.chats, "CHATS_FOLDER", tmp_path / "chats")
+    return SavedChats(chat.chats.CHATS_FOLDER, fakes.Settings({}))
 
 
 def start_session(qtbot, chats, answers):
     accounts = BackendAccounts(answers)
     speaker = OutputSpeech(fakes.Settings({}), accounts, SoundPlayer())
-    session = ChatTab(chats, speaker, None, fakes.Settings({}), Theme(), Fonts(), accounts)
+    session = ChatTab(
+        chats=chats,
+        path=None,
+        settings=fakes.Settings({}),
+        theme=Theme(),
+        fonts=Fonts(),
+        accounts=accounts,
+        speaker=speaker,
+    )
     return session, accounts
 
 
@@ -44,12 +52,12 @@ def said(monkeypatch):
         return b"\0\0", 24000
 
     monkeypatch.setattr(Kokoro, "synthesize", lambda kokoro, voice, text: say(text))
-    monkeypatch.setattr(SoundPlayer, "play", lambda player, pcm, rate: player.finished.emit())
+    monkeypatch.setattr(SoundPlayer, "play", lambda player, pcm, rate: player.playing_finished.emit())
     return texts
 
 
 def send(qtbot, session, text):
-    with qtbot.waitSignal(session.finished, timeout=5000):
+    with qtbot.waitSignal(session.response_finished, timeout=5000):
         session.submit(text)
 
 
@@ -57,7 +65,7 @@ def test_a_chat_is_named_counted_and_saved(qtbot, chats):
     session, _ = start_session(qtbot, chats, [fakes.make_reply("Hello.", tokens=7)])
     send(qtbot, session, "Hi")
     qtbot.waitUntil(lambda: session.name == "A title", timeout=5000)
-    path = next(chat.chats.FOLDER.glob("*/turns.json"))
+    path = next(chat.chats.CHATS_FOLDER.glob("*/turns.json"))
     assert json.loads(path.read_text())[0]["reply"] == "Hello."
     # The reply's tokens plus the title's.
     assert (path.parent / "tokens.txt").read_text() == "8"
@@ -67,13 +75,22 @@ def test_a_chat_is_named_counted_and_saved(qtbot, chats):
 # settings.toml, which it reads when it's opened again.
 def test_a_chat_keeps_its_own_settings(qtbot, chats):
     session, accounts = start_session(qtbot, chats, [fakes.make_reply("Hello.")])
-    assert session.run_command("search", "") and not session.search_is_allowed
-    assert not list(chat.chats.FOLDER.glob("*/settings.toml"))
+    session.run_metacommand("search", "")
+    assert not session.search_is_allowed
+    assert not list(chat.chats.CHATS_FOLDER.glob("*/settings.toml"))
     send(qtbot, session, "Hi")
-    path = next(chat.chats.FOLDER.glob("*/turns.json"))
+    path = next(chat.chats.CHATS_FOLDER.glob("*/turns.json"))
     assert (path.parent / "settings.toml").read_text() == "[ai]\nsearch = false\n"
     speaker = OutputSpeech(fakes.Settings({}), accounts, SoundPlayer())
-    opened = ChatTab(chats, speaker, path, fakes.Settings({}), Theme(), Fonts(), accounts)
+    opened = ChatTab(
+        chats=chats,
+        path=path,
+        settings=fakes.Settings({}),
+        theme=Theme(),
+        fonts=Fonts(),
+        accounts=accounts,
+        speaker=speaker,
+    )
     assert not opened.search_is_allowed
 
 
@@ -82,21 +99,21 @@ def test_a_fork_is_saved_under_its_own_name(qtbot, chats):
     session, _ = start_session(qtbot, chats, [fakes.make_reply("Hello.")])
     session.toggle_incognito()
     send(qtbot, session, "Hi")
-    assert not list(chat.chats.FOLDER.glob("*/turns.json"))
-    with qtbot.waitSignal(session.open) as opened:
-        assert session.run_command("fork", "")
+    assert not list(chat.chats.CHATS_FOLDER.glob("*/turns.json"))
+    with qtbot.waitSignal(session.open_requested) as opened:
+        session.run_metacommand("fork", "")
     fork = chats.load(Path(opened.args[0].toLocalFile()))
     assert fork.name.endswith(" (Fork)")
     assert [(turn.message, turn.reply) for turn in fork.turns] == [("Hi", "Hello.")]
-    assert len(list(chat.chats.FOLDER.glob("*/turns.json"))) == 1
+    assert len(list(chat.chats.CHATS_FOLDER.glob("*/turns.json"))) == 1
 
 
 # /incognito in a tab with a chat leaves that chat as it is, and opens the incognito chat in a new tab.
 def test_incognito_beside_a_chat_opens_a_new_tab(qtbot, chats):
     session, _ = start_session(qtbot, chats, [fakes.make_reply("Hello.")])
     send(qtbot, session, "Hi")
-    with qtbot.waitSignal(session.open) as opened:
-        assert session.run_command("incognito", "")
+    with qtbot.waitSignal(session.open_requested) as opened:
+        session.run_metacommand("incognito", "")
     assert opened.args[0].scheme() == "incognito" and not session.incognito
     assert [turn.message for turn in session._turns] == ["Hi"]
 
@@ -106,9 +123,11 @@ def test_a_rewound_chat_is_pinned_where_its_saved(qtbot, chats):
     session, _ = start_session(qtbot, chats, [fakes.make_reply("Hello.")])
     send(qtbot, session, "Hi")
     path = Path(session.target.toLocalFile())
-    assert session.run_command("rewind", "")
-    assert session.run_command("pin", "") and gui.dialogues.is_pinned(path) and session.badges
-    assert session.run_command("pin", "") and not gui.dialogues.is_pinned(path) and not session.badges
+    session.run_metacommand("rewind", "")
+    session.run_metacommand("pin", "")
+    assert gui.dialogues.is_pinned(path) and session.badges
+    session.run_metacommand("pin", "")
+    assert not gui.dialogues.is_pinned(path) and not session.badges
     # A pin from the list of chats shows on the tab too.
     chats.act("pin", session.target.toString())
     assert session.badges
@@ -121,7 +140,7 @@ def test_a_late_title_isnt_given_to_the_next_chat(qtbot, chats):
     titling = threading.Event()
     accounts.assistant.answers = lambda messages, instructions: titling.wait(5) and fakes.make_reply("A title")
     send(qtbot, session, "Hi")
-    assert session.run_command("rewind", "")
+    session.run_metacommand("rewind", "")
     session.click("incognito")
     titling.set()
     qtbot.wait(300)
@@ -135,7 +154,7 @@ def test_an_incognito_title_isnt_saved(qtbot, chats):
     session.toggle_incognito()
     send(qtbot, session, "My secret plan")
     qtbot.waitUntil(lambda: session.name == "Secret plan", timeout=5000)
-    assert session.run_command("rewind", "")
+    session.run_metacommand("rewind", "")
     session.toggle_incognito()
     assert not session.incognito and session.name == "New chat"
     send(qtbot, session, "Hi")
@@ -147,12 +166,12 @@ def test_compacting_by_command_and_by_itself(qtbot, chats):
         qtbot, chats, [fakes.make_reply("One."), fakes.make_reply("Two.", tokens=200_000)]
     )
     send(qtbot, session, "First")
-    assert session.run_command("compact", "")
+    session.run_metacommand("compact", "")
     qtbot.waitUntil(
         lambda: (session._compactor.summary, session._compactor.summary_cutoff) == ("A title", 1), timeout=5000
     )
     with pytest.raises(MetaCommandError, match="nothing new to compact"):
-        session.run_command("compact", "")
+        session.run_metacommand("compact", "")
     send(qtbot, session, "Second")
     assert "compacted to this summary:\n\nA title" in accounts.picked_backend.instructions[-1]
     assert [message["content"] for message in accounts.picked_backend.asked[-1]] == ["Second"]
@@ -220,11 +239,11 @@ def test_attachments_are_kept_as_files(qtbot, chats, tmp_path):
     note = tmp_path / "note.txt"
     note.write_text("Remember this.")
     session.attachments.attach([note.as_uri()])
-    [kept] = chat.chats.FOLDER.glob("*/attachments/*")
+    [kept] = chat.chats.CHATS_FOLDER.glob("*/attachments/*")
     send(qtbot, session, "Read it")
     assert kept.parent.parent == Path(session.target.toLocalFile()).parent and kept.read_text() == "Remember this."
     # Rewinding the only message leaves the chat saved without turns, and its file waits for the next message again.
-    assert session.run_command("rewind", "")
+    session.run_metacommand("rewind", "")
     assert kept.exists() and [chip["name"] for chip in session.attachments.chips] == ["note.txt"]
     assert chats.load(Path(session.target.toLocalFile())).turns == []
     send(qtbot, session, "Read it again")
@@ -235,14 +254,14 @@ def test_attachments_are_kept_as_files(qtbot, chats, tmp_path):
     hidden.toggle_incognito()
     hidden.attachments.attach([note.as_uri()])
     send(qtbot, hidden, "Read it")
-    with qtbot.waitSignal(hidden.open) as opened:
-        assert hidden.run_command("fork", "")
+    with qtbot.waitSignal(hidden.open_requested) as opened:
+        hidden.run_metacommand("fork", "")
     fork = Path(opened.args[0].toLocalFile())
     assert [file.read_text() for file in (fork.parent / "attachments").iterdir()] == ["Remember this."]
-    assert len(list(chat.chats.FOLDER.glob("*/turns.json"))) == 2
-    assert len(list(chat.chats.FOLDER.iterdir())) == 3
+    assert len(list(chat.chats.CHATS_FOLDER.glob("*/turns.json"))) == 2
+    assert len(list(chat.chats.CHATS_FOLDER.iterdir())) == 3
     hidden.close()
-    assert len(list(chat.chats.FOLDER.iterdir())) == 2
+    assert len(list(chat.chats.CHATS_FOLDER.iterdir())) == 2
 
 
 # Turning incognito on in a chat rewound to nothing starts a new chat, and the files waiting in the input go with it.
@@ -252,7 +271,7 @@ def test_waiting_files_go_with_a_new_incognito_chat(qtbot, chats, tmp_path):
     note.write_text("Remember this.")
     session.attachments.attach([note.as_uri()])
     send(qtbot, session, "Read it")
-    assert session.run_command("rewind", "")
+    session.run_metacommand("rewind", "")
     session.toggle_incognito()
     send(qtbot, session, "Read it again")
     assert session.incognito and "Remember this." in str(accounts.picked_backend.asked[-1])
@@ -266,22 +285,22 @@ def test_replies_are_read_aloud(qtbot, chats, said):
     # A reply being read has the button that stops it.
     def is_reading():
         rows = range(session.blocks.rowCount())
-        return any(chat.tab.READING_BUTTON in session.blocks.get(row, "output_actions") for row in rows)
+        return any(chat.tab.STOP_READING_ALOUD_BUTTON in session.blocks.get(row, "output_actions") for row in rows)
 
     # Nothing has replied yet.
     with pytest.raises(MetaCommandError, match="no reply to read"):
-        session.run_command("read", "")
-    assert session.run_command("voice", "")
+        session.run_metacommand("read", "")
+    session.run_metacommand("voice", "")
     assert session.voice
     send(qtbot, session, "First")
     qtbot.waitUntil(lambda: not is_reading(), timeout=5000)
     assert said == ["Hi.", "One.", "Two."]
     said.clear()
     # With voice off again, the next reply isn't read until /read.
-    assert session.run_command("voice", "")
+    session.run_metacommand("voice", "")
     send(qtbot, session, "Second")
     assert said == []
-    assert session.run_command("read", "")
+    session.run_metacommand("read", "")
     qtbot.waitUntil(lambda: said == ["Three."], timeout=5000)
     qtbot.waitUntil(lambda: not is_reading(), timeout=5000)
 
@@ -298,7 +317,7 @@ def test_sound_turns_sound_effects_off_and_on(qtbot, chats, tmp_path, monkeypatc
     # Turned on again, a sound plays.
     assert commands.run(session, "/sound") == "done"
     assert sounds.enabled
-    assert played == [gui.sounds.RATE]
+    assert played == [gui.sounds.SAMPLE_RATE]
 
 
 # A line that looks like a meta-command but isn't one of the app's isn't sent: it stays in the input to fix, and the
@@ -307,8 +326,8 @@ def test_meta_commands_the_app_hasnt_got_are_kept(qtbot, chats, tmp_path):
     session, _ = start_session(qtbot, chats, [])
     commands = MetaCommands(None, Sounds(gui.settings.Settings(tmp_path / "s.toml", "chat")), Theme(), Fonts())
     reasons = []
-    commands.refused.connect(lambda refusing, reason: reasons.append(reason))
-    assert "nonsense" not in gui.meta_commands.COMMANDS
+    session.error_popup_requested.connect(reasons.append)
+    assert "nonsense" not in gui.meta_commands.METACOMMANDS
     assert commands.run(session, "/nonsense") == "failed" and reasons == ["There's no meta-command `/nonsense`."]
     assert commands.run(session, "/nonsense with words") == "failed"
     assert commands.run(session, "/usr/bin/ls -l") == "other"
@@ -323,12 +342,12 @@ def test_effort_says_which_levels_there_are(qtbot, chats, tmp_path):
     session, accounts = start_session(qtbot, chats, [])
     commands = MetaCommands(None, Sounds(gui.settings.Settings(tmp_path / "s.toml", "chat")), Theme(), Fonts())
     reasons = []
-    commands.refused.connect(lambda refusing, reason: reasons.append(reason))
+    session.error_popup_requested.connect(reasons.append)
     accounts.picked_backend.efforts = ["low", "medium", "high"]
     assert commands.run(session, "/effort extreme") == "failed"
     assert reasons == ["The meta-command `/effort` takes `low`, `medium` or `high`, not `extreme`."]
     accounts.picked_backend.efforts = []
-    assert commands.run(session, "/effort high") == "refused"
+    assert commands.run(session, "/effort high") == "failed"
     assert reasons[1] == "The meta-command `/effort` can't set an effort, since the model picked has no effort levels."
 
 

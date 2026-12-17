@@ -35,7 +35,7 @@ class HighlightStyle:
 
 # zsh-syntax-highlighting's default styles, in the theme's terminal colors. Its comments are bold black, which terminals
 # show as grey, so they take the theme's muted grey.
-STYLES = {
+HIGHLIGHT_STYLES = {
     "unknown-token": HighlightStyle("red", bold=True),
     "reserved-word": HighlightStyle("yellow"),
     "precommand": HighlightStyle("green", underline=True),
@@ -366,7 +366,7 @@ class CommandHighlighter(MetaCommandHighlighter):
         for start, end, style in self._spans:
             start, end = max(start, first), min(end, last)
             if start < end:
-                self.setFormat(start - first, end - start, STYLES[style].make_format(self._theme))
+                self.setFormat(start - first, end - start, HIGHLIGHT_STYLES[style].make_format(self._theme))
 
     def _get_command_style(self, word: str) -> str | None:
         if "/" in word:

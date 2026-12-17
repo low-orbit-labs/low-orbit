@@ -22,12 +22,12 @@ import harness.sandbox
 import harness.transcript
 
 # Tells the assistant how to name the running commands, for the list that their status bar icon opens.
-LABELING = (
+LABELING_INSTRUCTIONS = (
     "You name the shell commands an agent runs, for a list of those running. Given a command, reply with only a short "
     "name for what it does, of one to four words, like Running the tests, with no quotes and no ending punctuation."
 )
 # Seconds a command may run before it's stopped.
-COMMAND_TIMEOUT = 10 * 60
+COMMAND_TIMEOUT_SECONDS = 10 * 60
 DROPPED = "Its turn was dropped."
 
 
@@ -59,9 +59,10 @@ class CommandRunner(QObject):
     # A command printed something. Carries its step.
     printed = PySide6.QtCore.Signal(object)
     # A call is done: its step, what the agent is told, and whether it failed.
-    finished = PySide6.QtCore.Signal(object, str, bool)
-    # ended: a background command ended, given as its step. applied: its layer was applied to the given turn.
-    ended = PySide6.QtCore.Signal(object)
+    call_finished = PySide6.QtCore.Signal(object, str, bool)
+    # background_command_finished: a background command ended, given as its step. applied: its layer was
+    # applied to the given turn.
+    background_command_finished = PySide6.QtCore.Signal(object)
     applied = PySide6.QtCore.Signal(object)
     # A message for the agent, with files, sent when a background command ends.
     told = PySide6.QtCore.Signal(str, list)
@@ -87,7 +88,7 @@ class CommandRunner(QObject):
         self.unsandboxed = False
         # Gives each command its own layer to write to, applied once the command ends. None where layers can't be used,
         # like when commands can't be sandboxed or the workspace is on another machine.
-        self._pending = (
+        self._pending_changes = (
             None
             if self.problem or host is not None or not harness.pending_changes.is_possible(workspace, root)
             else PendingChanges(root)
@@ -98,14 +99,14 @@ class CommandRunner(QObject):
         self._background = {}
         self._columns = 80
         self._lines = 24
-        self._command_timer = QTimer(self, singleShot=True, interval=COMMAND_TIMEOUT * 1000)
+        self._command_timer = QTimer(self, singleShot=True, interval=COMMAND_TIMEOUT_SECONDS * 1000)
         self._command_timer.timeout.connect(self._time_out)
         self._kill_timer = QTimer(self, interval=100)
         self._kill_timer.timeout.connect(self._kill_again)
         # Names the running commands, one at a time. _labeling is the step being named.
-        self.labeler: Final = LLM(picked_assistant_backend, LABELING, self)
+        self.labeler: Final = LLM(picked_assistant_backend, LABELING_INSTRUCTIONS, self)
         self.labeler.answered.connect(self._on_labeler_answered)
-        self.labeler.failed.connect(lambda error: setattr(self, "_labeling", None))
+        self.labeler.answering_failed.connect(lambda error: setattr(self, "_labeling", None))
         self._labeling = None
 
     def _on_labeler_answered(self, label: str):
@@ -154,8 +155,8 @@ class CommandRunner(QObject):
     # From the next command on, what's pending of the tab's commands is kept in folder, a session's pending folder.
     # That command starts where the session's last command ended, with what it exported.
     def keep_pending_in(self, folder: Path):
-        if self._pending is not None:
-            self._pending.root = folder
+        if self._pending_changes is not None:
+            self._pending_changes.root = folder
 
     def resize(self, columns: int, lines: int):
         self._columns = max(20, columns)
@@ -204,11 +205,11 @@ class CommandRunner(QObject):
     def run(self, step: ToolCallStep, turn: SessionTurn | None):
         command = step.arguments.get("command")
         if not isinstance(command, str) or not command.strip():
-            self.finished.emit(step, "It needs a command.", True)
+            self.call_finished.emit(step, "It needs a command.", True)
             return
         scratch = step.arguments.get("scratch") is True
         if scratch and (problem := self._find_scratch_problem()):
-            self.finished.emit(step, problem, True)
+            self.call_finished.emit(step, problem, True)
             return
         # With layers, each command runs in its own zsh over a fresh layer. Without them, commands share the tab's zsh,
         # until the policy changes or /sandbox turns the sandbox on or off. A command in the scratchpad gets its own
@@ -218,8 +219,8 @@ class CommandRunner(QObject):
         if scratch:
             run.tab_shell = self._shell
             self._shell = None
-        elif self._pending is not None:
-            run.layered = self._pending.make_policy(policy if sandboxed else harness.sandbox.unconfine(policy))
+        elif self._pending_changes is not None:
+            run.layered = self._pending_changes.make_policy(policy if sandboxed else harness.sandbox.unconfine(policy))
         if self._shell is not None and (run.layered is not None or self._shell.started_under != (policy, sandboxed)):
             self._shell.close()
             self._shell = None
@@ -227,7 +228,7 @@ class CommandRunner(QObject):
             self._shell = self._make_shell(harness.sandbox.confine_to_scratch(policy) if scratch else run.layered)
             self._shell.started_under = (policy, sandboxed)
             self._shell.output.connect(self._on_shell_output)
-            self._shell.finished.connect(self._end_command)
+            self._shell.command_finished.connect(self._end_command)
             self._shell.exited.connect(self._on_shell_exited)
         self._command = run
         run.screen = Output(self._columns, self._lines, {}, self._shell.write)
@@ -240,11 +241,11 @@ class CommandRunner(QObject):
     def run_background(self, step: ToolCallStep, turn: SessionTurn | None):
         command = step.arguments.get("command")
         if not isinstance(command, str) or not command.strip():
-            self.finished.emit(step, "It needs a command.", True)
+            self.call_finished.emit(step, "It needs a command.", True)
             return
         scratch = step.arguments.get("scratch") is True
         if scratch and (problem := self._find_scratch_problem()):
-            self.finished.emit(step, problem, True)
+            self.call_finished.emit(step, problem, True)
             return
         name = f"bg-{len(self._background) + 1}"
         # It writes to its own layer, applied as the turn's changes once it ends. A direct command writes straight to
@@ -253,15 +254,15 @@ class CommandRunner(QObject):
         policy = self._policy()
         since = time.time_ns()
         layered = None
-        if self._pending is not None and not scratch and step.arguments.get("direct") is not True:
+        if self._pending_changes is not None and not scratch and step.arguments.get("direct") is not True:
             open_policy = policy if self.sandboxed else harness.sandbox.unconfine(policy)
-            layered = self._pending.make_policy(open_policy, saves=False)
+            layered = self._pending_changes.make_policy(open_policy, saves=False)
         background = self._make_shell(harness.sandbox.confine_to_scratch(policy) if scratch else layered)
         step.background = name
         run = CommandRun(step, turn, time.monotonic(), since, layered, shell=background)
         self._background[name] = run
         background.output.connect(lambda data: self._take_background(run, data))
-        background.finished.connect(lambda code: self._end_background(run, code))
+        background.command_finished.connect(lambda code: self._end_background(run, code))
         background.exited.connect(lambda: self._end_background(run, 1, "The shell ended."))
         background.run(command)
         self.changed.emit()
@@ -269,7 +270,7 @@ class CommandRunner(QObject):
             f"It's running in the background as {name}. Read what it prints with command_output, and stop it with "
             "kill_command."
         )
-        self.finished.emit(step, told, False)
+        self.call_finished.emit(step, told, False)
 
     def end_backgrounds(self):
         for run in list(self._background.values()):
@@ -282,19 +283,19 @@ class CommandRunner(QObject):
         found = self._find_background(name) if isinstance(name, str) else None
         if found is None:
             told = f"There's no command in the background called {name}."
-            self.finished.emit(step, told, True)
+            self.call_finished.emit(step, told, True)
             return
         if step.name == "kill_command":
             ended = found.step.code is not None
             self._end_background(found, 137, "The agent killed it.")
-            self.finished.emit(step, "It had already ended." if ended else "Killed it.", False)
+            self.call_finished.emit(step, "It had already ended." if ended else "Killed it.", False)
             return
         if found.step.code is None:
             state = "(It's still running.)"
         else:
             note = found.step.note
             state = f"(It ended with exit status {found.step.code}.{' ' + note if note else ''})"
-        self.finished.emit(step, f"{harness.transcript.make_plain(found.data)}\n\n{state}".strip(), False)
+        self.call_finished.emit(step, f"{harness.transcript.make_plain(found.data)}\n\n{state}".strip(), False)
 
     def _kill_again(self):
         if self._command is not None and self._command.killed and self._shell is not None:
@@ -351,12 +352,12 @@ class CommandRunner(QObject):
                 self._shell.deleteLater()
             self._shell = run.tab_shell
         # A command that ran doesn't fail its call, whatever its exit status.
-        self.finished.emit(step, content, False)
+        self.call_finished.emit(step, content, False)
 
     # Applies a command's layer to the workspace, under the policy it ran with. What it changed counts as the turn's
     # changes, like the file tools' changes. Returns the changes that weren't kept, one "path: why" per line, or "".
     def _apply_layer(self, policy: SandboxPolicy, since: int, turn: SessionTurn | None) -> str:
-        changed, refused = self._pending.apply_layer(policy, since)
+        changed, refused = self._pending_changes.apply_layer(policy, since)
         if turn is not None:
             for path, (before, after) in changed.items():
                 harness.transcript.record_change(turn, path, before, after)
@@ -370,7 +371,7 @@ class CommandRunner(QObject):
     def _time_out(self):
         if self._command is not None and self._shell is not None:
             self._shell.kill()
-            self._end_command(1, f"It ran for {COMMAND_TIMEOUT // 60} minutes, so it was stopped.")
+            self._end_command(1, f"It ran for {COMMAND_TIMEOUT_SECONDS // 60} minutes, so it was stopped.")
 
     # Keeps only the last megabyte printed, since a background command can run for long.
     def _take_background(self, run: CommandRun, data: bytes):
@@ -413,7 +414,7 @@ class CommandRunner(QObject):
             finish()
         else:
             QTimer.singleShot(0, finish)
-        self.ended.emit(step)
+        self.background_command_finished.emit(step)
         self.changed.emit()
 
     # A background command by its name, or by the id of the call that started it, which the status bar uses.

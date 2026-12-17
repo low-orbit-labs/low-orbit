@@ -30,45 +30,45 @@ INSTRUCTIONS = (
 # Instruction files, read from the workspace and each folder above it up to the repository's root, outermost first. A
 # folder's CLAUDE.md is read only if it has no AGENTS.md. The personal file, for every project, comes before them all.
 INSTRUCTION_FILES = ("AGENTS.md", "CLAUDE.md")
-PERSONAL = places.CONFIG / "AGENTS.md"
+PERSONAL_FILE = places.CONFIG / "AGENTS.md"
 # Added to a subagent's instructions.
-SUBAGENT = (
+SUBAGENT_INSTRUCTIONS = (
     "You're a subagent: another agent handed you this work. Do it alone, without asking the user anything, and end with "
     "a reply that gives the other agent everything it needs, since your reply is all it gets. You have no subagents of "
     "your own."
 )
-NAMING = (
+NAMING_INSTRUCTIONS = (
     "You name an agent's work sessions. Given how one starts, reply with only a short title for it, of two to five "
     "words, with no quotes and no ending punctuation."
 )
 # Put before a /btw question, which is asked within the agent's conversation.
-BTW = (
+BTW_INSTRUCTIONS = (
     "The user asks a side question with /btw, which doesn't change the work. Answer it briefly from what you already "
     "know, without calling any tools. Your answer isn't kept in the session."
 )
-CHAT = (
+CHAT_INSTRUCTIONS = (
     "This is Chat mode: talk it over with the user and plan. Read and search all you need, but change no files, and run "
     "commands only in your scratchpad, if you have one; the rest are turned down."
 )
 # The assistant's instructions for compacting a session that has grown long.
-SUMMARIZING = (
+SUMMARIZING_INSTRUCTIONS = (
     "You compact an agent's work sessions. Summarize the session you're given so the work can go on without it: keep "
     "what was asked, what was found, every file changed and how, and every decision, name, number and command that "
     "later work may need, and what's still to do. Write it as notes."
 )
 # Added to the agent's instructions while outside mode is on.
-OUTSIDE = (
+OUTSIDE_INSTRUCTIONS = (
     "The file tools aren't confined to the folder now: they can reach files outside it too, by absolute paths or "
     "from ~, but commands still can't. What runs commands later, like shell startup files, stays read-only, and "
     "secrets stay hidden."
 )
 # Added to the agent's instructions while its commands aren't sandboxed.
-UNSANDBOXED = (
+UNSANDBOXED_INSTRUCTIONS = (
     "The sandbox is off: commands run outside it, as the user, and reach everything the user can but secrets. Take "
     "care with them."
 )
 # Added to the agent's instructions when it has a scratchpad.
-SCRATCH = (
+SCRATCH_INSTRUCTIONS = (
     "Besides the folder, you have a scratchpad, {scratch}, for trying things out apart from the work, like code to see "
     "how something behaves. The file tools and commands reach it by its path. A command run with scratch set runs in "
     "it, sandboxed even when the sandbox is off: it can read the folder, but write only in the scratchpad and your "
@@ -76,13 +76,13 @@ SCRATCH = (
     "allow it, even in Chat mode. Your subagents share it. It's kept with the session, and the user doesn't review it, "
     "so what's to be kept with the work goes in the folder."
 )
-ARTIFACTS = (
+ARTIFACTS_INSTRUCTIONS = (
     "To show the user what's better seen than told, like logos to pick from, a diagram or a chart, make a web page, an "
     "artifact, with make_artifact, which opens it in their browser. Your artifacts are kept in {artifacts}, with the "
     "session, and the user doesn't review them. Your subagents share them. {reach}"
 )
 # Added to the agent's instructions, followed by the list of its memories as the session started.
-MEMORIES = (
+MEMORIES_INSTRUCTIONS = (
     "You keep memories of this folder for later sessions: recall searches them, remember reads one in full, memorize "
     "saves one, and forget deletes one. Each is a short Markdown note, named in a few words in lowercase joined by "
     "dashes, like tabs-not-spaces, that starts with a line summing it up, then says what to do, why, and when it "
@@ -152,7 +152,10 @@ def build_instructions(workspace: Path, host: SshHost | None = None) -> str:
     try:
         found.insert(
             0,
-            (harness.workspace.describe_folder(PERSONAL), PERSONAL.read_text(encoding="utf-8", errors="replace")),
+            (
+                harness.workspace.describe_folder(PERSONAL_FILE),
+                PERSONAL_FILE.read_text(encoding="utf-8", errors="replace"),
+            ),
         )
     except OSError:
         pass

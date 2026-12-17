@@ -7,7 +7,7 @@ from gui.sounds import Sounds
 import PySide6.QtCore
 
 # The start page is the app's start view in a tab, for an app whose tabs need a target, like the harness's folder.
-PAGES = {"settings": "Settings", "keybindings": "Keybindings", "start": "New tab"}
+PAGE_TITLES = {"settings": "Settings", "keybindings": "Keybindings", "start": "New tab"}
 
 
 class Page(QObject):
@@ -17,7 +17,7 @@ class Page(QObject):
 
     @PySide6.QtCore.Property(str, constant=True)
     def name(self) -> str:
-        return PAGES[self.kind]
+        return PAGE_TITLES[self.kind]
 
     def close(self):
         pass
@@ -89,7 +89,7 @@ class Tabs(QAbstractListModel):
         self.beginInsertRows(QModelIndex(), row, row)
 
         # The tab may be closed already while its session lives on, if the session is kept, like a harness subagent's.
-        def on_session_ended():
+        def on_close_requested():
             if session in self.sessions:
                 self.close(self.sessions.index(session))
 
@@ -104,7 +104,7 @@ class Tabs(QAbstractListModel):
 
         # A failure always sounds. Success sounds only while the user is away. In another tab, the status stays on the
         # tab until the user comes back, and a failure stays even if a later command succeeds.
-        def on_session_finished(status: int):
+        def on_response_finished(status: int):
             if session in self.sessions and self._shown is not session and self._unseen.get(session, -1) <= 0:
                 self._unseen[session] = status
                 index = self.index(self.sessions.index(session))
@@ -114,14 +114,17 @@ class Tabs(QAbstractListModel):
 
         # Work that waits on the user, like a call to allow, sounds unless the user is looking at its tab. A subagent's
         # sounds even in its parent's tab, where only the status bar shows it.
-        def on_session_needs_you(asking: QObject):
+        def on_permission_requested(asking: QObject):
             if is_away(asking):
                 play("asking")
 
-        connections = [session.ended.connect(on_session_ended), session.finished.connect(on_session_finished)]
+        connections = [
+            session.close_requested.connect(on_close_requested),
+            session.response_finished.connect(on_response_finished),
+        ]
         # Only some sessions wait on the user.
-        if hasattr(session, "needs_you"):
-            connections.append(session.needs_you.connect(on_session_needs_you))
+        if hasattr(session, "permission_requested"):
+            connections.append(session.permission_requested.connect(on_permission_requested))
         self._connections[session] = connections
         self.sessions.insert(row, session)
         self.endInsertRows()

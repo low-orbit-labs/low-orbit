@@ -5,10 +5,10 @@ from gui.settings import Settings
 import numpy
 import PySide6.QtCore
 
-RATE = 44100
+SAMPLE_RATE = 44100
 # Each sound's notes as (frequency, start, length), with times in seconds: two rising for work done in another tab, two
 # falling for a failure, one short and low for a closed tab, and one high note twice for work that waits on the user.
-SOUNDS = {
+SOUND_NOTES = {
     "done": ((784, 0.0, 0.3), (1047, 0.09, 0.4)),
     "failed": ((392, 0.0, 0.2), (311, 0.11, 0.35)),
     "closed": ((523, 0.0, 0.15),),
@@ -19,7 +19,7 @@ SOUNDS = {
 # Plays mono 16-bit sound, each piece after the one before.
 class SoundPlayer(QObject):
     # Once the last piece has played.
-    finished = PySide6.QtCore.Signal()
+    playing_finished = PySide6.QtCore.Signal()
 
     def __init__(self, parent: QObject | None = None):
         super().__init__(parent)
@@ -52,7 +52,7 @@ class SoundPlayer(QObject):
         device = QMediaDevices.defaultAudioOutput()
         if not self._waiting or device.isNull():
             self._waiting = []
-            self.finished.emit()
+            self.playing_finished.emit()
             return
         pcm, rate = self._waiting.pop(0)
         sound = QAudioFormat()
@@ -108,22 +108,22 @@ class Sounds(QObject):
         self._settings.set("sound.volume", volume)
         self.changed.emit()
 
-    # Plays a sound by its name in SOUNDS, cutting off any that's playing.
+    # Plays a sound by its name in SOUND_NOTES, cutting off any that's playing.
     @PySide6.QtCore.Slot(str)
     def play(self, name: str):
         if not self.enabled:
             return
         # Each note is a soft bell: a sine and a little of its octave, struck and dying away.
         if name not in self._made:
-            notes = SOUNDS[name]
-            sound = numpy.zeros(int(RATE * max(start + length for _, start, length in notes)))
+            notes = SOUND_NOTES[name]
+            sound = numpy.zeros(int(SAMPLE_RATE * max(start + length for _, start, length in notes)))
             for frequency, start, length in notes:
-                time = numpy.arange(int(RATE * length)) / RATE
+                time = numpy.arange(int(SAMPLE_RATE * length)) / SAMPLE_RATE
                 envelope = (
                     numpy.minimum(1, time / 0.004) * numpy.exp(-time * 9) * numpy.minimum(1, (length - time) / 0.02)
                 )
                 tone = numpy.sin(2 * numpy.pi * frequency * time) + 0.2 * numpy.sin(4 * numpy.pi * frequency * time)
-                first = int(RATE * start)
+                first = int(SAMPLE_RATE * start)
                 sound[first : first + len(time)] += 0.22 * envelope * tone
             self._made[name] = (numpy.clip(sound, -1, 1) * 32767).astype("<i2").tobytes()
         Scale = QtAudio.VolumeScale
@@ -131,4 +131,4 @@ class Sounds(QObject):
         self._player.volume = QtAudio.convertVolume(
             self.volume / 100, Scale.LogarithmicVolumeScale, Scale.LinearVolumeScale
         )
-        self._player.play(self._made[name], RATE)
+        self._player.play(self._made[name], SAMPLE_RATE)

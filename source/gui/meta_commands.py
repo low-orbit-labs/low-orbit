@@ -15,7 +15,7 @@ import ai.markdown
 import gui.fonts
 
 # Each meta-command as (usage, what it does). An app adds its own when it starts. They're listed by name.
-COMMANDS = {
+METACOMMANDS = {
     "close": ("/close", "Close the tab"),
     "name": ("/name <name>", "Name the tab"),
     "copy": ("/copy", "Copy the last output"),
@@ -30,7 +30,7 @@ COMMANDS = {
 # names count, so a path like /usr/bin/ls is left to the session.
 def find_name_span(text: str) -> tuple[int, int] | None:
     match = re.match(r"\s*(/(\S+))", text)
-    return match.span(1) if match and match.group(2) in COMMANDS else None
+    return match.span(1) if match and match.group(2) in METACOMMANDS else None
 
 
 # ((start, end), name) if text starts with what looks like a meta-command, whether or not the name is one, or else
@@ -42,25 +42,16 @@ def find_command_name(text: str) -> tuple[tuple[int, int], str] | None:
     return match.span(1), match.group(2)
 
 
-# Raised by a session's run_command when it can't do a meta-command, to say why: a full sentence of Markdown that names
-# the meta-command as code, like "The meta-command `/compact` has nothing new to compact." The command still goes
-# through, and a popup shows the reason.
+# Raised by a session's run_metacommand when it can't do a meta-command, to say why: a full sentence of Markdown that names
+# the meta-command as code, like "The meta-command `/compact` has nothing new to compact." The text stays in the
+# input, outlined red, to fix or try again, and a popup shows the reason.
 class MetaCommandError(Exception):
     pass
 
 
-# Raised instead when the meta-command's text is what's wrong, like a path that isn't there. The text stays in the
-# input, outlined red, to fix, and the popup says why.
-class MetaCommandInputError(MetaCommandError):
-    pass
-
-
 # Meta-commands work the same in every app's tabs. They act through the tab's session, which provides last_output,
-# rename, kill, picked_backend, popup, run_command and history.
+# set_name, kill, picked_backend, popup_requested, error_popup_requested, run_metacommand and history.
 class MetaCommands(QObject):
-    # Why a meta-command couldn't be done: the session and the reason, which its tab shows in a popup.
-    refused = PySide6.QtCore.Signal(QObject, str)
-
     def __init__(self, tabs: Tabs, sounds: Sounds, theme: Theme, fonts: Fonts, parent: QObject | None = None):
         super().__init__(parent)
         self._tabs = tabs
@@ -69,16 +60,15 @@ class MetaCommands(QObject):
         self._fonts = fonts
 
     # Runs text if it's a meta-command, which prints nothing and only acts. Returns "done", or "other" if text isn't
-    # one. Returns "failed" if its text is what's wrong, like /name without a name or a meta-command the app hasn't
-    # got, like /voice outside the chat: the tab keeps it in the input to fix. Returns "refused" if it can't be done,
-    # like /stop with nothing running, and the text goes through. Either way, refused says why.
+    # one, or "failed" if it couldn't be done, like /name without a name or /compact while the chat is busy: the tab
+    # keeps the text in the input, and the session asks its tab for a popup that says why.
     @PySide6.QtCore.Slot(QObject, str, result=str)
     def run(self, session, text: str) -> str:
         text = text.strip()
         if find_name_span(text) is None:
             if (found := find_command_name(text)) is None:
                 return "other"
-            self.refused.emit(session, f"There's no meta-command `/{found[1]}`.")
+            session.error_popup_requested.emit(f"There's no meta-command `/{found[1]}`.")
             return "failed"
         session.history.add(text)
         return self._run(session, text)
@@ -87,7 +77,7 @@ class MetaCommands(QObject):
     # that needs an argument, like /name, isn't run: its text is returned for the user to finish in the input box.
     @PySide6.QtCore.Slot(QObject, str, result=str)
     def press(self, session, name: str) -> str:
-        if "<" in COMMANDS[name][0]:
+        if "<" in METACOMMANDS[name][0]:
             return f"/{name} "
         self._run(session, f"/{name}")
         return ""
@@ -98,7 +88,7 @@ class MetaCommands(QObject):
     def color_commands(self, reason: str) -> str:
 
         def color(match: re.Match) -> str:
-            if match.group(1) not in COMMANDS:
+            if match.group(1) not in METACOMMANDS:
                 return match.group(0)
             font = self._fonts.code
             style = f"color: {self._theme.get_color('green').name()}; font-family: '{font.family()}'"
@@ -109,14 +99,14 @@ class MetaCommands(QObject):
     def _run(self, session, text: str) -> str:
         name, *arguments = text[1:].split()
         try:
-            if "<" in COMMANDS[name][0] and not arguments:
-                raise MetaCommandInputError(f"The meta-command `/{name}` needs an argument.")
+            if "<" in METACOMMANDS[name][0] and not arguments:
+                raise MetaCommandError(f"The meta-command `/{name}` needs an argument.")
             if name == "close":
                 self._sounds.play("closed")
                 # Later, so the tab isn't removed while the key that submitted this is still being handled.
                 QTimer.singleShot(0, lambda: self._tabs.close(self._tabs.sessions.index(session)))
             elif name == "name":
-                session.rename(" ".join(arguments))
+                session.set_name(" ".join(arguments))
             elif name == "copy":
                 if not (output := session.last_output):
                     raise MetaCommandError("The meta-command `/copy` has nothing to copy yet.")
@@ -127,7 +117,7 @@ class MetaCommands(QObject):
             elif name == "model" and arguments:
                 words = " ".join(arguments)
                 if not session.picked_backend.pick_model(words):
-                    raise MetaCommandInputError(
+                    raise MetaCommandError(
                         f"The meta-command `/model` found no single model matching {ai.markdown.make_code_span(words)}."
                     )
             elif name == "effort" and arguments:
@@ -139,25 +129,21 @@ class MetaCommands(QObject):
                     *others, last = [f"`{effort}`" for effort in efforts]
                     listed = f"{', '.join(others)} or {last}" if others else last
                     given = ai.markdown.make_code_span(arguments[0])
-                    raise MetaCommandInputError(f"The meta-command `/effort` takes {listed}, not {given}.")
+                    raise MetaCommandError(f"The meta-command `/effort` takes {listed}, not {given}.")
                 session.picked_backend.set_effort(arguments[0])
             # With no argument, both open the status bar's model picker, which has the efforts too.
             elif name in ("model", "effort"):
-                session.popup.emit("model", "")
+                session.popup_requested.emit("model", "")
             # When this turns sound on, a sound plays to confirm it.
             elif name == "sound":
                 self._sounds.set_enabled(not self._sounds.enabled)
                 self._sounds.play("done")
-            # Anything else is the app's own, like the chat's /retry. The session runs it with the text after the name
-            # and returns whether it could.
-            elif not session.run_command(name, text[1 + len(name) :].strip()):
-                return "failed"
-        except MetaCommandInputError as error:
-            self.refused.emit(session, str(error))
-            return "failed"
+            # Anything else is the app's own, like the chat's /retry. The session runs it with the text after the name.
+            else:
+                session.run_metacommand(name, text[1 + len(name) :].strip())
         except MetaCommandError as error:
-            self.refused.emit(session, str(error))
-            return "refused"
+            session.error_popup_requested.emit(str(error))
+            return "failed"
         return "done"
 
 
@@ -184,7 +170,7 @@ class MetaCommandHighlighter(QSyntaxHighlighter):
         document = self.document().toPlainText()
         span = find_name_span(document)
         found = find_command_name(document) if span is None else None
-        if found is not None and not any(name.startswith(found[1]) for name in COMMANDS):
+        if found is not None and not any(name.startswith(found[1]) for name in METACOMMANDS):
             span, color = found[0], "red"
         else:
             color = "green"
@@ -217,7 +203,7 @@ class MetaCommandCompletion(QObject):
     ghost_changed = PySide6.QtCore.Signal()
     options_changed = PySide6.QtCore.Signal()
     # Asks the input box to show this text, with its cursor at this position.
-    replace = PySide6.QtCore.Signal(str, int)
+    replace_requested = PySide6.QtCore.Signal(str, int)
 
     def __init__(self, parent: QObject | None = None):
         super().__init__(parent)
@@ -234,7 +220,7 @@ class MetaCommandCompletion(QObject):
         return self._session
 
     def _set_session(self, completion):
-        signals = ("ghost_changed", "options_changed", "replace")
+        signals = ("ghost_changed", "options_changed", "replace_requested")
         if self._session is not None:
             for signal in signals:
                 getattr(self._session, signal).disconnect(getattr(self, signal))
@@ -287,7 +273,7 @@ class MetaCommandCompletion(QObject):
             self._dismissed = None
             shared = self._text[:start] + os.path.commonprefix(names)
             if shared != self._text:
-                self.replace.emit(shared, len(shared))
+                self.replace_requested.emit(shared, len(shared))
             self._relist()
 
     @PySide6.QtCore.Slot(int)
@@ -312,7 +298,7 @@ class MetaCommandCompletion(QObject):
     def _find_matches(self) -> tuple[int, list[str]] | None:
         typing = re.fullmatch(r"\s*/(\S*)", self._text)
         if typing and self._cursor == len(self._text):
-            names = sorted(name for name in COMMANDS if name.startswith(typing.group(1)))
+            names = sorted(name for name in METACOMMANDS if name.startswith(typing.group(1)))
             if names:
                 return typing.start(1), names
         return None
@@ -322,12 +308,12 @@ class MetaCommandCompletion(QObject):
     def _relist(self):
         found = self._find_matches() if self._text != self._dismissed else None
         options = []
-        if found is not None and self._text[found[0] :] not in COMMANDS:
-            options = [{"word": COMMANDS[name][0], "description": COMMANDS[name][1]} for name in found[1]]
+        if found is not None and self._text[found[0] :] not in METACOMMANDS:
+            options = [{"word": METACOMMANDS[name][0], "description": METACOMMANDS[name][1]} for name in found[1]]
         if options != self._options:
             self._options = options
             self.options_changed.emit()
 
     def _complete(self, start: int, name: str):
         text = self._text[:start] + name + " "
-        self.replace.emit(text, len(text))
+        self.replace_requested.emit(text, len(text))

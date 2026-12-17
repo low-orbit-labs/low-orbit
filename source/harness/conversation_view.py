@@ -13,6 +13,8 @@ from harness.workspace_files import WorkspaceFiles
 
 import time
 
+import PySide6.QtCore
+
 import ai.attachments
 import gui.markdown
 import gui.response_blocks
@@ -21,9 +23,9 @@ import harness.tools
 import harness.transcript
 
 # A waiting call's buttons, with Codicons' check and close, and a message's, with refresh, discard and repo-forked.
-APPROVE = {"name": "approve", "icon": "\ueab2", "tip": "Allow", "shown": True, "style": "green"}
-DENY = {"name": "deny", "icon": "\uea76", "tip": "Don't allow", "shown": True, "style": "red"}
-MESSAGE_BUTTONS = [
+APPROVE_BUTTON = {"name": "approve", "icon": "\ueab2", "tip": "Allow", "shown": True, "style": "green"}
+DENY_BUTTON = {"name": "deny", "icon": "\uea76", "tip": "Don't allow", "shown": True, "style": "red"}
+TURN_BUTTONS = [
     {"name": "retry", "icon": "", "tip": "Retry"},
     {"name": "rewind", "icon": "", "tip": "Rewind this message"},
     {"name": "fork", "icon": "", "tip": "Fork from here"},
@@ -32,9 +34,9 @@ MESSAGE_BUTTONS = [
 CHEVRON = "\ueab6"
 CHEVRON_OPEN = "\ueab4"
 # Shown above the first message after the session was compacted, and while it's being compacted.
-DIVIDER = "Compacted conversation"
-COMPACTING = "Compacting conversation…"
-FIELDS = (
+COMPACTED_DIVIDER = "Compacted conversation"
+COMPACTING_DIVIDER = "Compacting conversation…"
+BLOCK_FIELDS = (
     "command",
     "output",
     "status",
@@ -48,7 +50,7 @@ FIELDS = (
 
 
 def make_block(command: str = "", output: str = "", status: int = 0, **fields) -> dict:
-    empty = {field: "" for field in FIELDS} | {"command_actions": [], "output_actions": [], "attachments": []}
+    empty = {field: "" for field in BLOCK_FIELDS} | {"command_actions": [], "output_actions": [], "attachments": []}
     return empty | {"command": command, "output": output, "status": status} | fields
 
 
@@ -57,6 +59,9 @@ def make_block(command: str = "", output: str = "", status: int = 0, **fields) -
 # which every other block comes before. printed(step) returns what the step's command has printed so far, or None if
 # that isn't known.
 class ConversationView(QObject):
+    # Why compacting failed when no block shows it, as Markdown.
+    compacting_failed = PySide6.QtCore.Signal(str)
+
     def __init__(
         self,
         conversation: Conversation,
@@ -74,7 +79,7 @@ class ConversationView(QObject):
         self._fonts = fonts
         self._start = start
         self._printed = printed
-        self.blocks: Final = ResponseBlocks(FIELDS, self)
+        self.blocks: Final = ResponseBlocks(BLOCK_FIELDS, self)
         # The row of each turn's block.
         self.rows = []
         # Where each step shows, as {id(step): {step, row, expanded}}. row is its block's row, or None for a step that
@@ -103,9 +108,6 @@ class ConversationView(QObject):
         self.blocks.insert(row, entry)
         return row
 
-    def show_notice(self, text: str):
-        self.add(make_block(output=gui.markdown.render(text, self._theme, self._fonts), status=1))
-
     # Shows the conversation from its start, as when a session is opened. The first summary_cutoff turns are compacted.
     def open(self, summary_cutoff: int):
         self._divider_row = None
@@ -123,7 +125,7 @@ class ConversationView(QObject):
                 chips = ai.attachments.make_chips([*turn.attached, *turn.included])
                 status = 1 if turn.error else 0
                 self.blocks.append(make_block(turn.message, status=status, duration=turn.duration, attachments=chips))
-                self.blocks.update(self.rows[-1], "command_actions", MESSAGE_BUTTONS)
+                self.blocks.update(self.rows[-1], "command_actions", TURN_BUTTONS)
                 reply = None
             for step in turn.steps:
                 row = reply
@@ -145,7 +147,7 @@ class ConversationView(QObject):
                     make_block(output=gui.markdown.render(turn.error, self._theme, self._fonts), status=1)
                 )
         if 0 < summary_cutoff < len(self.rows):
-            self.blocks.update(self.rows[summary_cutoff], "divider", DIVIDER)
+            self.blocks.update(self.rows[summary_cutoff], "divider", COMPACTED_DIVIDER)
 
     # The agent started on the turn at index, asked at this time, by time.monotonic.
     def start_turn(self, index: int, asked: float):
@@ -222,7 +224,7 @@ class ConversationView(QObject):
         else:
             self.blocks.update(row, "status", 1 if turn.error else 0)
             self.blocks.update(row, "duration", turn.duration)
-            self.blocks.update(row, "command_actions", MESSAGE_BUTTONS)
+            self.blocks.update(row, "command_actions", TURN_BUTTONS)
         if turn.error:
             self.add(make_block(output=gui.markdown.render(turn.error, self._theme, self._fonts), status=1))
 
@@ -262,9 +264,9 @@ class ConversationView(QObject):
     # The turns up to count are being compacted. If a /compact asked for it, a block of its own says so. Otherwise the
     # message that waits for it does.
     def show_compacting(self, count: int, asked: bool):
-        self._compact_row = self.add(make_block(status=-1, divider=COMPACTING)) if asked else None
+        self._compact_row = self.add(make_block(status=-1, divider=COMPACTING_DIVIDER)) if asked else None
         if not asked and count < len(self.rows):
-            self.blocks.update(self.rows[count], "divider", COMPACTING)
+            self.blocks.update(self.rows[count], "divider", COMPACTING_DIVIDER)
 
     # Shows how compacting ended. The block of a /compact that asked for it becomes the divider, or shows why it
     # failed. Compacting that started by itself shows a notice only if it failed, since the waiting message shows the
@@ -273,11 +275,11 @@ class ConversationView(QObject):
         if status == 0:
             self._divider_row = None
             if count < len(self.rows):
-                self.blocks.update(self.rows[count], "divider", DIVIDER)
+                self.blocks.update(self.rows[count], "divider", COMPACTED_DIVIDER)
         row, self._compact_row = self._compact_row, None
         if row is not None and status == 0:
             self.blocks.update(row, "status", 0)
-            self.blocks.update(row, "divider", DIVIDER)
+            self.blocks.update(row, "divider", COMPACTED_DIVIDER)
             self._divider_row = row
         elif row is not None:
             self.blocks.update(row, "divider", "")
@@ -286,7 +288,7 @@ class ConversationView(QObject):
         elif status:
             if count < len(self.rows):
                 self.blocks.update(self.rows[count], "divider", "")
-            self.show_notice(text)
+            self.compacting_failed.emit(text)
 
     # The summary of the first summary_cutoff turns no longer stands, so nothing shows the divider.
     def forget_summary(self, summary_cutoff: int):
@@ -426,7 +428,7 @@ class ConversationView(QObject):
         output = gui.markdown.render(markdown, self._theme, self._fonts, lines, last) if lines or markdown else ""
         asking = any(isinstance(place["step"], ToolCallStep) and place["step"].state == "asking" for place in places)
         self.blocks.update(row, "output", output)
-        self.blocks.update(row, "output_actions", [APPROVE, DENY] if asking else [])
+        self.blocks.update(row, "output_actions", [APPROVE_BUTTON, DENY_BUTTON] if asking else [])
 
     # Replies are rendered again when the theme or the fonts change.
     def _show_replies(self):

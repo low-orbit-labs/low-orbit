@@ -13,21 +13,21 @@ import subprocess
 import harness.diffs
 
 # The labels on a review's conflict markers: the current file, the file before, and the session's.
-LABELS = ["Current", "Before", "Session"]
-CONFLICT = re.compile(rb"^<<<<<<< ", re.MULTILINE)
+CONFLICT_LABELS = ["Current", "Before", "Session"]
+CONFLICT_MARKER = re.compile(rb"^<<<<<<< ", re.MULTILINE)
 # git as run on the user's repository. The session's paths are taken literally, not as patterns, and the repository
 # can't make git run a program to watch files.
-GIT = ["git", "--literal-pathspecs", "-c", "core.fsmonitor=false", "-c", "safe.bareRepository=explicit"]
+GIT_COMMAND = ["git", "--literal-pathspecs", "-c", "core.fsmonitor=false", "-c", "safe.bareRepository=explicit"]
 
 
 def run_git(folder: Path, *arguments: str, given: bytes | None = None) -> CompletedProcess[bytes]:
     return subprocess.run(
-        [*GIT, "-C", str(folder), *arguments],
+        [*GIT_COMMAND, "-C", str(folder), *arguments],
         input=given,
         capture_output=True,
         check=False,
         timeout=60,
-        creationflags=harness.diffs.HIDDEN,
+        creationflags=harness.diffs.NO_WINDOW_FLAG,
     )
 
 
@@ -59,11 +59,11 @@ def drop(worktree: Path):
     if common.returncode == 0:
         found = f"--git-dir={os.fsdecode(common.stdout).strip()}"
         subprocess.run(
-            [*GIT, found, "worktree", "prune"],
+            [*GIT_COMMAND, found, "worktree", "prune"],
             capture_output=True,
             check=False,
             timeout=60,
-            creationflags=harness.diffs.HIDDEN,
+            creationflags=harness.diffs.NO_WINDOW_FLAG,
         )
 
 
@@ -82,7 +82,7 @@ def merge_contents(current: bytes | None, base: bytes | None, theirs: bytes | No
         for name, side in zip(("current", "base", "theirs"), (current, base, theirs), strict=True):
             (Path(made) / name).write_bytes(side or b"")
             names.append(name)
-        labels = [option for label in LABELS for option in ("-L", label)]
+        labels = [option for label in CONFLICT_LABELS for option in ("-L", label)]
         done = harness.diffs.run_alone(made, "merge-file", "-p", *labels, *names)
     if done.returncode < 0 or done.returncode > 127:
         return theirs, False
@@ -259,7 +259,7 @@ class Review(QObject):
 
         # Whether a file still has the conflict markers that merge put in.
         def is_marked(held: bytes | None) -> bool:
-            return held is not None and CONFLICT.search(held) is not None
+            return held is not None and CONFLICT_MARKER.search(held) is not None
 
         if self._folder is None:
             return

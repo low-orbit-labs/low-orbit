@@ -203,7 +203,7 @@ VOICES = [
     "Zubenelgenubi",
 ]
 # The prompt sent with audio to transcribe it.
-TRANSCRIBING = (
+TRANSCRIBING_INSTRUCTIONS = (
     "Transcribe the speech in this audio exactly as it's said. Reply with only the transcript, or with nothing if no "
     "one speaks."
 )
@@ -212,7 +212,7 @@ TRANSCRIBING = (
 # What was said in a WAV file.
 def hear(client: Client, key: str, model: str, language: str, data: bytes) -> str:
     audio = Part.from_bytes(data=data, mime_type="audio/wav")
-    reply = client.models.generate_content(model=model, contents=[audio, TRANSCRIBING])
+    reply = client.models.generate_content(model=model, contents=[audio, TRANSCRIBING_INSTRUCTIONS])
     return (reply.text or "").strip()
 
 

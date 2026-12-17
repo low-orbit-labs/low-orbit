@@ -32,7 +32,7 @@ def find_spans(query: str, text: str) -> Iterator[tuple[int, int]]:
 
 
 # The fields searched in each block, in the order they show. The output is rich text, searched as its plain text.
-FIELDS = ("command", "output")
+SEARCHED_FIELDS = ("command", "output")
 
 
 class Search(QObject):
@@ -45,7 +45,7 @@ class Search(QObject):
         super().__init__(parent)
         self._blocks = None
         self._query = ""
-        # Every match as (row, index of its field in FIELDS, start), in the order they show.
+        # Every match as (row, index of its field in SEARCHED_FIELDS, start), in the order they show.
         self._matches = []
         self._index = -1
         # Each rich field's (rich text, plain text) by (row, field), so the rich text is converted only once.
@@ -90,7 +90,7 @@ class Search(QObject):
 
     @PySide6.QtCore.Property(str, notify=changed)
     def field(self) -> str:
-        return FIELDS[self._matches[self._index][1]] if self._matches else ""
+        return SEARCHED_FIELDS[self._matches[self._index][1]] if self._matches else ""
 
     @PySide6.QtCore.Property(int, notify=changed)
     def start(self) -> int:
@@ -123,7 +123,7 @@ class Search(QObject):
             roles = {bytes(name).decode(): role for role, name in self._blocks.roleNames().items()}
             for row in range(self._blocks.rowCount()):
                 index = self._blocks.index(row)
-                for place, field in enumerate(FIELDS):
+                for place, field in enumerate(SEARCHED_FIELDS):
                     text = make_plain(row, field, index.data(roles[field]))
                     matches.extend((row, place, start) for start, _ in find_spans(self._query, text))
         # The current match stays current as the query or blocks change. If it's gone, the nearest match before it

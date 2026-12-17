@@ -133,7 +133,7 @@ class PickedBackend(QObject):
             efforts = [level for level in (info["efforts"] if info else []) if level != "default"]
             effort = efforts[0] if efforts else None
             info = info and info | {"adaptive": False}
-        source = ai.backends.router.SOURCES[provider]
+        source = ai.backends.router.PROVIDER_COMPANIES[provider]
         return ModelRequest(provider, source, client, self.model, effort, info)
 
     def _read(self, name: str):

@@ -39,7 +39,7 @@ class LLM(QObject):
     answered = PySide6.QtCore.Signal(str)
     # The whole answer, an ai.backends.exchange.ModelReply, tool calls included. Emitted right after answered.
     replied = PySide6.QtCore.Signal(object)
-    failed = PySide6.QtCore.Signal(str)
+    answering_failed = PySide6.QtCore.Signal(str)
     # A piece of the answer, as it streams in.
     streamed = PySide6.QtCore.Signal(str)
     # The tokens an answer used, when it's answered.
@@ -94,7 +94,7 @@ class LLM(QObject):
             self.answered.emit(reply.content)
             self.replied.emit(reply)
         else:
-            self.failed.emit(reply)
+            self.answering_failed.emit(reply)
 
     # Messages and tools are as ai.backends.exchange.ModelRequest has them. Instructions, if given, replace the LLM's
     # own.

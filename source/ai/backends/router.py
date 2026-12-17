@@ -26,20 +26,26 @@ BACKENDS = {
 }
 # The backend that hears and speaks for each provider. OpenAI and a custom server use OpenAI's audio API, and Grok
 # uses xAI's own. Each backend has hear and say.
-SPEECH = {
+SPEECH_BACKENDS = {
     "openai": ai.backends.openaispeech,
     "gemini": ai.backends.gemini,
     "grok": ai.backends.xai,
     "custom": ai.backends.openaispeech,
 }
-URLS = {"openai": "https://api.openai.com/v1", "grok": "https://api.x.ai/v1"}
+BASE_URLS = {"openai": "https://api.openai.com/v1", "grok": "https://api.x.ai/v1"}
 # Who answers for each provider, as error messages name it.
-SOURCES = {"anthropic": "Anthropic", "openai": "OpenAI", "gemini": "Google", "grok": "xAI", "custom": "the server"}
+PROVIDER_COMPANIES = {
+    "anthropic": "Anthropic",
+    "openai": "OpenAI",
+    "gemini": "Google",
+    "grok": "xAI",
+    "custom": "the server",
+}
 
 
 # Runs a function that calls a provider, and turns what goes wrong into an AIError that names the provider.
 def call(provider: str, function: Callable):
-    source = SOURCES[provider]
+    source = PROVIDER_COMPANIES[provider]
     starting = source[:1].upper() + source[1:]
     try:
         return function()
@@ -70,7 +76,7 @@ def call(provider: str, function: Callable):
 
 # A provider's client, made with its key. url is a custom server's address.
 def make_client(provider: str, key: str, url: str):
-    return BACKENDS[provider].make_client(key, URLS.get(provider, url))
+    return BACKENDS[provider].make_client(key, BASE_URLS.get(provider, url))
 
 
 # A provider's models, each {id, name, efforts, adaptive, search}, with context where the provider gives it.
@@ -80,12 +86,12 @@ def list_models(provider: str, client) -> list[dict]:
 
 # What was said in a WAV file, as a provider's model hears it. key is for a provider that's called without its client.
 def hear(provider: str, client, key: str, model: str, language: str, data: bytes) -> str:
-    return call(provider, lambda: SPEECH[provider].hear(client, key, model, language, data))
+    return call(provider, lambda: SPEECH_BACKENDS[provider].hear(client, key, model, language, data))
 
 
 # Text said by a provider's model in a voice, as mono 16-bit samples and their rate.
 def say(provider: str, client, key: str, model: str, voice: str, text: str) -> tuple[bytes, int]:
-    return call(provider, lambda: SPEECH[provider].say(client, key, model, voice, text))
+    return call(provider, lambda: SPEECH_BACKENDS[provider].say(client, key, model, voice, text))
 
 
 # Sends request to its provider's model, and returns the answer. The answer streams in, and each piece is passed to

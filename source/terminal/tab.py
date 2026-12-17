@@ -7,7 +7,7 @@ from ai.llm import LLM, TokenUsage
 from ai.picked_backend import PickedBackend
 from gui.fonts import Fonts
 from gui.history import History
-from gui.meta_commands import MetaCommandError, MetaCommandInputError
+from gui.meta_commands import MetaCommandError
 from gui.response_blocks import ResponseBlocks
 from gui.theme import Theme
 from shell.output import Output
@@ -15,7 +15,7 @@ from shell.shell import Shell
 from terminal.apps import Apps
 from terminal.command_completer import CommandCompleter
 from terminal.command_highlighter import CommandHighlighter
-from terminal.status import TerminalStatus
+from terminal.status_bar import TerminalStatusBar
 
 import collections
 import html
@@ -38,7 +38,7 @@ import shell.ssh
 import terminal.keys
 
 # The terminal's own meta-commands, besides those every app has.
-COMMANDS = {
+METACOMMANDS = {
     "clear": ("/clear", "Clear the tab"),
     "cat": ("/cat <file>", "Show a file, colored by its language"),
     "editor": ("/editor [path]", "Open this folder, or a file or folder in it, in your editor"),
@@ -55,19 +55,21 @@ def make_block(command: str = "", output: str = "", status: int = 0, duration: s
 
 class TerminalTab(QObject):
     mode_changed = PySide6.QtCore.Signal()
-    fill = PySide6.QtCore.Signal(str)
-    ended = PySide6.QtCore.Signal()
+    fill_requested = PySide6.QtCore.Signal(str)
+    close_requested = PySide6.QtCore.Signal()
     running_changed = PySide6.QtCore.Signal()
     busy_changed = PySide6.QtCore.Signal()
     interactive_changed = PySide6.QtCore.Signal()
     name_changed = PySide6.QtCore.Signal()
     # Opens a popup by its action, like "ssh" for /ssh's connections.
-    popup = PySide6.QtCore.Signal(str, str)
+    popup_requested = PySide6.QtCore.Signal(str, str)
     # /ssh's popups follow a login with login_changed, and close on logged_in.
     login_changed = PySide6.QtCore.Signal()
     logged_in = PySide6.QtCore.Signal()
     # A command's exit status when it ends. Not emitted for an interactive program, like python or vim.
-    finished = PySide6.QtCore.Signal(int)
+    response_finished = PySide6.QtCore.Signal(int)
+    # Why something went wrong, as Markdown, which the tab shows in a popup.
+    error_popup_requested = PySide6.QtCore.Signal(str)
 
     def __init__(
         self,
@@ -92,8 +94,8 @@ class TerminalTab(QObject):
         # While /ssh logs in: the login's shell, when it started, and whether a popup asked for it and shows the result.
         # _login_problem is why the last login a popup asked for failed, if it did. _local_folder is this machine's
         # folder to come back to.
-        self._pending = None
-        self._pending_started = 0.0
+        self._pending_login = None
+        self._pending_login_started = 0.0
         self._pending_shown = False
         self._login_problem = ""
         self._local_folder = directory
@@ -115,11 +117,11 @@ class TerminalTab(QObject):
         self._picked_backend = accounts.make_tab_picked_backend(self)
         self._llm = LLM(self._picked_backend, instructions, self)
         self._llm.answered.connect(self._on_llm_answered)
-        self._llm.failed.connect(self._on_llm_failed)
+        self._llm.answering_failed.connect(self._on_answering_failed)
         # An answer that isn't a command isn't staged: the mode shows Failed for a moment, then goes back to AI.
         self._failed_timer = QTimer(self, singleShot=True, interval=1500)
         self._failed_timer.timeout.connect(self._end_failed)
-        self._status = TerminalStatus(directory, self)
+        self._status = TerminalStatusBar(directory, self)
         self._usage = TokenUsage([self._llm], self)
         self._usage.changed.connect(self._show_usage)
         self._picked_backend.changed.connect(self._show_usage)
@@ -198,7 +200,7 @@ class TerminalTab(QObject):
         self.mode_changed.emit()
 
     @PySide6.QtCore.Property(QObject, constant=True)
-    def status(self) -> TerminalStatus:
+    def status(self) -> TerminalStatusBar:
         return self._status
 
     @PySide6.QtCore.Slot(QQuickTextDocument)
@@ -223,13 +225,13 @@ class TerminalTab(QObject):
 
     @PySide6.QtCore.Slot()
     def cancel_login(self):
-        if self._pending is not None:
-            self._pending.close()
+        if self._pending_login is not None:
+            self._pending_login.close()
             self._on_login_failed(stopped=True)
 
     @PySide6.QtCore.Property(bool, notify=login_changed)
     def connecting(self) -> bool:
-        return self._pending is not None
+        return self._pending_login is not None
 
     @PySide6.QtCore.Property(str, notify=login_changed)
     def login_problem(self) -> str:
@@ -271,13 +273,13 @@ class TerminalTab(QObject):
         if not text:
             return
         elif self._mode == "Thinking":
-            self.fill.emit(text)
+            self.fill_requested.emit(text)
         elif self._mode in ("AI", "Failed"):
             self._requests.add(text)
             self._original = text
             self._mode = "Thinking"
             self.mode_changed.emit()
-            self.fill.emit(text)
+            self.fill_requested.emit(text)
             request = f"{text}\n\nThe command runs on {self._remote}, over SSH." if self._remote else text
             self._llm.ask([{"role": "user", "content": request}])
         elif self._mode == "Staged":
@@ -294,7 +296,7 @@ class TerminalTab(QObject):
         self._llm.cancel()
         self._mode = "AI"
         self.mode_changed.emit()
-        self.fill.emit(self._original)
+        self.fill_requested.emit(self._original)
 
     @PySide6.QtCore.Slot(int, int)
     def resize(self, columns: int, rows: int):
@@ -302,7 +304,7 @@ class TerminalTab(QObject):
             return
         self._columns = columns
         self._rows = rows
-        for each in {self._local, self._shell, self._pending} - {None}:
+        for each in {self._local, self._shell, self._pending_login} - {None}:
             each.resize(rows, columns)
         if self._output is not None:
             self._output.resize(rows, columns)
@@ -341,16 +343,16 @@ class TerminalTab(QObject):
 
     # The login's shell reached its prompt on the other machine, so it becomes the tab's shell, and a block says so.
     def _on_logged_in(self, remote: str):
-        pending = self._pending
+        pending = self._pending_login
         if pending is None or not remote:
             return
         pending.remote_changed.disconnect(self._on_logged_in)
         pending.exited.disconnect(self._on_login_failed)
-        self._pending = None
+        self._pending_login = None
         self._local_folder = self._folder
         self._attach(pending)
         self._shell = pending
-        took = gui.response_blocks.format_duration(time.monotonic() - self._pending_started)
+        took = gui.response_blocks.format_duration(time.monotonic() - self._pending_login_started)
         self._blocks.append(make_block(f"/ssh {shell.ssh.describe_host(self._ssh)}", duration=took))
         self._go_remote(remote)
         self.login_changed.emit()
@@ -359,10 +361,10 @@ class TerminalTab(QObject):
     # The login ended before it got in. What ssh said shows in the popup that asked, or else in a block. A login the
     # user cancelled, as closing the popup does, says nothing.
     def _on_login_failed(self, stopped: bool = False):
-        pending = self._pending
+        pending = self._pending_login
         if pending is None:
             return
-        self._pending = None
+        self._pending_login = None
         self._forget_password()
         pending.deleteLater()
         said = os.fsdecode(pending.before).replace("\r", "").strip()
@@ -375,7 +377,7 @@ class TerminalTab(QObject):
     # dropped connection, the tab goes back to this machine's shell, in the folder it was in.
     def _on_shell_exited(self):
         if self._shell is self._local:
-            self.ended.emit()
+            self.close_requested.emit()
             return
         gone = self._shell
         self._shell = self._local
@@ -406,14 +408,14 @@ class TerminalTab(QObject):
         staged = bool(self._remote) or self._highlighter.is_command(command)
         self._mode = "Staged" if staged else "Failed"
         self.mode_changed.emit()
-        self.fill.emit(command if staged else self._original)
+        self.fill_requested.emit(command if staged else self._original)
         if not staged:
             self._failed_timer.start()
 
-    def _on_llm_failed(self, message: str):
+    def _on_answering_failed(self, message: str):
         self._mode = "AI"
         self.mode_changed.emit()
-        self.fill.emit(self._original)
+        self.fill_requested.emit(self._original)
         # Shown as a failed command's output is.
         self._blocks.append(make_block(output=gui.markdown.render(message, self._theme, self._fonts), status=1))
 
@@ -451,13 +453,13 @@ class TerminalTab(QObject):
                 return document.toPlainText()
         return ""
 
-    def rename(self, name: str):
+    def set_name(self, name: str):
         self._name = name
         self.name_changed.emit()
 
     # Logs in with ssh's arguments and makes its shell the tab's once it's in. A tab goes only one machine away.
     def start_login(self, arguments: list[str], password: str = "", shown: bool = False) -> bool:
-        if self._shell is not self._local or self._pending is not None or not arguments:
+        if self._shell is not self._local or self._pending_login is not None or not arguments:
             return False
         try:
             program, self._password = shell.ssh.build_login(arguments, password)
@@ -468,7 +470,7 @@ class TerminalTab(QObject):
         pending.resize(self._rows, self._columns)
         pending.remote_changed.connect(self._on_logged_in)
         pending.exited.connect(self._on_login_failed)
-        self._pending, self._pending_started, self._pending_shown = pending, time.monotonic(), shown
+        self._pending_login, self._pending_login_started, self._pending_shown = pending, time.monotonic(), shown
         self._show_login("")
         return True
 
@@ -482,14 +484,14 @@ class TerminalTab(QObject):
 
     # /cat shows a file as output, colored by its language. /harness and /editor open the shell's folder, or a path.
     # On another machine only /harness works, and only with Low-Orbit's own harness.
-    def run_command(self, name: str, argument: str) -> bool:
+    def run_metacommand(self, name: str, argument: str):
         if name == "clear":
             self.clear()
-            return True
+            return
 
-        def cat(path: Path) -> bool:
+        def cat(path: Path):
             if not path.is_file():
-                raise MetaCommandInputError(
+                raise MetaCommandError(
                     f"The meta-command `/cat` found no file at {ai.markdown.make_code_span(argument)}."
                 )
             if path.stat().st_size > CAT_LIMIT:
@@ -534,24 +536,23 @@ class TerminalTab(QObject):
             pieces.append(expand_tabs(text[position:]))
             output = '<div style="white-space: pre-wrap">' + "".join(pieces) + "</div>" if text else ""
             self._blocks.append(make_block(f"/cat {argument}", output))
-            return True
 
         try:
             words = shlex.split(argument)
             # /ssh takes no argument: its popup lists the machines logged in to, and a new connection.
             if name == "ssh":
                 if words:
-                    raise MetaCommandInputError(
+                    raise MetaCommandError(
                         "The meta-command `/ssh` takes no argument: it lists the machines to log in to."
                     )
                 if self._shell is not self._local:
                     raise MetaCommandError(
                         "The meta-command `/ssh` can't run in a tab that's on another machine already."
                     )
-                self.popup.emit("ssh", "")
-                return True
+                self.popup_requested.emit("ssh", "")
+                return
             if len(words) > 1:
-                raise MetaCommandInputError(
+                raise MetaCommandError(
                     f"The meta-command `/{name}` takes one path, so put quotes around a path with spaces."
                 )
             if self._remote:
@@ -564,7 +565,7 @@ class TerminalTab(QObject):
                     else:
                         folder = self._folder / given
                     self._apps.open_remote_harness(self._ssh, folder)
-                    return True
+                    return
                 if name == "harness":
                     raise MetaCommandError(
                         "The meta-command `/harness` can't open a folder on another machine in "
@@ -572,10 +573,10 @@ class TerminalTab(QObject):
                     )
                 raise MetaCommandError(f"The meta-command `/{name}` works only with this machine's files.")
             path = self._folder / Path(*words).expanduser()
-            return {"cat": cat, "harness": self._apps.open_harness, "editor": self._apps.open_editor}[name](path)
+            {"cat": cat, "harness": self._apps.open_harness, "editor": self._apps.open_editor}[name](path)
         # shlex.split fails on a quote left open, and expanduser on a ~ before a name that isn't a user's.
         except ValueError, RuntimeError:
-            raise MetaCommandInputError(
+            raise MetaCommandError(
                 f"The meta-command `/{name}` can't read {ai.markdown.make_code_span(argument)} as a path."
             )
         except OSError as error:
@@ -612,7 +613,7 @@ class TerminalTab(QObject):
     def _attach(self, attached: Shell):
         attached.started.connect(self._on_shell_started)
         attached.output.connect(self._on_shell_output)
-        attached.finished.connect(self._finish_block)
+        attached.command_finished.connect(self._finish_block)
         attached.moved.connect(self._move)
         attached.remote_changed.connect(self._go_remote)
         attached.exited.connect(self._on_shell_exited)
@@ -706,7 +707,7 @@ class TerminalTab(QObject):
             self._show_duration()
             # Quitting an interactive program, like python, isn't reported.
             if not self._interactive:
-                self.finished.emit(status)
+                self.response_finished.emit(status)
         self._running = None
         self._output = None
         self._set_interactive(False)

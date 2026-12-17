@@ -151,7 +151,7 @@ class WorkspaceFiles:
         descriptor = self.open(relative, os.O_RDONLY | os.O_DIRECTORY)
         try:
             for top, folders, files, top_descriptor in os.fwalk(".", dir_fd=descriptor):
-                folders[:] = sorted(name for name in folders if name not in harness.sandbox.SKIPPED)
+                folders[:] = sorted(name for name in folders if name not in harness.sandbox.GENERATED_FOLDERS)
                 for name in sorted(files):
                     path = os.path.normpath(os.path.join(relative, top, name))
                     real = self.policy.workspace / path
@@ -372,7 +372,7 @@ class PathFiles(WorkspaceFiles):
         if not real.is_dir():
             raise ToolError(f"{folder} isn't a folder.")
         for top, folders, files in os.walk(real):
-            folders[:] = sorted(name for name in folders if name not in harness.sandbox.SKIPPED)
+            folders[:] = sorted(name for name in folders if name not in harness.sandbox.GENERATED_FOLDERS)
             for name in sorted(files):
                 path = os.path.normpath(os.path.join(relative, os.path.relpath(top, real), name))
                 whole = self.policy.workspace / path
@@ -453,7 +453,7 @@ walk)
 esac
 """
 # Seconds that a path's kind stays cached, since the input's highlighting asks again on each key press.
-KNOWN = 3
+KIND_CACHE_SECONDS = 3
 
 
 # A workspace's files on another machine. That machine resolves each path, which must be in the workspace unless
@@ -467,7 +467,7 @@ class RemoteFiles(WorkspaceFiles):
 
     def get_kind(self, path: str) -> tuple[str, int]:
         key = os.path.normpath(self.make_relative(path))
-        if key in self._known and time.monotonic() - self._known[key][0] < KNOWN:
+        if key in self._known and time.monotonic() - self._known[key][0] < KIND_CACHE_SECONDS:
             found = self._known[key][1]
         else:
             try:
@@ -534,7 +534,7 @@ class RemoteFiles(WorkspaceFiles):
                 yield str(path)
 
     def _run_script(self, *arguments: str, data: bytes = b"") -> CompletedProcess[bytes]:
-        skipped = " -o ".join(f"-name {shlex.quote(name)}" for name in sorted(harness.sandbox.SKIPPED))
+        skipped = " -o ".join(f"-name {shlex.quote(name)}" for name in sorted(harness.sandbox.GENERATED_FOLDERS))
         done = self.host.run(REMOTE_FILES.replace("SKIPPED", skipped), *arguments, data=data)
         if done.returncode == 255:
             raise ToolError(f"Couldn't reach {self.host.name}.")
