@@ -1,0 +1,104 @@
+name: CI
+
+on: [push, pull_request]
+
+permissions:
+  contents: read
+
+env:
+  # Nuitka's cache, which holds ccache's, at the same path on Linux and Windows.
+  NUITKA_CACHE_DIR: ~/.cache/Nuitka
+
+jobs:
+  check:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v7
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+      - name: Install the shells and bubblewrap the tests run, and the libraries Qt loads
+        run: >
+          sudo apt-get update && sudo apt-get install -y --no-install-recommends
+          zsh fish bubblewrap
+          libegl1 libgl1 libxkbcommon0 libfontconfig1 libdbus-1-3 libglib2.0-0t64 libx11-6 libxext6 libxrandr2
+          libpulse0 libva2 libva-drm2 libspeechd2
+      - name: Let bubblewrap make user namespaces, which Ubuntu's AppArmor blocks
+        run: sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+      - run: uv sync
+      - run: uv run ruff format --check
+      - run: uv run ruff check
+      - run: uv run pytest
+
+  linux-installers:
+    needs: check
+    if: github.ref == 'refs/heads/trunk' || startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-24.04
+    container: python:3.14-trixie
+    steps:
+      - uses: actions/checkout@v7
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+      - uses: actions/cache@v6
+        with:
+          path: |
+            source/gui/fonts
+            source/ai/backends/models
+          key: fetched-${{ runner.os }}-${{ hashFiles('buildtools/fetch.py') }}
+      - uses: actions/cache@v6
+        with:
+          path: ~/.cache/Nuitka
+          key: nuitka-${{ runner.os }}-${{ github.sha }}
+          restore-keys: nuitka-${{ runner.os }}-
+      - run: >
+          apt-get update && apt-get install -y --no-install-recommends
+          ccache libgl1 libegl1 libxkbcommon0 libfontconfig1 libdbus-1-3 libglib2.0-0t64 libx11-6
+      - run: uv sync
+      - run: uv run python buildtools/build.py
+      - uses: actions/upload-artifact@v7
+        with:
+          name: linux-installers
+          path: build/install-lo-*.sh
+          if-no-files-found: error
+          retention-days: 30
+
+  windows-installers:
+    needs: check
+    if: github.ref == 'refs/heads/trunk' || startsWith(github.ref, 'refs/tags/v')
+    runs-on: windows-2025
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.14"
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+      - uses: actions/cache@v6
+        with:
+          path: |
+            source/gui/fonts
+            source/ai/backends/models
+          key: fetched-${{ runner.os }}-${{ hashFiles('buildtools/fetch.py') }}
+      - uses: actions/cache@v6
+        with:
+          path: ~/.cache/Nuitka
+          key: nuitka-${{ runner.os }}-${{ github.sha }}
+          restore-keys: nuitka-${{ runner.os }}-
+      - run: uv sync
+      - run: uv run python buildtools/build.py
+      - uses: actions/upload-artifact@v7
+        with:
+          name: windows-installers
+          path: build/install-lo-*.exe
+          if-no-files-found: error
+          retention-days: 30
+
+  release:
+    needs: [linux-installers, windows-installers]
+    if: startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          merge-multiple: true
+      - run: gh release create "$GITHUB_REF_NAME" install-lo-* --repo "$GITHUB_REPOSITORY" --generate-notes
+        env:
+          GH_TOKEN: ${{ github.token }}
