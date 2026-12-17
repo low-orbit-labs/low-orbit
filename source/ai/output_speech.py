@@ -47,9 +47,10 @@ def split_pieces(markdown: str) -> list[str]:
         text = re.sub(r"(?s)\$\$.*?(?:\$\$|\Z)", " ", text)
         text = re.sub(r"(?s)\\\[.*?(?:\\\]|\Z)", " ", text)
         text = re.sub(r"\\\(.*?\\\)", " ", text)
-        text = re.sub(r"\$[^$\n]+\$", " ", text)
+        # As in gui/latex.py, a $ with a space just inside it or a digit after it isn't math, so prices are read.
+        text = re.sub(r"\$[^\s$](?:[^$\n]*[^\s$\\])?\$(?!\d)", " ", text)
         text = re.sub(r"!?\[([^\]]*)\]\([^)]*\)", r"\1", text)
-        text = re.sub(r"<[^>\n]+>", "", text)
+        text = re.sub(r"<[A-Za-z/!][^<>\n]*>", "", text)
         text = re.sub(r"https?://\S+", "", text)
         # Drops a table's rule lines, and turns each row into its cells, separated by commas.
         text = re.sub(r"(?m)^[ \t]*\|?[ \t:|-]*-{3,}[ \t:|-]*$", "", text)

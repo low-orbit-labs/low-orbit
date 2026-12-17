@@ -44,6 +44,11 @@ def test_code_still_coming_is_not_read():
     assert ai.output_speech.split_pieces("It goes:\n\n```python\nprint(") == ["It goes:"]
 
 
+def test_prices_and_comparisons_are_read():
+    reply = "Pay $20 now, or $35 later. Keep it when x < 5 and y > 3."
+    assert ai.output_speech.split_pieces(reply) == ["Pay $20 now, or $35 later.", "Keep it when x < 5 and y > 3."]
+
+
 def test_a_missing_model_says_how_to_get_it(tmp_path, monkeypatch):
     monkeypatch.setattr(ai.backends.local, "MODELS", tmp_path)
     with pytest.raises(AIError, match=r"Whisper's model is missing\. .*buildtools/fetch\.py"):
