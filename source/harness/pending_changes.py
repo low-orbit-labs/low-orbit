@@ -234,6 +234,64 @@ class PendingChanges:
         # Applies the layer's folder at path to the workspace's, folder, a descriptor. In a repository the command
         # made, a folder with a HEAD is a git folder, and is applied without what could run programs.
         def merge_layer(layer: Path, folder: int, path: str, made_repository: bool = False):
+
+            def merge_folder(
+                source: Path, name: str, inner: str, given: stat_result, found: stat_result | None, repository: bool
+            ):
+                if found is not None and not stat.S_ISDIR(found.st_mode):
+                    if not delete(folder, name, inner):
+                        return
+                    found = None
+                if not is_allowed(inner, None, repository):
+                    return
+                # A new folder of generated files, like node_modules, is moved in whole, since it may be big.
+                if is_made(inner) and found is None and not repository:
+                    with contextlib.suppress(OSError):
+                        os.removexattr(source, OPAQUE, follow_symlinks=False)
+                    try:
+                        os.rename(source, name, dst_dir_fd=folder)
+                        return
+                    except OSError:
+                        pass
+                if found is None:
+                    os.mkdir(name, stat.S_IMODE(given.st_mode), dir_fd=folder)
+                descriptor = os.open(name, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW, dir_fd=folder)
+                try:
+                    merge_layer(source, descriptor, f"{inner}/", repository)
+                finally:
+                    os.close(descriptor)
+
+            def merge_file(
+                source: Path,
+                name: str,
+                inner: str,
+                given: stat_result,
+                found: stat_result | None,
+                repository: bool,
+                config: bool,
+            ):
+                if not is_allowed(inner, found, repository):
+                    return
+                data = build_git_config(source) if config else source.read_bytes()
+                mode = stat.S_IMODE(given.st_mode) if stat.S_ISREG(given.st_mode) else 0o644
+                before = None
+                if found is not None and stat.S_ISREG(found.st_mode):
+                    before = read(folder, name)
+                    if before == data and stat.S_IMODE(found.st_mode) == mode:
+                        return
+                elif found is not None and not delete(folder, name, inner):
+                    return
+                flags = os.O_WRONLY | os.O_CREAT | os.O_TRUNC | os.O_NOFOLLOW
+                with os.fdopen(os.open(name, flags, mode, dir_fd=folder), "wb") as file:
+                    file.write(data)
+                    os.fchmod(file.fileno(), mode)
+                record(inner, before, data)
+
+            def merge_link(source: Path, name: str, inner: str, found: stat_result | None, repository: bool):
+                if not is_allowed(inner, found, repository) or (found is not None and not delete(folder, name, inner)):
+                    return
+                os.symlink(os.readlink(source), name, dir_fd=folder)
+
             names = sorted(os.listdir(layer))
             git_folder = made_repository and "HEAD" in names
             with contextlib.suppress(OSError):
@@ -258,51 +316,11 @@ class PendingChanges:
                     if stat.S_ISCHR(given.st_mode) and given.st_rdev == 0:
                         delete(folder, name, inner)
                     elif stat.S_ISDIR(given.st_mode):
-                        if found is not None and not stat.S_ISDIR(found.st_mode):
-                            if not delete(folder, name, inner):
-                                continue
-                            found = None
-                        if not is_allowed(inner, None, repository):
-                            continue
-                        # A new folder of generated files, like node_modules, is moved in whole, since it may be big.
-                        if is_made(inner) and found is None and not repository:
-                            with contextlib.suppress(OSError):
-                                os.removexattr(source, OPAQUE, follow_symlinks=False)
-                            try:
-                                os.rename(source, name, dst_dir_fd=folder)
-                                continue
-                            except OSError:
-                                pass
-                        if found is None:
-                            os.mkdir(name, stat.S_IMODE(given.st_mode), dir_fd=folder)
-                        descriptor = os.open(name, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW, dir_fd=folder)
-                        try:
-                            merge_layer(source, descriptor, f"{inner}/", repository)
-                        finally:
-                            os.close(descriptor)
+                        merge_folder(source, name, inner, given, found, repository)
                     elif stat.S_ISREG(given.st_mode) or config:
-                        if not is_allowed(inner, found, repository):
-                            continue
-                        data = build_git_config(source) if config else source.read_bytes()
-                        mode = stat.S_IMODE(given.st_mode) if stat.S_ISREG(given.st_mode) else 0o644
-                        before = None
-                        if found is not None and stat.S_ISREG(found.st_mode):
-                            before = read(folder, name)
-                            if before == data and stat.S_IMODE(found.st_mode) == mode:
-                                continue
-                        elif found is not None and not delete(folder, name, inner):
-                            continue
-                        flags = os.O_WRONLY | os.O_CREAT | os.O_TRUNC | os.O_NOFOLLOW
-                        with os.fdopen(os.open(name, flags, mode, dir_fd=folder), "wb") as file:
-                            file.write(data)
-                            os.fchmod(file.fileno(), mode)
-                        record(inner, before, data)
+                        merge_file(source, name, inner, given, found, repository, config)
                     elif stat.S_ISLNK(given.st_mode):
-                        if not is_allowed(inner, found, repository) or (
-                            found is not None and not delete(folder, name, inner)
-                        ):
-                            continue
-                        os.symlink(os.readlink(source), name, dir_fd=folder)
+                        merge_link(source, name, inner, found, repository)
                 except OSError as error:
                     refused[inner] = (error.strerror or str(error)).lower()
 

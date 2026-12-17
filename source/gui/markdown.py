@@ -259,160 +259,165 @@ def render(
     lines: Sequence[CallLine] = (),
     truncated: bool = False,
 ) -> str:
+
     # Each line's place is marked by a paragraph of its own, which the line later replaces. The marks go in from the
     # last, so the positions before them stay valid.
-    marks = {}
-    length = len(markdown)
-    for number in reversed(range(len(lines))):
-        mark = f"{number}"
-        marks[mark] = lines[number]
-        at = min(lines[number].at, length)
-        markdown = f"{markdown[:at]}\n\n{mark}\n\n{markdown[at:]}"
-    markdown, maths = gui.latex.take_math(markdown)
-    document = QTextDocument()
-    document.setMarkdown(markdown)
-    surface = theme.get_color("surface")
-    # The block shows the text in the prose font, so code has to name the code font.
-    code = gui.fonts.make_char_format(fonts.code)
-    # Qt adds a line's extra height below it. Prose after a call's line or a piece of code gets the same space above, so
-    # it sits as far from that as the prose before it does.
-    leading = QFontMetricsF(fonts.prose).lineSpacing() * (LINE_HEIGHT - 100) / 100
-    blocks = []
-    fragments = []
-    marked = []
-    block = document.begin()
-    while block.isValid():
-        if block.text() in marks:
-            marked.append((block.position(), len(block.text()), marks[block.text()]))
-        style = block.blockFormat()
-        if style.nonBreakableLines():
-            style.setNonBreakableLines(False)
-            style.setBackground(surface)
-        # Calls' lines get no extra height, so a run of them stays close together.
-        elif block.text() not in marks:
-            style.setLineHeight(LINE_HEIGHT, QTextBlockFormat.LineHeightTypes.ProportionalHeight.value)
-            if block.previous().text() in marks:
-                style.setTopMargin(style.topMargin() + leading)
-        blocks.append((block.position(), style))
-        for item in block:
-            fragment = item.fragment()
-            style = fragment.charFormat()
-            if style.fontFixedPitch() or style.fontFamilies() == ["monospace"]:
-                style.merge(code)
-                if style.fontFixedPitch():
-                    style.setBackground(surface)
-                fragments.append((fragment.position(), fragment.length(), style))
-            elif style.isAnchor():
-                style.setForeground(theme.get_color("accent"))
-                fragments.append((fragment.position(), fragment.length(), style))
-        block = block.next()
-    cursor = QTextCursor(document)
-    for position, style in blocks:
-        cursor.setPosition(position)
-        cursor.setBlockFormat(style)
-    for position, length, style in fragments:
-        cursor.setPosition(position)
-        cursor.setPosition(position + length, QTextCursor.MoveMode.KeepAnchor)
-        cursor.setCharFormat(style)
-    gui.code_blocks.highlight(document, theme)
+    def mark_lines(markdown: str) -> tuple[str, dict[str, CallLine]]:
+        marks = {}
+        length = len(markdown)
+        for number in reversed(range(len(lines))):
+            mark = f"{number}"
+            marks[mark] = lines[number]
+            at = min(lines[number].at, length)
+            markdown = f"{markdown[:at]}\n\n{mark}\n\n{markdown[at:]}"
+        return markdown, marks
+
+    # Styles the blocks and the fragments in them, and finds the marks, with their places.
+    def restyle(marks: dict[str, CallLine]) -> list[tuple[int, int, CallLine]]:
+        blocks = []
+        fragments = []
+        marked = []
+        block = document.begin()
+        while block.isValid():
+            if block.text() in marks:
+                marked.append((block.position(), len(block.text()), marks[block.text()]))
+            style = block.blockFormat()
+            if style.nonBreakableLines():
+                style.setNonBreakableLines(False)
+                style.setBackground(surface)
+            # Calls' lines get no extra height, so a run of them stays close together.
+            elif block.text() not in marks:
+                style.setLineHeight(LINE_HEIGHT, QTextBlockFormat.LineHeightTypes.ProportionalHeight.value)
+                if block.previous().text() in marks:
+                    style.setTopMargin(style.topMargin() + leading)
+            blocks.append((block.position(), style))
+            for item in block:
+                fragment = item.fragment()
+                style = fragment.charFormat()
+                if style.fontFixedPitch() or style.fontFamilies() == ["monospace"]:
+                    style.merge(code)
+                    if style.fontFixedPitch():
+                        style.setBackground(surface)
+                    fragments.append((fragment.position(), fragment.length(), style))
+                elif style.isAnchor():
+                    style.setForeground(theme.get_color("accent"))
+                    fragments.append((fragment.position(), fragment.length(), style))
+            block = block.next()
+        for position, style in blocks:
+            cursor.setPosition(position)
+            cursor.setBlockFormat(style)
+        for position, length, style in fragments:
+            cursor.setPosition(position)
+            cursor.setPosition(position + length, QTextCursor.MoveMode.KeepAnchor)
+            cursor.setCharFormat(style)
+        return marked
+
     # A table's cells are ruled and padded, with their text in the middle, and its header row is shaded. A cell's
     # background doesn't cover its padding, so the text's margins pad the cell instead.
-    for frame in document.rootFrame().childFrames():
-        if isinstance(frame, QTextTable):
-            style = frame.format()
-            style.setBorder(1)
-            style.setBorderBrush(theme.get_color("border"))
-            style.setBorderStyle(QTextFrameFormat.BorderStyle.BorderStyle_Solid)
-            style.setBorderCollapse(True)
-            style.setCellSpacing(0)
-            style.setCellPadding(0)
-            frame.setFormat(style)
-            for row in range(frame.rows()):
-                for column in range(frame.columns()):
-                    cell = frame.cellAt(row, column)
-                    shaded = cell.format()
-                    shaded.setVerticalAlignment(QTextCharFormat.VerticalAlignment.AlignMiddle)
-                    if row == 0:
-                        shaded.setBackground(surface)
-                    cell.setFormat(shaded)
-                    block = cell.firstCursorPosition().block()
-                    while block.isValid() and block.position() <= cell.lastPosition():
-                        padded = block.blockFormat()
-                        padded.setLeftMargin(CELL_PADDING)
-                        padded.setRightMargin(CELL_PADDING)
-                        padded.setTopMargin(CELL_PADDING)
-                        padded.setBottomMargin(CELL_PADDING)
-                        cursor.setPosition(block.position())
-                        cursor.setBlockFormat(padded)
-                        block = block.next()
-    muted = QTextCharFormat()
-    muted.setForeground(theme.get_color("muted"))
-    for position, size, line in reversed(marked):
-        cursor.setPosition(position)
-        cursor.setPosition(position + size, QTextCursor.MoveMode.KeepAnchor)
-        cursor.removeSelectedText()
-        # A line can name a theme color for all its parts, and can be a link. Icons use the code font, which has them.
-        for part, kind in line.parts:
-            style = QTextCharFormat(muted)
-            if kind != "prose":
-                style.merge(code)
-            if kind == "code":
-                style.setForeground(theme.get_color("text"))
-            if line.style:
-                style.setForeground(theme.get_color(line.style))
-            if line.href:
-                style.setAnchor(True)
-                style.setAnchorHref(line.href)
-            cursor.insertText(part, style)
+    def style_tables():
+        for frame in document.rootFrame().childFrames():
+            if isinstance(frame, QTextTable):
+                style = frame.format()
+                style.setBorder(1)
+                style.setBorderBrush(theme.get_color("border"))
+                style.setBorderStyle(QTextFrameFormat.BorderStyle.BorderStyle_Solid)
+                style.setBorderCollapse(True)
+                style.setCellSpacing(0)
+                style.setCellPadding(0)
+                frame.setFormat(style)
+                for row in range(frame.rows()):
+                    for column in range(frame.columns()):
+                        cell = frame.cellAt(row, column)
+                        shaded = cell.format()
+                        shaded.setVerticalAlignment(QTextCharFormat.VerticalAlignment.AlignMiddle)
+                        if row == 0:
+                            shaded.setBackground(surface)
+                        cell.setFormat(shaded)
+                        block = cell.firstCursorPosition().block()
+                        while block.isValid() and block.position() <= cell.lastPosition():
+                            padded = block.blockFormat()
+                            padded.setLeftMargin(CELL_PADDING)
+                            padded.setRightMargin(CELL_PADDING)
+                            padded.setTopMargin(CELL_PADDING)
+                            padded.setBottomMargin(CELL_PADDING)
+                            cursor.setPosition(block.position())
+                            cursor.setBlockFormat(padded)
+                            block = block.next()
+
+    # Each line replaces its mark. They go in from the last, so the positions before them stay valid.
+    def draw_lines(marked: list[tuple[int, int, CallLine]]):
+        for position, size, line in reversed(marked):
+            cursor.setPosition(position)
+            cursor.setPosition(position + size, QTextCursor.MoveMode.KeepAnchor)
+            cursor.removeSelectedText()
+            # A line can name a theme color for all its parts, and can be a link. Icons use the code font, which has
+            # them.
+            for part, kind in line.parts:
+                style = QTextCharFormat(muted)
+                if kind != "prose":
+                    style.merge(code)
+                if kind == "code":
+                    style.setForeground(theme.get_color("text"))
+                if line.style:
+                    style.setForeground(theme.get_color(line.style))
+                if line.href:
+                    style.setAnchor(True)
+                    style.setAnchorHref(line.href)
+                cursor.insertText(part, style)
+
     # Each piece of code is boxed in a one-cell table, since only a table pads its background. Qt makes each line of
     # code a block with the background. They're boxed from the last, so the positions before them stay valid.
-    pieces = []
-    block = document.begin()
-    while block.isValid():
-        if block.blockFormat().background().style() != Qt.BrushStyle.NoBrush:
-            end = block.position() + block.length() - 1
-            if pieces and pieces[-1][1] == block.position() - 1:
-                pieces[-1][1] = end
-            else:
-                pieces.append([block.position(), end, block.blockFormat()])
-        block = block.next()
-    box = QTextTableFormat()
-    box.setBorder(0)
-    box.setMargin(0)
-    box.setCellSpacing(0)
-    box.setCellPadding(CODE_PADDING)
-    box.setBackground(surface)
-    box.setWidth(QTextLength(QTextLength.Type.PercentageLength, 100))
-    # Qt leaves an empty block before the table, so it's shrunk to one pixel high.
-    gap = QTextBlockFormat()
-    gap.setLineHeight(1, QTextBlockFormat.LineHeightTypes.FixedHeight.value)
-    for start, end, first in reversed(pieces):
-        cursor.setPosition(start)
-        cursor.setPosition(end, QTextCursor.MoveMode.KeepAnchor)
-        piece = cursor.selection()
-        cursor.removeSelectedText()
-        table = cursor.insertTable(1, 1, box)
-        cursor.insertFragment(piece)
-        # The cell's first block doesn't take the format of the code's first line, so it's set here.
-        cursor.setPosition(table.firstPosition())
-        cursor.setBlockFormat(first)
-        spacer = table.firstCursorPosition().block().previous()
-        if spacer.textList():
-            spacer.textList().remove(spacer)
-        cursor.setPosition(spacer.position())
-        cursor.setBlockFormat(gap)
+    def box_code():
+        pieces = []
+        block = document.begin()
+        while block.isValid():
+            if block.blockFormat().background().style() != Qt.BrushStyle.NoBrush:
+                end = block.position() + block.length() - 1
+                if pieces and pieces[-1][1] == block.position() - 1:
+                    pieces[-1][1] = end
+                else:
+                    pieces.append([block.position(), end, block.blockFormat()])
+            block = block.next()
+        box = QTextTableFormat()
+        box.setBorder(0)
+        box.setMargin(0)
+        box.setCellSpacing(0)
+        box.setCellPadding(CODE_PADDING)
+        box.setBackground(surface)
+        box.setWidth(QTextLength(QTextLength.Type.PercentageLength, 100))
+        # Qt leaves an empty block before the table, so it's shrunk to one pixel high.
+        gap = QTextBlockFormat()
+        gap.setLineHeight(1, QTextBlockFormat.LineHeightTypes.FixedHeight.value)
+        for start, end, first in reversed(pieces):
+            cursor.setPosition(start)
+            cursor.setPosition(end, QTextCursor.MoveMode.KeepAnchor)
+            piece = cursor.selection()
+            cursor.removeSelectedText()
+            table = cursor.insertTable(1, 1, box)
+            cursor.insertFragment(piece)
+            # The cell's first block doesn't take the format of the code's first line, so it's set here.
+            cursor.setPosition(table.firstPosition())
+            cursor.setBlockFormat(first)
+            spacer = table.firstCursorPosition().block().previous()
+            if spacer.textList():
+                spacer.textList().remove(spacer)
+            cursor.setPosition(spacer.position())
+            cursor.setBlockFormat(gap)
+
     # Qt lays out the empty block after a table beside it, and a table's own margins don't show. So what's below gets
     # the same extra height that separates the table from the prose above.
-    for frame in document.rootFrame().childFrames():
-        below = frame.lastCursorPosition().block().next().next()
-        if below.isValid():
-            style = below.blockFormat()
-            style.setTopMargin(style.topMargin() + leading)
-            cursor.setPosition(below.position())
-            cursor.setBlockFormat(style)
+    def space_below_tables():
+        for frame in document.rootFrame().childFrames():
+            below = frame.lastCursorPosition().block().next().next()
+            if below.isValid():
+                style = below.blockFormat()
+                style.setTopMargin(style.topMargin() + leading)
+                cursor.setPosition(below.position())
+                cursor.setBlockFormat(style)
+
     # The notice is a paragraph of its own, even if the reply stopped partway through a list or a piece of code. It
     # takes the empty line that a table ends with.
-    if truncated:
+    def add_notice():
         paragraph = QTextDocument()
         paragraph.setMarkdown(TRUNCATED)
         style = paragraph.begin().blockFormat()
@@ -422,6 +427,28 @@ def render(
         else:
             cursor.setBlockFormat(style)
         cursor.insertText(TRUNCATED, muted)
+
+    markdown, marks = mark_lines(markdown)
+    markdown, maths = gui.latex.take_math(markdown)
+    document = QTextDocument()
+    document.setMarkdown(markdown)
+    surface = theme.get_color("surface")
+    # The block shows the text in the prose font, so code has to name the code font.
+    code = gui.fonts.make_char_format(fonts.code)
+    # Qt adds a line's extra height below it. Prose after a call's line or a piece of code gets the same space above, so
+    # it sits as far from that as the prose before it does.
+    leading = QFontMetricsF(fonts.prose).lineSpacing() * (LINE_HEIGHT - 100) / 100
+    muted = QTextCharFormat()
+    muted.setForeground(theme.get_color("muted"))
+    cursor = QTextCursor(document)
+    marked = restyle(marks)
+    gui.code_blocks.highlight(document, theme)
+    style_tables()
+    draw_lines(marked)
+    box_code()
+    space_below_tables()
+    if truncated:
+        add_notice()
     # The body's style holds the document's own font, which is dropped so the block's applies.
     text = gui.latex.make_html(document, maths, fonts.prose, theme.get_color("text"))
     text = re.sub(r'<body style="[^"]*">', "<body>", text, count=1)

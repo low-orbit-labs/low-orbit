@@ -107,7 +107,22 @@ class BackendAccounts(QObject):
 
     @PySide6.QtCore.Slot(str, str)
     def set_key(self, provider: str, key: str):
-        if self._store(provider, key.strip()):
+
+        def store(key: str) -> bool:
+            try:
+                if key:
+                    keyring.set_password(SERVICE, provider, key)
+                elif keyring.get_password(SERVICE, provider) is not None:
+                    keyring.delete_password(SERVICE, provider)
+            except KeyringError as error:
+                self._problems[provider] = f"Couldn't save to the system keyring: {error}"
+                self.changed.emit()
+                return False
+            self._keys[provider] = key
+            self._forget(provider)
+            return True
+
+        if store(key.strip()):
             self._adopt(provider)
 
     @PySide6.QtCore.Slot(str)
@@ -164,20 +179,6 @@ class BackendAccounts(QObject):
             missing = "server address" if provider == "custom" else f"{ai.backends.router.PROVIDERS[provider]} API key"
             raise AIError(f"No {missing} was given. Add one under Settings, in the gear menu.")
         return self.get_client(provider)
-
-    def _store(self, provider: str, key: str) -> bool:
-        try:
-            if key:
-                keyring.set_password(SERVICE, provider, key)
-            elif keyring.get_password(SERVICE, provider) is not None:
-                keyring.delete_password(SERVICE, provider)
-        except KeyringError as error:
-            self._problems[provider] = f"Couldn't save to the system keyring: {error}"
-            self.changed.emit()
-            return False
-        self._keys[provider] = key
-        self._forget(provider)
-        return True
 
     def _forget(self, provider: str):
         self._clients.pop(provider, None)

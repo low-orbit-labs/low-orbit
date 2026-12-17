@@ -158,6 +158,72 @@ class HarnessTab(QObject):
         subagent: dict | None = None,
         host: SshHost | None = None,
     ):
+
+        def open_session():
+            saved = self._sessions.load(path) if path is not None else None
+            self._path = path if saved is not None else None
+            # The session's folder is where it's saved, or will be. It holds the scratchpad and the commands' pending
+            # changes, and nothing is made in it until the agent works. Nothing in it is deleted except with the
+            # session. A subagent's folder is inside its parent's, and it shares the parent's scratchpad. There's no
+            # scratchpad without the sandbox, or on another machine.
+            self._own_path = None if self._subagent else self._path or self._sessions.make_path()
+            if self._subagent:
+                self._folder = self._subagent["folder"] / "subagents" / self._subagent["key"]
+            else:
+                self._folder = self._own_path.parent
+            self._commands.keep_pending_in(self._folder / "pending")
+            self._scratch = None
+            if self._subagent:
+                self._scratch = self._subagent.get("scratch")
+            elif self._host is None and harness.sandbox.find_sandbox_problem() is None:
+                self._scratch = (self._folder / harness.sessions.SCRATCH).resolve()
+            # Artifacts are kept on this machine even for a workspace on another, since they open in this machine's
+            # browser.
+            if self._subagent:
+                self._artifacts = self._subagent.get("artifacts")
+            else:
+                self._artifacts = (self._folder / harness.sessions.ARTIFACTS).resolve()
+            # Reset so the session is given the memories as they are when it starts.
+            self._remembered = None
+            # A session that can't be read starts anew, its settings only in memory until it's saved. It isn't pinned,
+            # even if the session the tab had was.
+            if saved is None:
+                saved = Dialogue()
+                self._settings.move_to(None)
+                self._settings.set("pinned", None)
+            # The name from /name or from the assistant, or None while it has neither.
+            self._name = None
+            self._commands.unsandboxed = self._settings.get("unsandboxed") is True
+            # The folders it added, except those that are gone or can't be worked in anymore.
+            if self._host is None:
+                added = self._settings.get("added")
+                folders = (
+                    [Path(folder) for folder in added if isinstance(folder, str)] if isinstance(added, list) else []
+                )
+                self._add_folders(
+                    [
+                        folder
+                        for folder in folders
+                        if folder.is_dir() and not harness.sandbox.find_workspace_problem(folder)
+                    ]
+                )
+            self._reach(self._settings.get("outside") is True)
+            self._usage.restore(saved.num_tokens)
+            self._conversation.load(saved.turns)
+            # The saved name is kept unless it's only the start of the first message, which the assistant can still
+            # name. A new session has no name yet.
+            if saved.name and saved.name != self.name:
+                self._name = saved.name
+            self._compactor.restore(saved.compaction_summary, saved.summary_cutoff)
+            # The agent must read files again before changing them, since not all it read before is in what it's sent
+            # now. The same holds after going back or compacting.
+            self._files.seen.clear()
+            self._view.open(self._compactor.summary_cutoff)
+            self.name_changed.emit()
+            self.target_changed.emit()
+            self.sent_attachments_changed.emit()
+            self._show_usage()
+
         super().__init__(parent)
         self._subagent = subagent
         self.kept = subagent is not None
@@ -174,7 +240,7 @@ class HarnessTab(QObject):
         self._settings = settings.override_with(path.parent / gui.dialogues.SETTINGS if path is not None else None)
         self._theme = theme
         self._fonts = fonts
-        # Set by _open_session: the scratchpad, the artifacts folder, the file the session is or will be saved in, and
+        # Set by open_session: the scratchpad, the artifacts folder, the file the session is or will be saved in, and
         # the session's folder.
         self._scratch = None
         self._artifacts = None
@@ -309,7 +375,7 @@ class HarnessTab(QObject):
         self._sessions.changed.connect(self.badges_changed)
         self.target_changed.connect(self.badges_changed)
         self._status = HarnessStatus(self, self._sessions, self._commands, self._subagents, self)
-        self._open_session(path)
+        open_session()
         if subagent:
             self._name = subagent["name"]
             self._reach(subagent.get("outside", False))
@@ -694,10 +760,57 @@ class HarnessTab(QObject):
             self.mode_changed.emit()
 
     def run_command(self, name: str, argument: str) -> bool:
-        if name in ("retry", "rewind", "fork") and not self._conversation.turns:
-            raise MetaCommandError(f"The meta-command `/{name}` has nothing to {name} yet.")
+
+        # Opens the session's changes in the diff app the settings pick: as a review worktree, or as before and after
+        # folders for an app that can't stage. Raises MetaCommandError with why it can't.
+        def show_changes():
+
+            # A changed file that was since put back, or a new one that was since deleted, doesn't count.
+            def has_changed(path: str, change: dict) -> bool:
+                try:
+                    return self._files.read_contents(path) != change["before"]
+                except ToolError:
+                    return False
+
+            # A diff app can only show files on this machine.
+            if self._host is not None:
+                raise MetaCommandError("The meta-command `/git` works only with this machine's files.")
+            before = {
+                path: change["before"]
+                for path, change in self._conversation.collect_changes().items()
+                if has_changed(path, change)
+            }
+            if not before:
+                raise MetaCommandError(
+                    "The meta-command `/git` has nothing to show, since the session hasn't changed any files."
+                )
+            app = DiffApps(self._settings)
+            if not app.program:
+                raise MetaCommandError(
+                    "The meta-command `/git` needs a diff app, and none is set or installed. Pick one under Settings, "
+                    "in the gear menu."
+                )
+            if app.compares:
+                folders = harness.diffs.make_copies(self._folder / "diff", self._workspace, before, self.name)
+            else:
+                paths = [path for path in before if not os.path.isabs(path)]
+                if not paths:
+                    raise MetaCommandError(
+                        "The meta-command `/git` has nothing to show, since the session hasn't changed any files in "
+                        "the workspace."
+                    )
+                changes = self._conversation.collect_changes()
+                folders = [
+                    self._review.make_worktree(
+                        self._folder / "review", changes, self._workspace, paths, self.name, self._files
+                    )
+                ]
+            if not app.open(*folders):
+                program = ai.markdown.make_code_span(os.path.basename(app.program))
+                raise MetaCommandError(f"The meta-command `/git` couldn't start {program}.")
+
         # A fork holds only turns that have ended, so it leaves out the one being worked on.
-        if name == "fork":
+        def fork_session():
             last = (
                 len(self._conversation.turns) - 1
                 if self._conversation.replying is None
@@ -707,14 +820,11 @@ class HarnessTab(QObject):
                 raise MetaCommandError("The meta-command `/fork` has to wait for the first turn to end.")
             if (error := self._fork(last)) is not None:
                 raise MetaCommandError(f"The meta-command `/fork` failed. {error}")
-            return True
-        if name == "git":
-            self._show_changes()
-            return True
+
         # A side question, asked on top of everything the agent has been told and has done, even while it works, and
         # answered in a popup. An answer's calls need results before another message, so calls still running get a
         # result that says so.
-        if name == "btw":
+        def ask_side_question():
             if self._conversation.replying is None:
                 told, messages = self._build_context(len(self._conversation.turns))
             else:
@@ -730,52 +840,36 @@ class HarnessTab(QObject):
             self.btw_changed.emit()
             self._btw_answerer.ask(messages, told, self.search_is_allowed, self._tools)
             self.popup.emit("btw", "")
-            return True
-        if name == "add-dir":
+
+        def add_dir():
             if self._host is not None:
                 raise MetaCommandError(
                     "The meta-command `/add-dir` can't add folders to a workspace on another machine."
                 )
             if not argument:
                 self.pick_folder.emit("Add a folder")
-                return True
+                return
             if (problem := self._add_folder(argument)) is not None:
                 raise MetaCommandError(f"The meta-command `/add-dir` failed. {problem}")
-            return True
-        if name == "confine":
-            self._reach(not self._files.outside)
-            self._settings.set("outside", self._files.outside or None)
-            return True
+
         # Without bubblewrap, there's no sandbox to turn on.
-        if name == "sandbox":
+        def toggle_sandbox():
             if self._commands.problem:
                 raise MetaCommandError(f"The meta-command `/sandbox` failed. {self._commands.problem}")
             self._commands.unsandboxed = not self._commands.unsandboxed
             self._settings.set("unsandboxed", self._commands.unsandboxed or None)
             self.reach_changed.emit()
-            return True
-        if name == "search":
-            self._settings.set("ai.search", not self.search_is_allowed)
-            self.reach_changed.emit()
-            return True
-        # The tab shows the pin, so there's no notice. The pin is one of the session's own settings, which a session
-        # that isn't saved yet, like an empty one, keeps in memory until it's saved.
-        if name == "pin":
-            self._settings.set("pinned", None if self.pinned else True)
-            self._sessions.changed.emit()
-            return True
-        if name == "compact":
+
+        def compact_session():
             if self.busy:
                 raise MetaCommandError("The meta-command `/compact` can't run while the session is busy.")
             if len(self._conversation.turns) <= self._compactor.summary_cutoff:
                 raise MetaCommandError("The meta-command `/compact` has nothing new to compact.")
             self._compact(len(self._conversation.turns), asked=True)
-            return True
-        if name in ("retry", "rewind"):
-            self._ask_about_changes(name, len(self._conversation.turns) - 1)
+
         # Opens the session with exactly this name, or else the only session that has every word. If several have
         # them, opens the list searched for the words.
-        elif name == "resume" and argument:
+        def resume_session():
             rows = [row for row in self._sessions.find_dialogues(argument) if row.get("target")]
             named = [row for row in rows if row["text"].casefold() == argument.casefold()]
             if named or len(rows) == 1:
@@ -787,10 +881,9 @@ class HarnessTab(QObject):
                     "The meta-command `/resume` found no session of this folder matching "
                     f"{ai.markdown.make_code_span(argument)}."
                 )
-        elif name == "resume":
-            self.popup.emit("sessions", "")
+
         # The file is given relative to the workspace, or with ~. This works only for a workspace on this machine.
-        elif name == "attach" and argument:
+        def attach_file():
             if self._host is not None:
                 raise MetaCommandError(
                     "The meta-command `/attach` takes no path with a workspace on another machine: it picks a file "
@@ -798,6 +891,40 @@ class HarnessTab(QObject):
                 )
             if (error := self._pending.add_file(self._workspace / Path(argument).expanduser())) is not None:
                 raise MetaCommandError(f"The meta-command `/attach` failed. {error}")
+
+        if name in ("retry", "rewind", "fork") and not self._conversation.turns:
+            raise MetaCommandError(f"The meta-command `/{name}` has nothing to {name} yet.")
+        if name == "fork":
+            fork_session()
+        elif name == "git":
+            show_changes()
+        elif name == "btw":
+            ask_side_question()
+        elif name == "add-dir":
+            add_dir()
+        elif name == "confine":
+            self._reach(not self._files.outside)
+            self._settings.set("outside", self._files.outside or None)
+        elif name == "sandbox":
+            toggle_sandbox()
+        elif name == "search":
+            self._settings.set("ai.search", not self.search_is_allowed)
+            self.reach_changed.emit()
+        # The tab shows the pin, so there's no notice. The pin is one of the session's own settings, which a session
+        # that isn't saved yet, like an empty one, keeps in memory until it's saved.
+        elif name == "pin":
+            self._settings.set("pinned", None if self.pinned else True)
+            self._sessions.changed.emit()
+        elif name == "compact":
+            compact_session()
+        elif name in ("retry", "rewind"):
+            self._ask_about_changes(name, len(self._conversation.turns) - 1)
+        elif name == "resume" and argument:
+            resume_session()
+        elif name == "resume":
+            self.popup.emit("sessions", "")
+        elif name == "attach" and argument:
+            attach_file()
         elif name == "attach":
             self.pick_files.emit()
         return True
@@ -872,64 +999,6 @@ class HarnessTab(QObject):
     def _reach(self, outside: bool):
         self._files.outside = outside
         self.reach_changed.emit()
-
-    def _open_session(self, path: Path | None):
-        saved = self._sessions.load(path) if path is not None else None
-        self._path = path if saved is not None else None
-        # The session's folder is where it's saved, or will be. It holds the scratchpad and the commands' pending
-        # changes, and nothing is made in it until the agent works. Nothing in it is deleted except with the session. A
-        # subagent's folder is inside its parent's, and it shares the parent's scratchpad. There's no scratchpad without
-        # the sandbox, or on another machine.
-        self._own_path = None if self._subagent else self._path or self._sessions.make_path()
-        if self._subagent:
-            self._folder = self._subagent["folder"] / "subagents" / self._subagent["key"]
-        else:
-            self._folder = self._own_path.parent
-        self._commands.keep_pending_in(self._folder / "pending")
-        self._scratch = None
-        if self._subagent:
-            self._scratch = self._subagent.get("scratch")
-        elif self._host is None and harness.sandbox.find_sandbox_problem() is None:
-            self._scratch = (self._folder / harness.sessions.SCRATCH).resolve()
-        # Artifacts are kept on this machine even for a workspace on another, since they open in this machine's browser.
-        if self._subagent:
-            self._artifacts = self._subagent.get("artifacts")
-        else:
-            self._artifacts = (self._folder / harness.sessions.ARTIFACTS).resolve()
-        # Reset so the session is given the memories as they are when it starts.
-        self._remembered = None
-        # A session that can't be read starts anew, its settings only in memory until it's saved. It isn't pinned, even
-        # if the session the tab had was.
-        if saved is None:
-            saved = Dialogue()
-            self._settings.move_to(None)
-            self._settings.set("pinned", None)
-        # The name from /name or from the assistant, or None while it has neither.
-        self._name = None
-        self._commands.unsandboxed = self._settings.get("unsandboxed") is True
-        # The folders it added, except those that are gone or can't be worked in anymore.
-        if self._host is None:
-            added = self._settings.get("added")
-            folders = [Path(folder) for folder in added if isinstance(folder, str)] if isinstance(added, list) else []
-            self._add_folders(
-                [folder for folder in folders if folder.is_dir() and not harness.sandbox.find_workspace_problem(folder)]
-            )
-        self._reach(self._settings.get("outside") is True)
-        self._usage.restore(saved.num_tokens)
-        self._conversation.load(saved.turns)
-        # The saved name is kept unless it's only the start of the first message, which the assistant can still name. A
-        # new session has no name yet.
-        if saved.name and saved.name != self.name:
-            self._name = saved.name
-        self._compactor.restore(saved.compaction_summary, saved.summary_cutoff)
-        # The agent must read files again before changing them, since not all it read before is in what it's sent now.
-        # The same holds after going back or compacting.
-        self._files.seen.clear()
-        self._view.open(self._compactor.summary_cutoff)
-        self.name_changed.emit()
-        self.target_changed.emit()
-        self.sent_attachments_changed.emit()
-        self._show_usage()
 
     def _begin_turn(
         self,
@@ -1183,54 +1252,6 @@ class HarnessTab(QObject):
         if messages := [message for message in messages if message]:
             self.fill.emit("\n\n".join(messages))
 
-    # Opens the session's changes in the diff app the settings pick: as a review worktree, or as before and after
-    # folders for an app that can't stage. Raises MetaCommandError with why it can't.
-    def _show_changes(self):
-
-        # A changed file that was since put back, or a new one that was since deleted, doesn't count.
-        def has_changed(path: str, change: dict) -> bool:
-            try:
-                return self._files.read_contents(path) != change["before"]
-            except ToolError:
-                return False
-
-        # A diff app can only show files on this machine.
-        if self._host is not None:
-            raise MetaCommandError("The meta-command `/git` works only with this machine's files.")
-        before = {
-            path: change["before"]
-            for path, change in self._conversation.collect_changes().items()
-            if has_changed(path, change)
-        }
-        if not before:
-            raise MetaCommandError(
-                "The meta-command `/git` has nothing to show, since the session hasn't changed any files."
-            )
-        app = DiffApps(self._settings)
-        if not app.program:
-            raise MetaCommandError(
-                "The meta-command `/git` needs a diff app, and none is set or installed. Pick one under Settings, in "
-                "the gear menu."
-            )
-        if app.compares:
-            folders = harness.diffs.make_copies(self._folder / "diff", self._workspace, before, self.name)
-        else:
-            paths = [path for path in before if not os.path.isabs(path)]
-            if not paths:
-                raise MetaCommandError(
-                    "The meta-command `/git` has nothing to show, since the session hasn't changed any files in the "
-                    "workspace."
-                )
-            changes = self._conversation.collect_changes()
-            folders = [
-                self._review.make_worktree(
-                    self._folder / "review", changes, self._workspace, paths, self.name, self._files
-                )
-            ]
-        if not app.open(*folders):
-            program = ai.markdown.make_code_span(os.path.basename(app.program))
-            raise MetaCommandError(f"The meta-command `/git` couldn't start {program}.")
-
     # Retrying or rewinding the turn at index drops what came after it. If the turns from index on changed files, or
     # still have work in the background, the user is first asked whether to undo the changes.
     def _ask_about_changes(self, action: str, index: int):
@@ -1256,8 +1277,17 @@ class HarnessTab(QObject):
         self.question.emit({"name": f"{action}:{index}", "text": text, "button": "Undo changes", "other": "Keep files"})
 
     def _go_back(self, action: str, index: int, undo: bool):
+
+        # Stops the background commands and subagents these turns started, without telling the agent. What they wrote so
+        # far counts as the turns' changes, for a rewind to undo or keep.
+        def stop_started(turns: list[SessionTurn]):
+            for turn in turns:
+                for step in turn.tool_calls:
+                    self._commands.drop(step)
+                    self._subagents.drop(step)
+
         waiting = self._stop()
-        self._stop_started(self._conversation.turns[index:])
+        stop_started(self._conversation.turns[index:])
         self._files.seen.clear()
         changes = self._conversation.collect_changes(index)
         skipped = []
@@ -1298,14 +1328,6 @@ class HarnessTab(QObject):
                 "These files changed since the agent changed them, so they were left alone:\n\n"
                 + "\n".join(f"- {ai.markdown.make_code_span(path)}" for path in skipped)
             )
-
-    # Stops the background commands and subagents these turns started, without telling the agent. What they wrote so
-    # far counts as the turns' changes, for a rewind to undo or keep.
-    def _stop_started(self, turns: list[SessionTurn]):
-        for turn in turns:
-            for step in turn.tool_calls:
-                self._commands.drop(step)
-                self._subagents.drop(step)
 
     def _drop_turns(self, count: int):
         if count < self._compactor.summary_cutoff:

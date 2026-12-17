@@ -228,6 +228,14 @@ def make_policy(
     scratch: Path | None = None,
     artifacts: Path | None = None,
 ) -> SandboxPolicy:
+
+    # The session bus and the keyring's socket, in the user's runtime folder.
+    def find_runtime_secrets() -> list[Path]:
+        if sys.platform == "win32":
+            return []
+        runtime = Path(os.environ.get("XDG_RUNTIME_DIR") or f"/run/user/{os.getuid()}")
+        return [runtime / "bus", runtime / "keyring"]
+
     home = Path.home()
     workspace = Path(workspace).resolve()
     added = [Path(folder).resolve() for folder in added]
@@ -380,33 +388,23 @@ def can_layer(workspace: Path, folder: Path) -> bool:
     return BACKEND.can_layer(workspace, folder)
 
 
-# The session bus and the keyring's socket, in the user's runtime folder.
-def find_runtime_secrets() -> list[Path]:
-    if sys.platform == "win32":
-        return []
-    runtime = Path(os.environ.get("XDG_RUNTIME_DIR") or f"/run/user/{os.getuid()}")
-    return [runtime / "bus", runtime / "keyring"]
-
-
-# The secret files in the workspace and the added folders, for a command's sandbox to hide. Skips links and the
-# SKIPPED folders.
-def find_secret_files(policy: SandboxPolicy) -> list[Path]:
-    found = []
-    for folder in [policy.workspace, *policy.added]:
-        for top, folders, files in os.walk(folder):
-            folders[:] = [name for name in folders if name not in SKIPPED]
-            for name in files:
-                path = Path(top, name)
-                if is_secret_file(path) and not path.is_symlink():
-                    found.append(path)
-    return found
-
-
 # Sandboxed or not, a command never sees its policy's hidden paths or the secret files in its folders.
 def build_command(policy: SandboxPolicy, program: list[str]) -> list[str]:
-    return BACKEND.build_command(
-        dataclasses.replace(policy, hidden=[*policy.hidden, *find_secret_files(policy)]), program
-    )
+
+    # The secret files in the workspace and the added folders, for a command's sandbox to hide. Skips links and the
+    # SKIPPED folders.
+    def find_secret_files() -> list[Path]:
+        found = []
+        for folder in [policy.workspace, *policy.added]:
+            for top, folders, files in os.walk(folder):
+                folders[:] = [name for name in folders if name not in SKIPPED]
+                for name in files:
+                    path = Path(top, name)
+                    if is_secret_file(path) and not path.is_symlink():
+                        found.append(path)
+        return found
+
+    return BACKEND.build_command(dataclasses.replace(policy, hidden=[*policy.hidden, *find_secret_files()]), program)
 
 
 # The arguments that confine zsh on another machine, for shell.ssh.SshHost.build_program.

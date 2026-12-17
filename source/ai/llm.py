@@ -11,13 +11,6 @@ import PySide6.QtCore
 import ai.backends.router
 
 
-def strip_fences(text: str) -> str:
-    lines = text.strip().splitlines()
-    if len(lines) >= 2 and lines[0].startswith("```") and lines[-1].strip() == "```":
-        return "\n".join(lines[1:-1]).strip()
-    return text.strip()
-
-
 # A title as the assistant gave it, without the quotes or full stop it may come with.
 def clean_title(answer: str) -> str:
     return " ".join(answer.split()).strip("\"'.").strip()[:60]

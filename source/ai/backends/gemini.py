@@ -59,18 +59,34 @@ def ask(request: ModelRequest, reply: ModelReply):
                 sent.append({"role": "model" if role == "assistant" else "user", "parts": build_content(message)})
         return sent
 
-    config = {"system_instruction": request.instructions}
-    if request.effort:
-        config["thinking_config"] = {"thinking_level": request.effort}
-    # Google's models can't search the web while they have function tools to call.
-    if request.tools:
-        declarations = [
-            {"name": tool["name"], "description": tool["description"], "parameters_json_schema": tool["parameters"]}
-            for tool in request.tools
-        ]
-        config["tools"] = [{"function_declarations": declarations}]
-    elif request.search_is_allowed:
-        config["tools"] = [{"google_search": {}}]
+    def build_config() -> dict:
+        config = {"system_instruction": request.instructions}
+        if request.effort:
+            config["thinking_config"] = {"thinking_level": request.effort}
+        # Google's models can't search the web while they have function tools to call.
+        if request.tools:
+            declarations = [
+                {"name": tool["name"], "description": tool["description"], "parameters_json_schema": tool["parameters"]}
+                for tool in request.tools
+            ]
+            config["tools"] = [{"function_declarations": declarations}]
+        elif request.search_is_allowed:
+            config["tools"] = [{"google_search": {}}]
+        return config
+
+    # Google searches before it writes, but reports the searches only while it writes or once it's done. So they show
+    # wherever the text has got to, and start no paragraph.
+    def take_grounding(grounding):
+        for query in (grounding.web_search_queries or []) if grounding else []:
+            if query not in queries:
+                queries.append(query)
+                request.searched(query, False)
+                request.searched(query, True)
+        for source in (grounding.grounding_chunks or []) if grounding else []:
+            if source.web and source.web.uri:
+                reply.sources.setdefault(source.web.uri, source.web.title or source.web.uri)
+
+    config = build_config()
     queries = []
     # The cited pages as {address: title}. The model gives them apart from its text.
     usage = None
@@ -89,17 +105,7 @@ def ask(request: ModelRequest, reply: ModelReply):
             candidate = chunk.candidates[0] if chunk.candidates else None
             if candidate is None:
                 continue
-            # Google searches before it writes, but reports the searches only while it writes or once it's done. So
-            # they show wherever the text has got to, and start no paragraph.
-            grounding = candidate.grounding_metadata
-            for query in (grounding.web_search_queries or []) if grounding else []:
-                if query not in queries:
-                    queries.append(query)
-                    request.searched(query, False)
-                    request.searched(query, True)
-            for source in (grounding.grounding_chunks or []) if grounding else []:
-                if source.web and source.web.uri:
-                    reply.sources.setdefault(source.web.uri, source.web.title or source.web.uri)
+            take_grounding(candidate.grounding_metadata)
             for part in (candidate.content.parts or []) if candidate.content else []:
                 parts.append(part)
                 if part.text and not part.thought:

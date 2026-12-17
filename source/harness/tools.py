@@ -391,7 +391,7 @@ def run_tool(files: WorkspaceFiles, name: str, arguments: dict) -> dict:
             raise ToolError(f"{key} must be a {kind.__name__}.")
         return value
 
-    if name == "read_file":
+    def read_file() -> dict:
         path = get("path", str)
         data = files.read_data(path)
         if data is None:
@@ -420,7 +420,8 @@ def run_tool(files: WorkspaceFiles, name: str, arguments: dict) -> dict:
         if last < len(lines) and picked:
             content += f"\n\n(Lines {offset} to {last} of {len(lines)}. Read on from line {last + 1}.)"
         return {"content": harness.workspace_files.format_for_display(content), "changed": None}
-    if name == "write_file":
+
+    def write_file() -> dict:
         path = get("path", str)
         text = get("content", str)
         before = files.read_text(path)
@@ -432,7 +433,8 @@ def run_tool(files: WorkspaceFiles, name: str, arguments: dict) -> dict:
             "diff": diff(before or "", text, path),
             "changed": (path, harness.workspace_files.encode_for_changes(before)),
         }
-    if name == "replace":
+
+    def replace_file() -> dict:
         path = get("path", str)
         source = get("source", str)
         data = files.read_data(source)
@@ -451,7 +453,8 @@ def run_tool(files: WorkspaceFiles, name: str, arguments: dict) -> dict:
             "content": f"{made} {path} from {source}.",
             "changed": (path, harness.workspace_files.encode_for_changes(before)),
         }
-    if name == "edit_file":
+
+    def edit_file() -> dict:
         path = get("path", str)
         old = get("old_text", str)
         new = get("new_text", str)
@@ -475,7 +478,8 @@ def run_tool(files: WorkspaceFiles, name: str, arguments: dict) -> dict:
             "diff": diff(before, after, path),
             "changed": (path, harness.workspace_files.encode_for_changes(before)),
         }
-    if name == "list_files":
+
+    def list_files() -> dict:
         pattern = get("pattern", str)
         found = []
         for path in files.walk(get("path", str, ".")):
@@ -487,7 +491,8 @@ def run_tool(files: WorkspaceFiles, name: str, arguments: dict) -> dict:
         if len(found) == FOUND:
             content += f"\n\n(Only the first {FOUND}.)"
         return {"content": content, "changed": None}
-    if name == "search_files":
+
+    def search_files() -> dict:
         try:
             expression = re.compile(get("pattern", str), re.IGNORECASE if get("ignore_case", bool, False) else 0)
         except re.error as error:
@@ -512,7 +517,18 @@ def run_tool(files: WorkspaceFiles, name: str, arguments: dict) -> dict:
         if len(found) == FOUND:
             content += f"\n\n(Only the first {FOUND}.)"
         return {"content": content, "changed": None}
-    raise ToolError(f"There's no tool named {name}.")
+
+    runners = {
+        "read_file": read_file,
+        "write_file": write_file,
+        "replace": replace_file,
+        "edit_file": edit_file,
+        "list_files": list_files,
+        "search_files": search_files,
+    }
+    if name not in runners:
+        raise ToolError(f"There's no tool named {name}.")
+    return runners[name]()
 
 
 # The diff of what a call would change in a file, to show while the call waits to be allowed. "" if it can't be worked

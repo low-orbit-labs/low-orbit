@@ -70,32 +70,31 @@ def ask(request: ModelRequest, reply: ModelReply):
                 sent.append({"role": role, "content": build_content(message)})
         return sent
 
-    arguments = {}
-    # Anthropic caches the conversation so far, so the next question reads it again for less.
-    if request.cache:
-        arguments["cache_control"] = {"type": "ephemeral"}
-    if request.effort:
-        arguments["output_config"] = {"effort": request.effort}
-    # A thinking block is bound to the instructions, tools and messages before it. Those can change between turns, like
-    # when AGENTS.md is edited, the mode is switched or web search is turned on, or since a session was saved. Blocks
-    # that no longer fit are dropped and the model thinks again, so the request doesn't fail.
-    if request.info and request.info["adaptive"]:
-        arguments["thinking"] = {"type": "adaptive", "block_binding": {"prefix_mismatch_behavior": "drop_block"}}
-        arguments["betas"] = [THINKING_BINDING]
-    offered = [
-        {"name": tool["name"], "description": tool["description"], "input_schema": tool["parameters"]}
-        for tool in request.tools
-    ]
-    if request.search_is_allowed:
-        offered.append({"type": "web_search_20250305", "name": "web_search", "max_uses": MAX_SEARCHES})
-    if offered:
-        arguments["tools"] = offered
-    # The answer so far, sent back so the model can go on after it pauses partway through its searches.
-    said = []
-    # The cited pages as {address: title}. The model gives them apart from its text.
-    sent = build_conversation()
-    while True:
-        turn = [*sent, {"role": "assistant", "content": said}] if said else sent
+    def build_arguments() -> dict:
+        arguments = {}
+        # Anthropic caches the conversation so far, so the next question reads it again for less.
+        if request.cache:
+            arguments["cache_control"] = {"type": "ephemeral"}
+        if request.effort:
+            arguments["output_config"] = {"effort": request.effort}
+        # A thinking block is bound to the instructions, tools and messages before it. Those can change between turns,
+        # like when AGENTS.md is edited, the mode is switched or web search is turned on, or since a session was saved.
+        # Blocks that no longer fit are dropped and the model thinks again, so the request doesn't fail.
+        if request.info and request.info["adaptive"]:
+            arguments["thinking"] = {"type": "adaptive", "block_binding": {"prefix_mismatch_behavior": "drop_block"}}
+            arguments["betas"] = [THINKING_BINDING]
+        offered = [
+            {"name": tool["name"], "description": tool["description"], "input_schema": tool["parameters"]}
+            for tool in request.tools
+        ]
+        if request.search_is_allowed:
+            offered.append({"type": "web_search_20250305", "name": "web_search", "max_uses": MAX_SEARCHES})
+        if offered:
+            arguments["tools"] = offered
+        return arguments
+
+    # Streams the answer to turn, and returns its final message, or None if the request was stopped.
+    def stream_answer(turn: list):
         with request.client.beta.messages.stream(
             model=request.model,
             max_tokens=(request.info or {}).get("output") or MAX_TOKENS,
@@ -114,7 +113,18 @@ def ask(request: ModelRequest, reply: ModelReply):
                     request.searched("", True)
                 elif event.type == "text":
                     reply.take(event.text)
-            response = stream.get_final_message()
+            return stream.get_final_message()
+
+    arguments = build_arguments()
+    # The answer so far, sent back so the model can go on after it pauses partway through its searches.
+    said = []
+    # The cited pages as {address: title}. The model gives them apart from its text.
+    sent = build_conversation()
+    while True:
+        turn = [*sent, {"role": "assistant", "content": said}] if said else sent
+        response = stream_answer(turn)
+        if response is None:
+            return
         used = response.usage
         request.spend(
             used.input_tokens

@@ -86,6 +86,8 @@ class CommandCompleter(QObject):
         if self._taken is not None and self._typed == self._text and self._cursor == len(self._text):
             self.replace.emit(*self._taken)
         else:
+            # The typing pause's request would be newer, and so take the place of Tab's while it waits for the shell.
+            self._pause.stop()
             self._ask("tab", self._text[: self._cursor], self._text[self._cursor :])
 
     @PySide6.QtCore.Slot(int)

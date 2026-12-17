@@ -79,9 +79,77 @@ class HarnessStatus(QObject):
     # The status bar calls this every second, which keeps the times in the lists of what's running current.
     @PySide6.QtCore.Slot()
     def refresh(self):
+
+        # Asks git for the status of the session's files. The options keep git from reading a repository the agent could
+        # have made, and from running a program that a repository's settings name.
+        def ask_git():
+
+            def take(output: str | None):
+                counts = dict.fromkeys(("=", "!", "+", "?"), 0)
+                files = {"Conflicts": [], "Staged": [], "Changes": [], "Untracked": []}
+                records = iter((output or "").split("\0"))
+                for record in records:
+                    kind, _, rest = record.partition(" ")
+                    if kind in ("1", "2"):
+                        path = rest.split(" ", 7 if kind == "1" else 8)[-1]
+                        counts["+"] += rest[0] != "."
+                        counts["!"] += rest[1] != "."
+                        if rest[0] != ".":
+                            files["Staged"].append((rest[0], path))
+                        if rest[1] != ".":
+                            files["Changes"].append((rest[1], path))
+                        # A renamed or copied file's old path follows as its own record.
+                        if kind == "2":
+                            next(records, None)
+                    elif kind == "u":
+                        counts["="] += 1
+                        files["Conflicts"].append(("!", rest.split(" ", 9)[-1]))
+                    elif kind == "?":
+                        counts["?"] += 1
+                        files["Untracked"].append(("U", rest))
+                text = " ".join(f"{mark}{count}" for mark, count in counts.items() if count)
+                if files != self._git_files:
+                    self._git_files = files
+                    self.changes_changed.emit()
+                if text != self._git:
+                    self._git = text
+                    self._show_left()
+
+            if self._git_running:
+                return
+            paths = self._session.changed_files
+            if not paths:
+                take(None)
+                return
+            process = QProcess(self)
+            process.setWorkingDirectory(str(self._session.workspace))
+
+            # Neither does anything once the tab has closed, which deletes the process with the status bar.
+            def on_process_finished(code: int, status: QProcess.ExitStatus):
+                if not shiboken6.isValid(process) or not shiboken6.isValid(self):
+                    return
+                self._git_running = False
+                output = process.readAllStandardOutput().data().decode(errors="replace")
+                process.deleteLater()
+                take(output if status == QProcess.ExitStatus.NormalExit and code == 0 else None)
+
+            def on_process_failed(error: QProcess.ProcessError):
+                valid = shiboken6.isValid(process) and shiboken6.isValid(self)
+                if valid and error == QProcess.ProcessError.FailedToStart:
+                    self._git_running = False
+                    process.deleteLater()
+                    take(None)
+
+            process.finished.connect(on_process_finished)
+            process.errorOccurred.connect(on_process_failed)
+            self._git_running = True
+            safe = ["-c", "safe.bareRepository=explicit", "-c", "core.fsmonitor=false", "--no-optional-locks"]
+            safe.append("--literal-pathspecs")
+            process.start("git", [*safe, "status", "--porcelain=v2", "-z", "--untracked-files=all", "--", *paths])
+
         if self._commands.running or self._subagents.working:
             self.running_changed.emit()
-        self._ask_git()
+        ask_git()
 
     # The files the session changed, grouped as git status groups them, for the git segment's list. Picking one puts it
     # in the input as an @ include. git gives paths from the repository's root, which may be above the workspace.
@@ -114,8 +182,8 @@ class HarnessStatus(QObject):
             text = self._commands.problem
         elif self._commands.unsandboxed:
             text = (
-                "The sandbox is off in this tab: commands run as you, though they still can't read secrets, and in Auto "
-                "mode the checker is very suspicious of them. /sandbox turns it on."
+                "The sandbox is off in this tab: commands run as you, though they still can't read secrets, and in "
+                "Auto mode the checker is very suspicious of them. /sandbox turns it on."
             )
         else:
             text = "Commands run in a sandbox."
@@ -258,70 +326,3 @@ class HarnessStatus(QObject):
         self._left.show(segments)
         self.left_changed.emit()
         self.running_changed.emit()
-
-    # Asks git for the status of the session's files. The options keep git from reading a repository the agent could
-    # have made, and from running a program that a repository's settings name.
-    def _ask_git(self):
-
-        def take(output: str | None):
-            counts = dict.fromkeys(("=", "!", "+", "?"), 0)
-            files = {"Conflicts": [], "Staged": [], "Changes": [], "Untracked": []}
-            records = iter((output or "").split("\0"))
-            for record in records:
-                kind, _, rest = record.partition(" ")
-                if kind in ("1", "2"):
-                    path = rest.split(" ", 7 if kind == "1" else 8)[-1]
-                    counts["+"] += rest[0] != "."
-                    counts["!"] += rest[1] != "."
-                    if rest[0] != ".":
-                        files["Staged"].append((rest[0], path))
-                    if rest[1] != ".":
-                        files["Changes"].append((rest[1], path))
-                    # A renamed or copied file's old path follows as its own record.
-                    if kind == "2":
-                        next(records, None)
-                elif kind == "u":
-                    counts["="] += 1
-                    files["Conflicts"].append(("!", rest.split(" ", 9)[-1]))
-                elif kind == "?":
-                    counts["?"] += 1
-                    files["Untracked"].append(("U", rest))
-            text = " ".join(f"{mark}{count}" for mark, count in counts.items() if count)
-            if files != self._git_files:
-                self._git_files = files
-                self.changes_changed.emit()
-            if text != self._git:
-                self._git = text
-                self._show_left()
-
-        if self._git_running:
-            return
-        paths = self._session.changed_files
-        if not paths:
-            take(None)
-            return
-        process = QProcess(self)
-        process.setWorkingDirectory(str(self._session.workspace))
-
-        # Neither does anything once the tab has closed, which deletes the process with the status bar.
-        def on_process_finished(code: int, status: QProcess.ExitStatus):
-            if not shiboken6.isValid(process) or not shiboken6.isValid(self):
-                return
-            self._git_running = False
-            output = process.readAllStandardOutput().data().decode(errors="replace")
-            process.deleteLater()
-            take(output if status == QProcess.ExitStatus.NormalExit and code == 0 else None)
-
-        def on_process_failed(error: QProcess.ProcessError):
-            valid = shiboken6.isValid(process) and shiboken6.isValid(self)
-            if valid and error == QProcess.ProcessError.FailedToStart:
-                self._git_running = False
-                process.deleteLater()
-                take(None)
-
-        process.finished.connect(on_process_finished)
-        process.errorOccurred.connect(on_process_failed)
-        self._git_running = True
-        safe = ["-c", "safe.bareRepository=explicit", "-c", "core.fsmonitor=false", "--no-optional-locks"]
-        safe.append("--literal-pathspecs")
-        process.start("git", [*safe, "status", "--porcelain=v2", "-z", "--untracked-files=all", "--", *paths])

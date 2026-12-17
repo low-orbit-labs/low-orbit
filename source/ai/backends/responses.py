@@ -60,27 +60,56 @@ def ask(request: ModelRequest, reply: ModelReply):
                 sent.append({"role": role, "content": build_content(message)})
         return sent
 
-    arguments = {}
-    if request.effort:
-        arguments["reasoning"] = {"effort": request.effort}
-    offered = [
-        {
-            "type": "function",
-            "name": tool["name"],
-            "description": tool["description"],
-            "parameters": tool["parameters"],
-            "strict": False,
-        }
-        for tool in request.tools
-    ]
-    if request.search_is_allowed:
-        offered.append({"type": "web_search"})
-    if offered:
-        arguments["tools"] = offered
-    # A model resumes its thinking after tool calls only if the thinking is sent back. The answer isn't stored, so the
-    # thinking has to come encrypted. xAI's models don't give theirs.
-    if request.tools and request.provider == "openai":
-        arguments["include"] = ["reasoning.encrypted_content"]
+    def build_arguments() -> dict:
+        arguments = {}
+        if request.effort:
+            arguments["reasoning"] = {"effort": request.effort}
+        offered = [
+            {
+                "type": "function",
+                "name": tool["name"],
+                "description": tool["description"],
+                "parameters": tool["parameters"],
+                "strict": False,
+            }
+            for tool in request.tools
+        ]
+        if request.search_is_allowed:
+            offered.append({"type": "web_search"})
+        if offered:
+            arguments["tools"] = offered
+        # A model resumes its thinking after tool calls only if the thinking is sent back. The answer isn't stored, so
+        # the thinking has to come encrypted. xAI's models don't give theirs.
+        if request.tools and request.provider == "openai":
+            arguments["include"] = ["reasoning.encrypted_content"]
+        return arguments
+
+    # Records the finished answer: the tokens it used, whether it was cut short, and its calls.
+    def record_response(event):
+        if event.response.usage:
+            request.spend(event.response.usage.total_tokens)
+        details = event.response.incomplete_details
+        if details and details.reason == "max_output_tokens":
+            reply.truncated = True
+        output = [
+            item
+            for item in event.response.output
+            if item.type in ("message", "function_call") or (item.type == "reasoning" and item.encrypted_content)
+        ]
+        items = [item.to_dict(mode="json") for item in output]
+        reply.native = {"provider": request.provider, "model": request.model, "items": items}
+        if event.type == "response.completed":
+            reply.calls.extend(
+                {
+                    "id": item.call_id,
+                    "name": item.name,
+                    "arguments": ai.backends.exchange.parse_arguments(item.arguments),
+                }
+                for item in output
+                if item.type == "function_call"
+            )
+
+    arguments = build_arguments()
     stream = request.client.responses.create(
         model=request.model,
         input=[{"role": "system", "content": request.instructions}, *build_conversation()],
@@ -109,29 +138,7 @@ def ask(request: ModelRequest, reply: ModelReply):
                 problem = event.response.error.message if event.response.error else "the answer failed"
                 raise AIError(f"{request.source} returned an error: {ai.markdown.escape(problem)}")
             elif event.type in ("response.completed", "response.incomplete"):
-                if event.response.usage:
-                    request.spend(event.response.usage.total_tokens)
-                details = event.response.incomplete_details
-                if details and details.reason == "max_output_tokens":
-                    reply.truncated = True
-                output = [
-                    item
-                    for item in event.response.output
-                    if item.type in ("message", "function_call")
-                    or (item.type == "reasoning" and item.encrypted_content)
-                ]
-                items = [item.to_dict(mode="json") for item in output]
-                reply.native = {"provider": request.provider, "model": request.model, "items": items}
-                if event.type == "response.completed":
-                    reply.calls.extend(
-                        {
-                            "id": item.call_id,
-                            "name": item.name,
-                            "arguments": ai.backends.exchange.parse_arguments(item.arguments),
-                        }
-                        for item in output
-                        if item.type == "function_call"
-                    )
+                record_response(event)
 
 
 # OpenAI's and xAI's APIs don't say which models take an effort, so "default" sends none.

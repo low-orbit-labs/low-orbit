@@ -45,10 +45,40 @@ class Voice(QObject):
 
     @PySide6.QtCore.Slot(QObject)
     def toggle(self, owner: QObject):
+
+        def listen():
+            self._owner = owner
+            self._send = False
+            self._problem = ""
+            self._count += 1
+            # Once its tab is closed, nothing is put in it.
+            owner.destroyed.connect(lambda: self._owner is owner and self._forget_owner())
+            device = QMediaDevices.defaultAudioInput()
+            if device.isNull():
+                self._fail("No microphone was found.")
+                return
+            heard = QAudioFormat()
+            heard.setSampleRate(ai.input_speech.RATE)
+            heard.setChannelCount(1)
+            heard.setSampleFormat(QAudioFormat.SampleFormat.Int16)
+            if not device.isFormatSupported(heard):
+                heard = device.preferredFormat()
+            self._data = bytearray()
+            self._source = QAudioSource(device, heard, self)
+            self._device = self._source.start()
+            if self._device is None:
+                self._close_source()
+                self._fail("The microphone couldn't be used.")
+                return
+            self._device.readyRead.connect(self._read_audio)
+            self._state = "listening"
+            self.changed.emit()
+            self._speech.prepare()
+
         if self._state == "listening":
             self._stop()
         elif self._state == "":
-            self._listen(owner)
+            listen()
 
     # Enter, while it listens or hears, sends the input once what was said is in it.
     @PySide6.QtCore.Slot()
@@ -70,35 +100,6 @@ class Voice(QObject):
         self._owner = None
         self._problem = ""
         self.changed.emit()
-
-    def _listen(self, owner: QObject):
-        self._owner = owner
-        self._send = False
-        self._problem = ""
-        self._count += 1
-        # Once its tab is closed, nothing is put in it.
-        owner.destroyed.connect(lambda: self._owner is owner and self._forget_owner())
-        device = QMediaDevices.defaultAudioInput()
-        if device.isNull():
-            self._fail("No microphone was found.")
-            return
-        heard = QAudioFormat()
-        heard.setSampleRate(ai.input_speech.RATE)
-        heard.setChannelCount(1)
-        heard.setSampleFormat(QAudioFormat.SampleFormat.Int16)
-        if not device.isFormatSupported(heard):
-            heard = device.preferredFormat()
-        self._data = bytearray()
-        self._source = QAudioSource(device, heard, self)
-        self._device = self._source.start()
-        if self._device is None:
-            self._close_source()
-            self._fail("The microphone couldn't be used.")
-            return
-        self._device.readyRead.connect(self._read_audio)
-        self._state = "listening"
-        self.changed.emit()
-        self._speech.prepare()
 
     def _read_audio(self):
         if self._device is not None:

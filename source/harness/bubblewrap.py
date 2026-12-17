@@ -63,9 +63,73 @@ def can_layer(workspace: Path, folder: Path) -> bool:
 
 # The command line that runs program, a list of its arguments, under the policy.
 def build_command(policy, program: list[str]) -> list[str]:
+
+    # The arguments that confine a command to the policy. The sandbox starts empty and each mount covers what came
+    # before, so hiding the secrets and making the protected files read-only come last.
+    def build_confined() -> list[str]:
+        arguments = ["--unshare-ipc", "--unshare-uts"]
+        if not policy.network:
+            arguments.append("--unshare-net")
+        system = list(map(Path, policy.system))
+        # System folders inside the home folder, like the app's when it runs from there, are mounted after the empty
+        # home.
+        for folder in [folder for folder in system if not folder.is_relative_to(policy.home)]:
+            if folder.is_symlink():
+                arguments += ["--symlink", os.readlink(folder), str(folder)]
+            elif folder.exists():
+                arguments += ["--ro-bind", str(folder), str(folder)]
+        arguments += ["--proc", "/proc", "--dev", "/dev", "--tmpfs", "/tmp", "--tmpfs", "/var/tmp"]
+        arguments += ["--tmpfs", str(policy.home)]
+        for folder in [folder for folder in system if folder.is_relative_to(policy.home) and folder.exists()]:
+            arguments += ["--ro-bind", str(folder), str(folder)]
+        for folder in policy.read:
+            if folder.exists():
+                arguments += ["--ro-bind", str(folder), str(folder)]
+        for folder in policy.write:
+            if folder.exists():
+                arguments += ["--bind", str(folder), str(folder)]
+        for inside, outside in policy.replaced.items():
+            outside.mkdir(parents=True, exist_ok=True)
+            arguments += ["--bind", str(outside), str(inside)]
+        for folder in (policy.scratch, policy.artifacts):
+            if folder is not None:
+                arguments += ["--bind", str(folder), str(folder)]
+        bind = "--ro-bind" if policy.read_only else "--bind"
+        if policy.layer is not None:
+            upper, work = policy.layer
+            arguments += [
+                "--overlay-src",
+                str(policy.workspace),
+                "--overlay",
+                str(upper),
+                str(work),
+                str(policy.workspace),
+            ]
+        else:
+            arguments += [bind, str(policy.workspace), str(policy.workspace)]
+        # Each added folder is mounted like the workspace, with its layer over it if it has one.
+        for folder in policy.added:
+            if folder in policy.added_layers:
+                upper, work = policy.added_layers[folder]
+                arguments += ["--overlay-src", str(folder), "--overlay", str(upper), str(work), str(folder)]
+            else:
+                arguments += [bind, str(folder), str(folder)]
+        seen = [policy.workspace, *policy.added, *policy.read, *policy.write]
+        for path in policy.hidden:
+            if not any(path.is_relative_to(folder) for folder in seen) or not (path.exists() or path.is_symlink()):
+                continue
+            if path.is_dir() and not path.is_symlink():
+                arguments += ["--tmpfs", str(path)]
+            else:
+                arguments += ["--ro-bind", "/dev/null", str(path)]
+        for path in policy.protected:
+            if path.exists() and not path.is_symlink():
+                arguments += ["--ro-bind", str(path), str(path)]
+        return arguments
+
     arguments = ["bwrap", "--die-with-parent", "--unshare-pid"]
     if policy.confined:
-        arguments += build_confined(policy)
+        arguments += build_confined()
     else:
         # The command sees everything except secrets. Writes to the workspace and the added folders go to their layers,
         # but git's files are written directly, so a layer never holds them.
@@ -91,64 +155,8 @@ def build_command(policy, program: list[str]) -> list[str]:
     return [*arguments, *program]
 
 
-# The arguments that confine a command to the policy. The sandbox starts empty and each mount covers what came before,
-# so hiding the secrets and making the protected files read-only come last.
-def build_confined(policy) -> list[str]:
-    arguments = ["--unshare-ipc", "--unshare-uts"]
-    if not policy.network:
-        arguments.append("--unshare-net")
-    system = list(map(Path, policy.system))
-    # System folders inside the home folder, like the app's when it runs from there, are mounted after the empty home.
-    for folder in [folder for folder in system if not folder.is_relative_to(policy.home)]:
-        if folder.is_symlink():
-            arguments += ["--symlink", os.readlink(folder), str(folder)]
-        elif folder.exists():
-            arguments += ["--ro-bind", str(folder), str(folder)]
-    arguments += ["--proc", "/proc", "--dev", "/dev", "--tmpfs", "/tmp", "--tmpfs", "/var/tmp"]
-    arguments += ["--tmpfs", str(policy.home)]
-    for folder in [folder for folder in system if folder.is_relative_to(policy.home) and folder.exists()]:
-        arguments += ["--ro-bind", str(folder), str(folder)]
-    for folder in policy.read:
-        if folder.exists():
-            arguments += ["--ro-bind", str(folder), str(folder)]
-    for folder in policy.write:
-        if folder.exists():
-            arguments += ["--bind", str(folder), str(folder)]
-    for inside, outside in policy.replaced.items():
-        outside.mkdir(parents=True, exist_ok=True)
-        arguments += ["--bind", str(outside), str(inside)]
-    for folder in (policy.scratch, policy.artifacts):
-        if folder is not None:
-            arguments += ["--bind", str(folder), str(folder)]
-    bind = "--ro-bind" if policy.read_only else "--bind"
-    if policy.layer is not None:
-        upper, work = policy.layer
-        arguments += ["--overlay-src", str(policy.workspace), "--overlay", str(upper), str(work), str(policy.workspace)]
-    else:
-        arguments += [bind, str(policy.workspace), str(policy.workspace)]
-    # Each added folder is mounted like the workspace, with its layer over it if it has one.
-    for folder in policy.added:
-        if folder in policy.added_layers:
-            upper, work = policy.added_layers[folder]
-            arguments += ["--overlay-src", str(folder), "--overlay", str(upper), str(work), str(folder)]
-        else:
-            arguments += [bind, str(folder), str(folder)]
-    seen = [policy.workspace, *policy.added, *policy.read, *policy.write]
-    for path in policy.hidden:
-        if not any(path.is_relative_to(folder) for folder in seen) or not (path.exists() or path.is_symlink()):
-            continue
-        if path.is_dir() and not path.is_symlink():
-            arguments += ["--tmpfs", str(path)]
-        else:
-            arguments += ["--ro-bind", "/dev/null", str(path)]
-    for path in policy.protected:
-        if path.exists() and not path.is_symlink():
-            arguments += ["--ro-bind", str(path), str(path)]
-    return arguments
-
-
-# Like build_confined, but for another machine, so no file is checked here: bubblewrap skips a mount whose folder is
-# missing there. Its home folder stays empty.
+# Like the confined arguments build_command makes, but for another machine, so no file is checked here: bubblewrap
+# skips a mount whose folder is missing there. Its home folder stays empty.
 def build_remote(policy) -> list[str]:
     arguments = ["--die-with-parent", "--unshare-pid", "--unshare-ipc", "--unshare-uts"]
     if not policy.network:

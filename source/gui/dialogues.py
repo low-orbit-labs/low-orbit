@@ -198,19 +198,6 @@ def read_text(file: Path) -> str | None:
         return None
 
 
-# Gives a file this text, or removes it for None. Returns whether that changed the file.
-def update_file(file: Path, text: str | None) -> bool:
-    if read_text(file) == text:
-        return False
-    if text is None:
-        file.unlink()
-    else:
-        written = file.with_name(file.name + ".new")
-        written.write_text(text, encoding="utf-8")
-        written.replace(file)
-    return True
-
-
 # Whether a dialogue is pinned, as its settings.toml has it. One that isn't there or isn't TOML doesn't pin it. Its tab
 # reads and writes the pin as one of its own settings, and a list's pin button writes it there too.
 def is_pinned(path: Path) -> bool:
@@ -365,6 +352,19 @@ class SavedDialogues[Turn: DialogueTurn](QObject):
 
     # Writes those of the dialogue's files that changed. The turns its summary covers are marked compacted.
     def __write(self, path: Path, dialogue: Dialogue[Turn]):
+
+        # Gives a file this text, or removes it for None. Returns whether that changed the file.
+        def update_file(file: Path, text: str | None) -> bool:
+            if read_text(file) == text:
+                return False
+            if text is None:
+                file.unlink()
+            else:
+                written = file.with_name(file.name + ".new")
+                written.write_text(text, encoding="utf-8")
+                written.replace(file)
+            return True
+
         path.parent.mkdir(parents=True, exist_ok=True)
         update_file(path.parent / NAME, dialogue.name)
         update_file(path.parent / COMPACTION_SUMMARY, dialogue.compaction_summary)

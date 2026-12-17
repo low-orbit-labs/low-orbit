@@ -430,6 +430,46 @@ class ChatTab(QObject):
 
     # Runs a chat meta-command, which acts at the chat's end like its last reply's buttons. Returns whether it could.
     def run_command(self, name: str, argument: str) -> bool:
+
+        def compact_chat():
+            if self.busy:
+                raise MetaCommandError("The meta-command `/compact` can't run while the chat is busy.")
+            if len(self._turns) <= self._compactor.summary_cutoff:
+                raise MetaCommandError("The meta-command `/compact` has nothing new to compact.")
+            # The /compact's block shows as the divider while the chat is being compacted.
+            row = self._blocks.rowCount()
+            self._append_block("", "", -1)
+            self._compact(row)
+
+        # Opens the chat with exactly this name, or else the only chat that has every word. If several have them, opens
+        # the list searched for the words.
+        def resume_chat():
+            rows = [row for row in self._chats.find_dialogues(argument) if row.get("target")]
+            named = [row for row in rows if row["text"].casefold() == argument.casefold()]
+            if named or len(rows) == 1:
+                self.open.emit(QUrl((named or rows)[0]["target"]))
+            elif rows:
+                self.popup.emit("chats", argument)
+            else:
+                raise MetaCommandInputError(
+                    f"The meta-command `/resume` found no chat matching {ai.markdown.make_code_span(argument)}."
+                )
+
+        def read_last_reply():
+            replies = [index for index, turn in enumerate(self._turns) if turn.reply and not turn.error]
+            if not replies:
+                raise MetaCommandError("The meta-command `/read` has no reply to read yet.")
+            if error := self._read_aloud(replies[-1]):
+                raise MetaCommandError(f"The meta-command `/read` failed. {error}")
+
+        def toggle_voice():
+            self._voice = not self._voice
+            self.voice_changed.emit()
+            if not self._voice and self._speaker.is_reading(self):
+                self._speaker.stop()
+            elif self._voice and self._replying is not None and not self._speaker.start(self, self._replying):
+                self._feed_speaker()
+
         last = len(self._turns) - 1
         if name in ("retry", "rewind", "fork") and not self._turns:
             raise MetaCommandError(f"The meta-command `/{name}` has nothing to {name} yet.")
@@ -444,14 +484,7 @@ class ChatTab(QObject):
             if (error := self._fork(last if self._replying is None else self._replying - 1)) is not None:
                 raise MetaCommandError(f"The meta-command `/fork` failed. {error}")
         elif name == "compact":
-            if self.busy:
-                raise MetaCommandError("The meta-command `/compact` can't run while the chat is busy.")
-            if len(self._turns) <= self._compactor.summary_cutoff:
-                raise MetaCommandError("The meta-command `/compact` has nothing new to compact.")
-            # The /compact's block shows as the divider while the chat is being compacted.
-            row = self._blocks.rowCount()
-            self._append_block("", "", -1)
-            self._compact(row)
+            compact_chat()
         elif name == "search":
             self._settings.set("ai.search", not self.search_is_allowed)
             self.search_is_allowed_changed.emit()
@@ -469,19 +502,8 @@ class ChatTab(QObject):
         elif name == "pin":
             self._settings.set("pinned", None if self.pinned else True)
             self._chats.changed.emit()
-        # Opens the chat with exactly this name, or else the only chat that has every word. If several have them, opens
-        # the list searched for the words.
         elif name == "resume" and argument:
-            rows = [row for row in self._chats.find_dialogues(argument) if row.get("target")]
-            named = [row for row in rows if row["text"].casefold() == argument.casefold()]
-            if named or len(rows) == 1:
-                self.open.emit(QUrl((named or rows)[0]["target"]))
-            elif rows:
-                self.popup.emit("chats", argument)
-            else:
-                raise MetaCommandInputError(
-                    f"The meta-command `/resume` found no chat matching {ai.markdown.make_code_span(argument)}."
-                )
+            resume_chat()
         elif name == "resume":
             self.popup.emit("chats", "")
         elif name == "attach" and argument:
@@ -492,22 +514,13 @@ class ChatTab(QObject):
         elif name == "read" and self._speaker.is_reading(self):
             self._speaker.stop()
         elif name == "read":
-            replies = [index for index, turn in enumerate(self._turns) if turn.reply and not turn.error]
-            if not replies:
-                raise MetaCommandError("The meta-command `/read` has no reply to read yet.")
-            if error := self._read_aloud(replies[-1]):
-                raise MetaCommandError(f"The meta-command `/read` failed. {error}")
+            read_last_reply()
         # Turning voice on while a reply is coming reads that reply from its start. It can't be turned on while the
         # picked voice can't be used, like without its provider's key.
         elif name == "voice" and not self._voice and (problem := self._speaker.find_voice_problem()):
             raise MetaCommandError(f"The meta-command `/voice` failed. {problem}")
         elif name == "voice":
-            self._voice = not self._voice
-            self.voice_changed.emit()
-            if not self._voice and self._speaker.is_reading(self):
-                self._speaker.stop()
-            elif self._voice and self._replying is not None and not self._speaker.start(self, self._replying):
-                self._feed_speaker()
+            toggle_voice()
         return True
 
     # Shows what went wrong, like a dropped file that can't be attached. Meta-commands don't use it: they print nothing.

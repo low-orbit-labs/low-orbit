@@ -94,6 +94,40 @@ class _Scanner:
                     return index == len(option) - 1
             return False
 
+        # Styles the word at i for its place in the command, and returns where it ends.
+        def style_word(i: int) -> int:
+            nonlocal command, first, options, skip
+            start = i
+            i, plain = self.scan_word(i, closer)
+            i = max(i, start + 1)
+            word = text[start:i]
+            if skip or not command:
+                keyword = (first in ("case", "for", "foreach", "select") and word == "in") or (
+                    first == "[[" and word == "]]"
+                )
+                if keyword and not skip:
+                    self.add(start, i, "reserved-word")
+                elif plain and self.is_path(word):
+                    self.add(start, i, "path")
+                skip = False
+            elif options is not None and word.startswith("-"):
+                skip = has_argument(word, precommands[options])
+            elif assignment.match(word):
+                pass
+            elif word in reserved:
+                self.add(start, i, "reserved-word")
+                command, first, options = word in leads, word, None
+            elif word in precommands:
+                self.add(start, i, "precommand")
+                options = word
+            else:
+                # A word that isn't plain is quoted or expanded, like "$EDITOR". command_style may give it no style.
+                style = self.command_style(word, plain)
+                if style:
+                    self.add(start, i, style)
+                command, first, options = False, word, None
+            return i
+
         reserved = {
             "!", "{", "}", "[[", "case", "coproc", "do", "done", "elif", "else", "esac", "fi", "for", "foreach",
             "function", "if", "repeat", "select", "then", "time", "until", "while",
@@ -143,35 +177,7 @@ class _Scanner:
                 i = match.end()
                 command, first, options, skip = True, None, None, False
             else:
-                start = i
-                i, plain = self.scan_word(i, closer)
-                i = max(i, start + 1)
-                word = text[start:i]
-                if skip or not command:
-                    keyword = (first in ("case", "for", "foreach", "select") and word == "in") or (
-                        first == "[[" and word == "]]"
-                    )
-                    if keyword and not skip:
-                        self.add(start, i, "reserved-word")
-                    elif plain and self.is_path(word):
-                        self.add(start, i, "path")
-                    skip = False
-                elif options is not None and word.startswith("-"):
-                    skip = has_argument(word, precommands[options])
-                elif assignment.match(word):
-                    pass
-                elif word in reserved:
-                    self.add(start, i, "reserved-word")
-                    command, first, options = word in leads, word, None
-                elif word in precommands:
-                    self.add(start, i, "precommand")
-                    options = word
-                else:
-                    # A word that isn't plain is quoted or expanded, like "$EDITOR". command_style may give it no style.
-                    style = self.command_style(word, plain)
-                    if style:
-                        self.add(start, i, style)
-                    command, first, options = False, word, None
+                i = style_word(i)
         return i
 
     def scan_word(self, i: int, closer: str | None) -> tuple[int, bool]:
