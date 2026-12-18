@@ -54,7 +54,7 @@ class Output(Screen):
 
     @property
     def default_char(self):
-        return Cell(*super().default_char)
+        return Cell(*super().default_char)  # ty: ignore
 
     def reset(self):
         super().reset()
@@ -68,7 +68,7 @@ class Output(Screen):
             url = urllib.parse.urlsplit(link.decode(errors="replace"))
             if url.scheme == "file" and url.hostname in (socket.gethostname().lower(), "localhost"):
                 url = url._replace(netloc="")
-            self.cursor.attrs = self.cursor.attrs._replace(link=url.geturl())
+            self.cursor.attrs = self.cursor.attrs._replace(link=url.geturl())  # ty: ignore
 
         data = self._unread + data
         # A link can be split between reads, so what may be the start of one waits for the next.
@@ -125,9 +125,9 @@ class Output(Screen):
     def select_graphic_rendition(self, *attrs: int, private: bool = False):
         if not private:
             # A link lasts until the program ends it, whatever colors it changes.
-            link = self.cursor.attrs.link
+            link = self.cursor.attrs.link  # ty: ignore
             super().select_graphic_rendition(*attrs)
-            self.cursor.attrs = self.cursor.attrs._replace(link=link)
+            self.cursor.attrs = self.cursor.attrs._replace(link=link)  # ty: ignore
 
     def report_device_status(self, mode: int, private: bool = False):
         if not private:

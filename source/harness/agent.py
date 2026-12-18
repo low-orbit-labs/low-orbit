@@ -21,7 +21,7 @@ class Agent(QObject):
     turn_failed = PySide6.QtCore.Signal(str)
     searched = PySide6.QtCore.Signal(str, bool)
     truncated = PySide6.QtCore.Signal()
-    spent = PySide6.QtCore.Signal(int)
+    tokens_used = PySide6.QtCore.Signal(int)
 
     # Tools are those it may call, as answer in ai.backends.router takes them.
     def __init__(
@@ -42,7 +42,7 @@ class Agent(QObject):
         self._llm.answering_failed.connect(self.turn_failed)
         self._llm.searched.connect(self.searched)
         self._llm.truncated.connect(self.truncated)
-        self._llm.spent.connect(self.spent)
+        self._llm.tokens_used.connect(self.tokens_used)
 
     def _on_llm_replied(self, reply: ModelReply):
         message = {"role": "assistant", "content": reply.content, "calls": reply.calls, "native": reply.native}

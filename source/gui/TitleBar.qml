@@ -5,18 +5,12 @@ import QtQuick.Controls
 import QtQuick.Layouts
 import QtQuick.VectorImage
 
-// The window draws its own frame, so this is its title bar: the logo, what the current tab works in, the search button,
-// the gear menu and the window's buttons.
 Rectangle {
     id: titleBar
-    required property url logo
-    // The logo for a light theme: black where the other is white.
+    required property url darkLogo
     required property url lightLogo
-    // Whether the current tab has text to find, which pages, like Settings, don't.
-    property bool findable: false
-    // What the current tab works in, like the harness's folder, shown in the middle; empty for nothing.
-    property string location: ""
-    // The window's buttons, which the find bar drops from.
+    property bool findIconIsVisible: false
+    property string workspaceName: ""
     readonly property alias windowButtons: buttons
     signal openPage(string kind)
     signal find()
@@ -35,7 +29,7 @@ Rectangle {
         id: windowButton
         implicitWidth: implicitHeight
         focusPolicy: Qt.NoFocus
-        palette.buttonText: !enabled ? Theme.border : hovered ? Theme.text : Theme.muted
+        palette.buttonText: hovered ? Theme.text : Theme.muted
 
         background: Rectangle {
             color: windowButton.hovered ? Theme.surface : "transparent"
@@ -59,17 +53,17 @@ Rectangle {
         anchors.verticalCenter: parent.verticalCenter
         height: parent.height * 0.75
         width: height * implicitWidth / implicitHeight
-        source: Theme.light ? titleBar.lightLogo : titleBar.logo
+        source: Theme.light ? titleBar.lightLogo : titleBar.darkLogo
         fillMode: VectorImage.PreserveAspectFit
         preferredRendererType: VectorImage.CurveRenderer
     }
 
-    // Kept clear of the buttons' width on both sides, so it stays centered.
+    // Workspace (in middle of bar)
     Label {
         anchors.centerIn: parent
         width: Math.min(implicitWidth, parent.width - 2 * (buttons.width + 16))
-        visible: titleBar.location !== ""
-        text: titleBar.location
+        visible: titleBar.workspaceName !== ""
+        text: titleBar.workspaceName
         color: Theme.muted
         elide: Text.ElideRight
         horizontalAlignment: Text.AlignHCenter
@@ -82,14 +76,14 @@ Rectangle {
         anchors.verticalCenter: parent.verticalCenter
         spacing: 0
 
-        // Codicons' search.
+        // Find
         WindowButton {
             text: "\uea6d"
-            enabled: titleBar.findable
+            visible: titleBar.findIconIsVisible
             onClicked: titleBar.find()
         }
 
-        // Codicons' settings-gear.
+        // Settings and keybindings
         WindowButton {
             id: gear
             Layout.rightMargin: 8
@@ -131,7 +125,6 @@ Rectangle {
             }
         }
 
-        // Nerd Fonts' codicons for minimize, maximize or restore, and close.
         WindowButton {
             text: ""
             onClicked: titleBar.Window.window.showMinimized()

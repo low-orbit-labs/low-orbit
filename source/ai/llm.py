@@ -24,12 +24,12 @@ class TokenUsage(QObject):
         super().__init__(parent)
         self.total = 0
 
-        def on_model_spent(count: int):
-            self.total += count
+        def on_model_tokens_used(token_count: int):
+            self.total += token_count
             self.changed.emit()
 
         for model in models:
-            model.spent.connect(on_model_spent)
+            model.tokens_used.connect(on_model_tokens_used)
 
     def restore(self, total: int):
         self.total = total
@@ -43,14 +43,14 @@ class LLM(QObject):
     # A piece of the answer, as it streams in.
     streamed = PySide6.QtCore.Signal(str)
     # The tokens an answer used, when it's answered.
-    spent = PySide6.QtCore.Signal(int)
+    tokens_used = PySide6.QtCore.Signal(int)
     # A web search started or finished: its query, or "" if that isn't known yet, and whether it has finished.
     searched = PySide6.QtCore.Signal(str, bool)
     # The answer was cut at its length limit. Emitted just before answered.
     truncated = PySide6.QtCore.Signal()
     _finished = PySide6.QtCore.Signal(int, object, bool)
     _streamed = PySide6.QtCore.Signal(int, str)
-    _spent = PySide6.QtCore.Signal(int)
+    _tokens_used = PySide6.QtCore.Signal(int)
     _searched = PySide6.QtCore.Signal(int, str, bool)
 
     # With cache, Anthropic caches the conversation for the next question. Without thinking, the model thinks as
@@ -71,7 +71,7 @@ class LLM(QObject):
         self._current = 0
         self._finished.connect(self._on_finished)
         self._streamed.connect(self._on_streamed)
-        self._spent.connect(self.spent)
+        self._tokens_used.connect(self.tokens_used)
         self._searched.connect(self._on_searched)
 
     @PySide6.QtCore.Slot(int, str)
@@ -120,7 +120,7 @@ class LLM(QObject):
             cache=self._cache,
             tools=list(tools),
             stopped=lambda: number != self._current,
-            spend=self._spent.emit,
+            tokens_used=self._tokens_used.emit,
             searched=lambda query, finished: self._searched.emit(number, query, finished),
         )
 

@@ -119,7 +119,7 @@ class Tabs(QAbstractListModel):
                 play("asking")
 
         connections = [
-            session.close_requested.connect(on_close_requested),
+            session.close_requested.connect(on_close_requested, Qt.ConnectionType.QueuedConnection),
             session.response_finished.connect(on_response_finished),
         ]
         # Only some sessions wait on the user.

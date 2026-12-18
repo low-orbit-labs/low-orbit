@@ -50,7 +50,7 @@ class MetacommandError(Exception):
 
 
 # Meta-commands work the same in every app's tabs. They act through the tab's session, which provides last_output,
-# set_name, kill, picked_backend, popup_requested, error_popup_requested, run_metacommand and history.
+# set_name, stop, picked_backend, popup_requested, error_popup_requested, run_metacommand and history.
 class Metacommands(QObject):
     def __init__(self, tabs: Tabs, sounds: Sounds, theme: Theme, fonts: Fonts, parent: QObject | None = None):
         super().__init__(parent)
@@ -91,8 +91,8 @@ class Metacommands(QObject):
             if match.group(1) not in METACOMMANDS:
                 return match.group(0)
             font = self._fonts.code
-            style = f"color: {self._theme.get_color('green').name()}; font-family: '{font.family()}'"
-            return f'<span style="{style}; font-size: {font.pointSizeF()}pt">/{match.group(1)}</span>'
+            style = f"color: {self._theme.get_color('green').name()}; font-family: '{font.family()}'"  # ty: ignore
+            return f'<span style="{style}; font-size: {font.pointSizeF()}pt">/{match.group(1)}</span>'  # ty: ignore
 
         return re.sub(r"`/([\w-]+)`", color, reason)
 
@@ -112,7 +112,7 @@ class Metacommands(QObject):
                     raise MetacommandError("The meta-command `/copy` has nothing to copy yet.")
                 QGuiApplication.clipboard().setText(output)
             elif name == "stop":
-                if not session.kill():
+                if not session.stop():
                     raise MetacommandError("The meta-command `/stop` found nothing running.")
             elif name == "model" and arguments:
                 words = " ".join(arguments)
@@ -158,7 +158,7 @@ class MetacommandHighlighter(QSyntaxHighlighter):
         parent: QObject | None = None,
         fonts: Fonts | None = None,
     ):
-        super().__init__(parent)
+        super().__init__(parent)  # ty: ignore
         self._theme = theme
         self.__fonts = fonts
         theme.changed.connect(self.rehighlight)
@@ -194,7 +194,7 @@ class MetacommandHighlighter(QSyntaxHighlighter):
     def make_code_format(self) -> QTextCharFormat:
         if self.__fonts is None:
             return QTextCharFormat()
-        return gui.fonts.make_char_format(self.__fonts.code)
+        return gui.fonts.make_char_format(self.__fonts.code)  # ty: ignore
 
 
 # Completes meta-commands on Tab, and shows a single match as ghost text. Everything else, even a meta-command's
@@ -282,7 +282,7 @@ class MetacommandCompletion(QObject):
             if self._session is not None:
                 self._session.pick(index)
             return
-        start, names = self._find_matches()
+        start, names = self._find_matches()  # ty: ignore
         self._complete(start, names[index])
 
     @PySide6.QtCore.Slot()

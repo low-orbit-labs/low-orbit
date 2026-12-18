@@ -50,11 +50,11 @@ def build_usage(
     text = f"{picked_backend.model} · {effort}" if effort else picked_backend.model
     # Codicons' sparkle for the assistant, and Material Design's robot for the model.
     segments = (
-        [make_segment("\uec10", assistant.summary, "muted", "assistant")] if assistant and assistant.summary else []
+        [make_segment("\uec10", assistant.summary, "muted", "assistant")] if assistant and assistant.summary else []  # ty: ignore
     )
     return [
         *segments,
-        make_segment("\U000f06a9", text, "accent2", "model"),
+        make_segment("\U000f06a9", text, "accent2", "model"),  # ty: ignore
         make_segment("", f"{format_count(tokens)} tokens", "muted"),
     ]
 

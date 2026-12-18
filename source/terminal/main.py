@@ -54,6 +54,7 @@ def main() -> int:
         terminal.tab.METACOMMANDS,
         targets=[QUrl.fromLocalFile(str(directory.resolve()))],
         popup_keys={"toggle_files": ("Toggle file explorer", "Ctrl+O", "files")},
+        popup_files={"ssh": "SshPopups.qml"},
     )
 
     return exit_code

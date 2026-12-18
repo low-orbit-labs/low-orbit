@@ -3,7 +3,6 @@ import QtQuick.Layouts
 import gui
 import chat
 
-// Page when there is not an open chat
 Item {
     id: start
     signal newTab(url target)
@@ -15,7 +14,6 @@ Item {
         width: Math.min(420, parent.width - 32)
         spacing: 16
 
-        // Buttons to open a normal chat or incognito chat
         RowLayout {
             Layout.alignment: Qt.AlignHCenter
             spacing: 16
@@ -41,7 +39,6 @@ Item {
             }
         }
 
-        // Chat history
         Rectangle {
             Layout.fillWidth: true
             Layout.preferredHeight: savedColumn.implicitHeight + 8
@@ -49,14 +46,13 @@ Item {
             color: Theme.surface
             radius: 12
 
-            // Search chats
             ColumnLayout {
                 id: savedColumn
                 anchors.fill: parent
                 anchors.margins: 4
                 spacing: 4
 
-                Field {
+                OneLineTextField {
                     id: search
                     Layout.fillWidth: true
                     KeyNavigation.up: newChat
@@ -68,12 +64,10 @@ Item {
                     }
                 }
 
-                // Chats
                 RowList {
                     id: saved
                     above: search
                     rows: {
-                        // Read so this binding updates when the chats change, like when one is deleted.
                         SavedChats.rows;
                         return SavedChats.find_dialogues(search.text);
                     }

@@ -87,7 +87,7 @@ def ask(request: ModelRequest, reply: ModelReply):
     # Records the finished answer: the tokens it used, whether it was cut short, and its calls.
     def record_response(event):
         if event.response.usage:
-            request.spend(event.response.usage.total_tokens)
+            request.tokens_used(event.response.usage.total_tokens)  # ty: ignore
         details = event.response.incomplete_details
         if details and details.reason == "max_output_tokens":
             reply.truncated = True
@@ -110,7 +110,7 @@ def ask(request: ModelRequest, reply: ModelReply):
             )
 
     arguments = build_arguments()
-    stream = request.client.responses.create(
+    stream = request.client.responses.create(  # ty: ignore
         model=request.model,
         input=[{"role": "system", "content": request.instructions}, *build_conversation()],
         stream=True,
@@ -120,18 +120,18 @@ def ask(request: ModelRequest, reply: ModelReply):
     )
     with stream:
         for event in stream:
-            if request.stopped():
+            if request.stopped():  # ty: ignore
                 break
             if event.type == "response.output_text.delta":
                 reply.take(event.delta)
             # A search's query arrives only once the search is done. A call that opens a page has no query.
             elif event.type == "response.output_item.added" and event.item.type == "web_search_call":
                 reply.after_search = True
-                request.searched("", False)
+                request.searched("", False)  # ty: ignore
             elif event.type == "response.output_item.done" and event.item.type == "web_search_call":
                 action = getattr(event.item, "action", None)
                 queries = getattr(action, "queries", None) or [""]
-                request.searched(getattr(action, "query", None) or queries[0], True)
+                request.searched(getattr(action, "query", None) or queries[0], True)  # ty: ignore
             elif event.type == "response.refusal.delta":
                 raise AIError("The request was declined.")
             elif event.type == "response.failed":

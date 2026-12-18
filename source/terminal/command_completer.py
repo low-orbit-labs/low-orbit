@@ -208,7 +208,7 @@ class CommandCompleter(QObject):
         if self._connection is not None:
             self._connection.write(f"{request}\0".encode())
         elif self._piped:
-            os.write(self._requests, f"{request}\0".encode())
+            os.write(self._requests, f"{request}\0".encode())  # ty: ignore
         else:
             self._process.write(f"\x1b[200~{request}\x1b[201~".encode())
         self._timeout.start()

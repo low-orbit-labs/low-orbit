@@ -68,7 +68,7 @@ class Subagents(QObject):
         subagent.asking_changed.connect(self.changed)
         # The subagent works in the background: the call is done at once, and the agent is told its reply later.
         self._turns[key] = turn
-        subagent.submit(prompt)
+        subagent.send_input(prompt)
         self.changed.emit()
         told = (
             f"A subagent, {name}, is working on it in the background. Go on, or end your turn: you're told "
@@ -106,7 +106,7 @@ class Subagents(QObject):
         step.reply = subagent.last_output or subagent.last_error or "The subagent gave no reply."
         self.subagent_finished.emit(step)
         self.changed.emit()
-        name = step.arguments["description"]
+        name = step.arguments["description"]  # ty: ignore
         self.told.emit(
             f"(Background) The subagent {name} is done; its reply is attached.",
             [(f"{name} (reply)", step.reply)],

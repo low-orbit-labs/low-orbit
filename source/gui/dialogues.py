@@ -13,6 +13,7 @@ import json
 import re
 import secrets
 import shutil
+import tempfile
 import time
 import tomllib
 
@@ -316,11 +317,14 @@ class SavedDialogues[Turn: DialogueTurn](QObject):
         paths = sorted(latest, key=lambda path: not is_pinned(path))
         return paths
 
-    # Where a new dialogue is saved: in a folder of its own, named for when it started, plus a few random characters in
-    # case two start in the same second.
+    # A new dialogue's folder: among the saved ones, named for when it starts plus a few random characters in case two
+    # start in the same second, or for one that isn't kept, like an incognito chat, in a private folder in tmp.
     @final
-    def make_path(self) -> Path:
-        return self.folder / f"{time.strftime('%Y-%m-%d-%H%M%S')}-{secrets.token_hex(2)}" / TURNS_FILE
+    def make_dialogue_folder(self, incognito: bool = False) -> Path:
+        if incognito:
+            return Path(tempfile.mkdtemp(prefix="low-orbit-")) / "dialogue"
+        else:
+            return self.folder / f"{time.strftime('%Y-%m-%d-%H%M%S')}-{secrets.token_hex(2)}"
 
     # The dialogue saved at path, or None if its turns or its name can't be read. A saved turn that isn't a dict is
     # left out.

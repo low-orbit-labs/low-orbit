@@ -7,7 +7,7 @@ import harness
 
 // The harness's Apps block on the Settings page: the program that /git opens a session's changes in, picked from those
 // found installed, or any other with Other….
-PageSection {
+SettingsSection {
     title: "Apps"
 
     RowLayout {

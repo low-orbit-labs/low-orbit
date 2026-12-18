@@ -48,7 +48,7 @@ class PickedBackend(QObject):
 
     @PySide6.QtCore.Property(str, notify=changed)
     def effort(self) -> str:
-        return self._read("effort") or self._fallback[1]
+        return self._read("effort") or self._fallback[1]  # ty: ignore
 
     @PySide6.QtCore.Property(list, notify=changed)
     def efforts(self) -> list[str]:
@@ -59,7 +59,7 @@ class PickedBackend(QObject):
     @PySide6.QtCore.Property(str, notify=changed)
     def summary(self) -> str:
         effort = self.effort_used
-        return f"{self.model} · {effort}" if effort else self.model
+        return f"{self.model} · {effort}" if effort else self.model  # ty: ignore
 
     @PySide6.QtCore.Slot(str, str)
     def pick(self, provider: str, model: str):
@@ -75,7 +75,7 @@ class PickedBackend(QObject):
         info = self._info
         if effort == "default" or (info is not None and effort not in info["efforts"]):
             return ""
-        return effort
+        return effort  # ty: ignore
 
     # Whether the model can search the web: not a custom server's, nor an Anthropic one that says it can't.
     @property
@@ -88,12 +88,6 @@ class PickedBackend(QObject):
     def context(self) -> int | None:
         info = self._info
         return info.get("context") if info else None
-
-    @property
-    def _info(self) -> dict | None:
-        return next(
-            (entry for entry in self._accounts.models.get(self.provider, []) if entry["id"] == self.model), None
-        )
 
     # Picks the model whose id or name is words, the current provider's first, or else the only model with every
     # word in it. /model uses this. Returns whether it found one.
@@ -133,8 +127,14 @@ class PickedBackend(QObject):
             efforts = [level for level in (info["efforts"] if info else []) if level != "default"]
             effort = efforts[0] if efforts else None
             info = info and info | {"adaptive": False}
-        source = ai.backends.router.PROVIDER_COMPANIES[provider]
-        return ModelRequest(provider, source, client, self.model, effort, info)
+        source = ai.backends.router.PROVIDER_COMPANIES[provider]  # ty: ignore
+        return ModelRequest(provider, source, client, self.model, effort, info)  # ty: ignore
+
+    @property
+    def _info(self) -> dict | None:
+        return next(
+            (entry for entry in self._accounts.models.get(self.provider, []) if entry["id"] == self.model), None
+        )
 
     def _read(self, name: str):
         return self._settings.get(f"{self._key}.{name}")

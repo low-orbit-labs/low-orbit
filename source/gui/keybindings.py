@@ -66,7 +66,7 @@ class Keybindings(QObject):
     @PySide6.QtCore.Property(dict, notify=changed)
     def edits(self) -> dict[str, str]:
         keys = self.keys
-        return {keys[action]: action for action in EDITING_ACTIONS if keys[action]}
+        return {keys[action]: action for action in EDITING_ACTIONS if keys[action]}  # ty: ignore
 
     @PySide6.QtCore.Property(list, notify=changed)
     def sections(self) -> list[dict]:
@@ -75,7 +75,7 @@ class Keybindings(QObject):
             {
                 "title": title,
                 "actions": [
-                    {"action": action, "label": label, "keys": keys[action], "default": default}
+                    {"action": action, "label": label, "keys": keys[action], "default": default}  # ty: ignore
                     for action, (label, default) in actions.items()
                 ],
             }
@@ -87,7 +87,7 @@ class Keybindings(QObject):
     @PySide6.QtCore.Slot(str, str)
     def bind(self, action: str, keys: str):
         own = self._settings.is_overridden(f"keys.{action}")
-        for other, current in self.keys.items():
+        for other, current in self.keys.items():  # ty: ignore
             if keys and other != action and current == keys:
                 self._settings.set(f"keys.{other}", "", own=own)
         default = self._all[action][1]

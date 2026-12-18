@@ -53,20 +53,20 @@ def encode_key(key: int, modifiers: int, text: str, application: bool = False) -
     modifier = 1 + bool(modifiers & shift) + 2 * bool(modifiers & alt) + 4 * bool(modifiers & control)
     if key in cursor_keys:
         if modifier > 1:
-            return f"\x1b[1;{modifier}{cursor_keys[key]}"
-        return ("\x1bO" if application else "\x1b[") + cursor_keys[key]
+            return f"\x1b[1;{modifier}{cursor_keys[key]}"  # ty: ignore
+        return ("\x1bO" if application else "\x1b[") + cursor_keys[key]  # ty: ignore
     if key in function_keys:
-        return f"\x1b[1;{modifier}{function_keys[key]}" if modifier > 1 else "\x1bO" + function_keys[key]
+        return f"\x1b[1;{modifier}{function_keys[key]}" if modifier > 1 else "\x1bO" + function_keys[key]  # ty: ignore
     if key in numbered_keys:
-        return f"\x1b[{numbered_keys[key]};{modifier}~" if modifier > 1 else f"\x1b[{numbered_keys[key]}~"
+        return f"\x1b[{numbered_keys[key]};{modifier}~" if modifier > 1 else f"\x1b[{numbered_keys[key]}~"  # ty: ignore
 
     # Alt sends Escape before the key.
     prefix = "\x1b" if modifiers & alt else ""
     if key in plain_keys:
-        return prefix + plain_keys[key]
+        return prefix + plain_keys[key]  # ty: ignore
     if modifiers & control:
         if Key.Key_A <= key <= Key.Key_Z:
             return prefix + chr(key - Key.Key_A + 1)
         if key in control_keys:
-            return prefix + control_keys[key]
+            return prefix + control_keys[key]  # ty: ignore
     return prefix + text if text else ""

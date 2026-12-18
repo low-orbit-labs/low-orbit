@@ -5,7 +5,7 @@ import gui
 import harness
 
 // The harness's General block on the Settings page: whether old sessions are deleted.
-PageSection {
+SettingsSection {
     title: "General"
 
     RowLayout {
@@ -13,7 +13,7 @@ PageSection {
 
         Label {
             Layout.fillWidth: true
-            text: "Delete unpinned sessions after 30 days"
+            text: "Delete sessions after 30 days"
         }
 
         SettingsSwitch {

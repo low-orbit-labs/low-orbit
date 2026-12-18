@@ -4,11 +4,98 @@ import QtQuick.Layouts
 import gui
 import chat
 
-// The chat's rows in the Settings page's AI block. Read aloud picks what reads replies aloud for /read and /voice, and
-// its popup also lists the voices of the one picked. Kokoro and the system's voice speak on this computer. The rest are
-// providers set up below.
-ColumnLayout {
-    spacing: 12
+SettingsSection {
+    title: "AI"
+
+    RowLayout {
+        Layout.fillWidth: true
+
+        Label {
+            Layout.fillWidth: true
+            text: "Search the web"
+        }
+
+        SettingsSwitch {
+            checked: AI.search_is_allowed
+            onToggled: AI.set_search_is_allowed(checked)
+        }
+    }
+
+    RowLayout {
+        Layout.fillWidth: true
+
+        Label {
+            Layout.fillWidth: true
+            text: "Compact automatically"
+        }
+
+        SettingsSwitch {
+            checked: AI.auto_compact
+            onToggled: AI.set_auto_compact(checked)
+        }
+    }
+
+    RowLayout {
+        Layout.fillWidth: true
+
+        Label {
+            Layout.fillWidth: true
+            text: "Main"
+        }
+
+        Button {
+            id: mainPick
+            Layout.preferredWidth: 260
+            text: AI.main.summary || "None"
+            onClicked: mainPicker.openAbove(mainPick)
+        }
+    }
+
+    ModelPicker {
+        id: mainPicker
+        pickedBackend: AI.main
+    }
+
+    RowLayout {
+        Layout.fillWidth: true
+
+        Label {
+            Layout.fillWidth: true
+            text: "Assistant"
+        }
+
+        Button {
+            id: assistantPick
+            Layout.preferredWidth: 260
+            text: AI.assistant.summary || "None"
+            onClicked: assistantPicker.openAbove(assistantPick)
+        }
+    }
+
+    ModelPicker {
+        id: assistantPicker
+        pickedBackend: AI.assistant
+    }
+
+    RowLayout {
+        Layout.fillWidth: true
+
+        Label {
+            Layout.fillWidth: true
+            text: "Voice input"
+        }
+
+        Button {
+            id: inputSpeechPick
+            Layout.preferredWidth: 260
+            text: InputSpeech.summary
+            onClicked: inputSpeechPicker.openAbove(inputSpeechPick)
+        }
+    }
+
+    InputSpeechPicker {
+        id: inputSpeechPicker
+    }
 
     RowLayout {
         Layout.fillWidth: true
@@ -19,15 +106,15 @@ ColumnLayout {
         }
 
         Button {
-            id: pick
+            id: outputSpeechPick
             Layout.preferredWidth: 260
             text: OutputSpeech.summary
-            onClicked: picker.openAbove(pick)
+            onClicked: outputSpeechPicker.openAbove(outputSpeechPick)
         }
     }
 
     RowListPopup {
-        id: picker
+        id: outputSpeechPicker
         readonly property color raisedColor: Qt.tint(Theme.surface, Qt.rgba(Theme.border.r, Theme.border.g, Theme.border.b, 0.5))
 
         rows: OutputSpeech.listing.map(model => ({
@@ -79,7 +166,7 @@ ColumnLayout {
 
                     background: Rectangle {
                         radius: 8
-                        color: voice.picked || voiceHover.hovered ? picker.raisedColor : "transparent"
+                        color: voice.picked || voiceHover.hovered ? outputSpeechPicker.raisedColor : "transparent"
                         border.color: voice.picked ? Theme.accent2 : "transparent"
                     }
 
@@ -93,34 +180,6 @@ ColumnLayout {
                     }
                 }
             }
-        }
-    }
-
-    RowLayout {
-        Layout.fillWidth: true
-
-        Label {
-            Layout.fillWidth: true
-            text: "Search the web"
-        }
-
-        SettingsSwitch {
-            checked: AI.search_is_allowed
-            onToggled: AI.set_search_is_allowed(checked)
-        }
-    }
-
-    RowLayout {
-        Layout.fillWidth: true
-
-        Label {
-            Layout.fillWidth: true
-            text: "Compact automatically"
-        }
-
-        SettingsSwitch {
-            checked: AI.auto_compact
-            onToggled: AI.set_auto_compact(checked)
         }
     }
 }

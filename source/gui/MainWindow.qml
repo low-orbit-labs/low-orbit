@@ -6,21 +6,21 @@ import QtQuick.Controls
 import QtQuick.Layouts
 
 ApplicationWindow {
-    id: window
+    id: mainWindow
     required property var tabs
-    required property url logo
+    required property url darkLogo
     required property url lightLogo
     // The app's view for when every tab is closed, which asks for a tab with its newTab signal. If the view has a
     // workspace property, it's given the window's workspace, to offer a new tab there.
     required property url start
-    // The app's popups for its status bars, those only its meta-commands open, like the terminal's for /ssh, and its
-    // parts of the Settings page: its General block, its rows in the AI block, like the chat's voice for reading
-    // aloud, and its Apps block. Each is empty if the app has none.
+    // The app's popups for its status bars, and its blocks of the Settings page: General, AI and Apps. Each is empty if
+    // the app has none.
     required property url statusBarPopups
-    required property url metacommandPopups
     required property url generalSettingsSection
     required property url aiSettingsSection
     required property url appsSettingsSection
+    // The app's other popups, which its sessions open by action, as {action: QML file}, like the terminal's for /ssh.
+    required property var popupFiles
     // What each of the app's new-tab keybindings opens, as {action: target}, like the chat's incognito tab.
     required property var tabTargets
     // The status bar popup each popup keybinding of the app toggles, as {action: popup}, like the chat's saved chats.
@@ -42,38 +42,38 @@ ApplicationWindow {
             page?.focusInput?.();
     }
 
-    // Where the window works, like the harness's folder: the last current tab's location, and what a new tab there
-    // opens. Only some sessions give one. It's kept once every tab is closed, so the window stays in it.
-    property string location
+    // Where the window works, like the harness's folder: the last current tab's workspace name, and what a new tab
+    // there opens. Only some sessions give one. It's kept once every tab is closed, so the window stays in it.
+    property string workspaceName
     property url workspace
 
     // New tabs open right of the current one. Without a target, a new tab opens what the current tab's session gives
     // for new tabs, like the harness's folder, or the window's workspace if there's no tab.
     function addTab(target) {
-        const opened = target ?? (tabBar.currentItem ? window.session?.new_tab_target : window.workspace) ?? "";
-        tabBar.currentIndex = window.tabs.add(tabBar.currentIndex + 1, opened);
+        const opened = target ?? (tabBar.currentItem ? mainWindow.session?.new_tab_target : mainWindow.workspace) ?? "";
+        tabBar.currentIndex = mainWindow.tabs.add(tabBar.currentIndex + 1, opened);
     }
 
     // For a tab the user closes, which plays a sound. A replaced tab or one whose session ended doesn't.
     function closeTab(row) {
         Sounds.play("closed");
-        window.tabs.close(row);
+        mainWindow.tabs.close(row);
     }
 
     // Opens the target in place of the tab at row, like a start page's once a folder is picked there.
     function replaceTab(row, target) {
-        window.tabs.close(row);
-        tabBar.currentIndex = window.tabs.add(row, target);
+        mainWindow.tabs.close(row);
+        tabBar.currentIndex = mainWindow.tabs.add(row, target);
     }
 
     // Opens a page, like Settings, as a tab, or goes to it if it's open.
     function openPage(kind) {
-        tabBar.currentIndex = window.tabs.open_page(kind, tabBar.currentIndex + 1);
+        tabBar.currentIndex = mainWindow.tabs.open_page(kind, tabBar.currentIndex + 1);
     }
 
     // The current tab's session, or null with no tab or on a page, like Settings. It goes by the tab shown, since
     // TabBar doesn't say its current item changed when the first tab closes while it's current.
-    readonly property var session: window.tab ? window.tab.session : null
+    readonly property var session: mainWindow.tab ? mainWindow.tab.session : null
     // Whether the window's own keys work in the tab. They don't while an interactive program, like vim or less, runs,
     // so the program gets them: Ctrl+F pages down in both.
     readonly property bool keysFree: !!session && !session.interactive
@@ -81,16 +81,16 @@ ApplicationWindow {
     property Item tab: null
 
     onSessionChanged: {
-        if (session && session.location) {
-            window.location = session.location;
-            window.workspace = session.new_tab_target;
+        if (session && session.workspace_name) {
+            mainWindow.workspaceName = session.workspace_name;
+            mainWindow.workspace = session.new_tab_target;
         }
     }
 
-    // Opens the find bar for the tab. If it's open already, selects its text to type over.
-    function openFindBar() {
-        window.tab.finding = true;
-        findBar.takeFocus();
+    // Opens the find popup for the tab. If it's open already, selects its text to type over.
+    function openFindPopup() {
+        mainWindow.tab.finding = true;
+        findPopup.takeFocus();
     }
 
     // Text colors are set per group, since setting them for all groups at once would override the disabled group's.
@@ -124,13 +124,13 @@ ApplicationWindow {
         TitleBar {
             id: titleBar
             Layout.fillWidth: true
-            logo: window.logo
-            lightLogo: window.lightLogo
-            findable: !!window.session
-            // Only some sessions have a location, like the harness's folder. It stays once every tab is closed.
-            location: tabBar.currentItem ? window.session?.location ?? "" : window.location
-            onOpenPage: kind => window.openPage(kind)
-            onFind: window.openFindBar()
+            darkLogo: mainWindow.darkLogo
+            lightLogo: mainWindow.lightLogo
+            findIconIsVisible: !!mainWindow.session
+            // Only some sessions have a workspace, like the harness's folder. It stays once every tab is closed.
+            workspaceName: tabBar.currentItem ? mainWindow.session?.workspace_name ?? "" : mainWindow.workspaceName
+            onOpenPage: kind => mainWindow.openPage(kind)
+            onFind: mainWindow.openFindPopup()
         }
 
         RowLayout {
@@ -139,7 +139,7 @@ ApplicationWindow {
 
             TabBar {
                 id: tabBar
-                readonly property real tabWidth: Math.min(200, (window.width - newTab.width - leftPadding - rightPadding - spacing * (count - 1)) / count)
+                readonly property real tabWidth: Math.min(200, (mainWindow.width - newTab.width - leftPadding - rightPadding - spacing * (count - 1)) / count)
                 // The titles of the tabs not shown: dimmer than muted, so the current one stands out without a fill.
                 readonly property color dimText: Qt.tint(Theme.muted, Qt.rgba(Theme.base.r, Theme.base.g, Theme.base.b, 0.25))
                 topPadding: 0
@@ -152,12 +152,12 @@ ApplicationWindow {
                 onCountChanged: {
                     if (currentItem && !currentItem.checked)
                         currentItem.checked = true;
-                    window.tabs.show(currentIndex);
+                    mainWindow.tabs.show(currentIndex);
                 }
-                onCurrentItemChanged: window.tabs.show(currentIndex)
+                onCurrentItemChanged: mainWindow.tabs.show(currentIndex)
 
                 Repeater {
-                    model: window.tabs
+                    model: mainWindow.tabs
 
                     TabButton {
                         id: tabButton
@@ -270,7 +270,7 @@ ApplicationWindow {
                                 text: "×"
                                 padding: 2
                                 focusPolicy: Qt.NoFocus
-                                onClicked: window.closeTab(tabButton.index)
+                                onClicked: mainWindow.closeTab(tabButton.index)
                             }
                         }
                     }
@@ -292,7 +292,7 @@ ApplicationWindow {
                     color: newTab.hovered ? Theme.surface : "transparent"
                     radius: 6
                 }
-                onClicked: window.addTab()
+                onClicked: mainWindow.addTab()
             }
 
             Item {
@@ -305,13 +305,13 @@ ApplicationWindow {
             Layout.fillWidth: true
             Layout.fillHeight: true
             visible: tabBar.count === 0
-            source: window.start
-            onLoaded: item.newTab.connect(window.addTab)
+            source: mainWindow.start
+            onLoaded: item.newTab.connect(mainWindow.addTab)
 
             Binding {
                 target: startView.item
                 property: "workspace"
-                value: window.workspace
+                value: mainWindow.workspace
                 when: !!startView.item && "workspace" in startView.item
             }
         }
@@ -324,7 +324,7 @@ ApplicationWindow {
 
             Repeater {
                 id: pages
-                model: window.tabs
+                model: mainWindow.tabs
 
                 delegate: DelegateChooser {
                     role: "kind"
@@ -336,19 +336,19 @@ ApplicationWindow {
                             id: page
                             readonly property bool showing: StackLayout.isCurrentItem
                             focus: showing
-                            findFocused: showing && findBar.focused
+                            findFocused: showing && findPopup.focused
                             onShowingChanged: {
                                 if (showing)
-                                    window.tab = page;
-                                else if (window.tab === page)
-                                    window.tab = null;
+                                    mainWindow.tab = page;
+                                else if (mainWindow.tab === page)
+                                    mainWindow.tab = null;
                             }
-                            Component.onCompleted: if (showing) window.tab = page
-                            Component.onDestruction: if (window.tab === page) window.tab = null
-                            statusBarPopups: window.statusBarPopups
-                            metacommandPopups: window.metacommandPopups
-                            onOpenPage: kind => window.openPage(kind)
-                            onOpenTab: target => window.addTab(target)
+                            Component.onCompleted: if (showing) mainWindow.tab = page
+                            Component.onDestruction: if (mainWindow.tab === page) mainWindow.tab = null
+                            statusBarPopups: mainWindow.statusBarPopups
+                            popupFiles: mainWindow.popupFiles
+                            onOpenPage: kind => mainWindow.openPage(kind)
+                            onOpenTab: target => mainWindow.addTab(target)
                         }
                     }
 
@@ -361,26 +361,26 @@ ApplicationWindow {
                             id: startPage
                             required property int index
                             focus: StackLayout.isCurrentItem
-                            source: window.start
-                            onLoaded: item.newTab.connect(target => Qt.callLater(window.replaceTab, startPage.index, target))
+                            source: mainWindow.start
+                            onLoaded: item.newTab.connect(target => Qt.callLater(mainWindow.replaceTab, startPage.index, target))
                         }
                     }
 
                     DelegateChoice {
                         roleValue: "settings"
 
-                        SettingsPage {
+                        Settings {
                             focus: StackLayout.isCurrentItem
-                            generalSettingsSection: window.generalSettingsSection
-                            aiSettingsSection: window.aiSettingsSection
-                            appsSettingsSection: window.appsSettingsSection
+                            generalSettingsSection: mainWindow.generalSettingsSection
+                            aiSettingsSection: mainWindow.aiSettingsSection
+                            appsSettingsSection: mainWindow.appsSettingsSection
                         }
                     }
 
                     DelegateChoice {
                         roleValue: "keybindings"
 
-                        KeybindingsPage {
+                        Keybindings {
                             focus: StackLayout.isCurrentItem
                         }
                     }
@@ -390,146 +390,146 @@ ApplicationWindow {
     }
 
     // Finds text in the tab that shows, dropping from the title bar's buttons.
-    FindBar {
-        id: findBar
+    FindPopup {
+        id: findPopup
         parent: titleBar.windowButtons
-        tab: window.tab
+        tab: mainWindow.tab
     }
 
     // The keys for these are set on the Keybindings page.
     Shortcut {
-        sequence: Keybindings.keys.new_tab
-        onActivated: window.addTab()
+        sequence: Keymap.keys.new_tab
+        onActivated: mainWindow.addTab()
     }
 
     Instantiator {
-        model: Object.keys(window.tabTargets)
+        model: Object.keys(mainWindow.tabTargets)
 
         Shortcut {
             required property string modelData
-            sequence: Keybindings.keys[modelData]
-            onActivated: window.addTab(window.tabTargets[modelData])
+            sequence: Keymap.keys[modelData]
+            onActivated: mainWindow.addTab(mainWindow.tabTargets[modelData])
         }
     }
 
     Instantiator {
-        model: Object.keys(window.popupActions)
+        model: Object.keys(mainWindow.popupActions)
 
         Shortcut {
             required property string modelData
-            sequence: Keybindings.keys[modelData]
-            enabled: window.keysFree
-            onActivated: window.tab.togglePopup(window.popupActions[modelData])
+            sequence: Keymap.keys[modelData]
+            enabled: mainWindow.keysFree
+            onActivated: mainWindow.tab.togglePopup(mainWindow.popupActions[modelData])
         }
     }
 
     Instantiator {
-        model: Object.keys(window.sessionActions)
+        model: Object.keys(mainWindow.sessionActions)
 
         Shortcut {
             required property string modelData
-            sequence: Keybindings.keys[modelData]
-            enabled: window.keysFree
-            onActivated: window.session[window.sessionActions[modelData]]()
+            sequence: Keymap.keys[modelData]
+            enabled: mainWindow.keysFree
+            onActivated: mainWindow.session[mainWindow.sessionActions[modelData]]()
         }
     }
 
     Shortcut {
-        sequence: Keybindings.keys.close_tab
+        sequence: Keymap.keys.close_tab
         enabled: tabBar.count > 0
-        onActivated: window.closeTab(tabBar.currentIndex)
+        onActivated: mainWindow.closeTab(tabBar.currentIndex)
     }
 
     Shortcut {
-        sequence: Keybindings.keys.next_tab
+        sequence: Keymap.keys.next_tab
         enabled: tabBar.count > 0
         onActivated: tabBar.currentIndex = (tabBar.currentIndex + 1) % tabBar.count
     }
 
     Shortcut {
-        sequence: Keybindings.keys.previous_tab
+        sequence: Keymap.keys.previous_tab
         enabled: tabBar.count > 0
         onActivated: tabBar.currentIndex = (tabBar.currentIndex + tabBar.count - 1) % tabBar.count
     }
 
     Shortcut {
-        sequence: Keybindings.keys.move_tab_left
-        onActivated: window.tabs.move(tabBar.currentIndex, tabBar.currentIndex - 1)
+        sequence: Keymap.keys.move_tab_left
+        onActivated: mainWindow.tabs.move(tabBar.currentIndex, tabBar.currentIndex - 1)
     }
 
     Shortcut {
-        sequence: Keybindings.keys.move_tab_right
-        onActivated: window.tabs.move(tabBar.currentIndex, tabBar.currentIndex + 1)
+        sequence: Keymap.keys.move_tab_right
+        onActivated: mainWindow.tabs.move(tabBar.currentIndex, tabBar.currentIndex + 1)
     }
 
     Shortcut {
-        sequence: Keybindings.keys.find
-        enabled: window.keysFree
-        onActivated: window.openFindBar()
+        sequence: Keymap.keys.find
+        enabled: mainWindow.keysFree
+        onActivated: mainWindow.openFindPopup()
     }
 
     Shortcut {
-        sequence: Keybindings.keys.previous_block
-        enabled: window.keysFree
-        onActivated: window.tab.scrollToBlock(-1)
+        sequence: Keymap.keys.previous_block
+        enabled: mainWindow.keysFree
+        onActivated: mainWindow.tab.scrollToBlock(-1)
     }
 
     Shortcut {
-        sequence: Keybindings.keys.next_block
-        enabled: window.keysFree
-        onActivated: window.tab.scrollToBlock(1)
+        sequence: Keymap.keys.next_block
+        enabled: mainWindow.keysFree
+        onActivated: mainWindow.tab.scrollToBlock(1)
     }
 
     Shortcut {
-        sequence: Keybindings.keys.first_block
-        enabled: window.keysFree
-        onActivated: window.tab.scrollToTop()
+        sequence: Keymap.keys.first_block
+        enabled: mainWindow.keysFree
+        onActivated: mainWindow.tab.scrollToTop()
     }
 
     Shortcut {
-        sequence: Keybindings.keys.last_block
-        enabled: window.keysFree
-        onActivated: window.tab.scrollToBottom()
+        sequence: Keymap.keys.last_block
+        enabled: mainWindow.keysFree
+        onActivated: mainWindow.tab.scrollToBottom()
     }
 
     // Zooming changes the font size setting a point at a time, within the Settings page's limits.
     Shortcut {
-        sequence: Keybindings.keys.zoom_in
+        sequence: Keymap.keys.zoom_in
         onActivated: Fonts.set_size(Math.min(32, Fonts.font.pointSize + 1))
     }
 
     Shortcut {
-        sequence: Keybindings.keys.zoom_out
+        sequence: Keymap.keys.zoom_out
         onActivated: Fonts.set_size(Math.max(6, Fonts.font.pointSize - 1))
     }
 
     Shortcut {
-        sequence: Keybindings.keys.settings
-        onActivated: window.openPage("settings")
+        sequence: Keymap.keys.settings
+        onActivated: mainWindow.openPage("settings")
     }
 
     // Only in a tab with modes, like the terminal's, and not while a command runs, so the command gets the keys.
     Shortcut {
-        sequence: Keybindings.keys.switch_mode
-        enabled: !!window.session && !!window.session.toggle_mode && !window.session.running
-        onActivated: window.session.toggle_mode()
+        sequence: Keymap.keys.switch_mode
+        enabled: !!mainWindow.session && !!mainWindow.session.toggle_mode && !mainWindow.session.running
+        onActivated: mainWindow.session.toggle_mode()
     }
 
     Shortcut {
-        sequence: Keybindings.keys.voice_input
-        enabled: window.keysFree
-        onActivated: window.tab.toggleVoice()
+        sequence: Keymap.keys.voice_input
+        enabled: mainWindow.keysFree
+        onActivated: mainWindow.tab.toggleVoice()
     }
 
     // Meta-commands bound to keys, like /name's.
     Instantiator {
-        model: Keybindings.commands
+        model: Keymap.commands
 
         Shortcut {
             required property string modelData
-            sequence: Keybindings.keys["commands." + modelData]
-            enabled: window.keysFree
-            onActivated: window.tab.runCommand(modelData)
+            sequence: Keymap.keys["commands." + modelData]
+            enabled: mainWindow.keysFree
+            onActivated: mainWindow.tab.runCommand(modelData)
         }
     }
 
@@ -551,11 +551,11 @@ ApplicationWindow {
             required property var modelData
             readonly property bool leftOrRight: (modelData.edges & (Qt.LeftEdge | Qt.RightEdge)) !== 0
             readonly property bool topOrBottom: (modelData.edges & (Qt.TopEdge | Qt.BottomEdge)) !== 0
-            x: modelData.edges & Qt.RightEdge ? window.width - width : 0
-            y: modelData.edges & Qt.BottomEdge ? window.height - height : 0
-            width: leftOrRight ? 6 : window.width
-            height: topOrBottom ? 6 : window.height
-            visible: window.visibility === Window.Windowed
+            x: modelData.edges & Qt.RightEdge ? mainWindow.width - width : 0
+            y: modelData.edges & Qt.BottomEdge ? mainWindow.height - height : 0
+            width: leftOrRight ? 6 : mainWindow.width
+            height: topOrBottom ? 6 : mainWindow.height
+            visible: mainWindow.visibility === Window.Windowed
 
             HoverHandler {
                 cursorShape: edge.modelData.cursor
@@ -563,7 +563,7 @@ ApplicationWindow {
 
             DragHandler {
                 target: null
-                onActiveChanged: if (active) window.startSystemResize(edge.modelData.edges)
+                onActiveChanged: if (active) mainWindow.startSystemResize(edge.modelData.edges)
             }
         }
     }

@@ -83,7 +83,7 @@ def test_the_agent_writes_and_runs(qtbot, places):
     ]
     session, picked_backend, sessions = start_session(qtbot, places, answers)
     with qtbot.waitSignal(session.response_finished, timeout=20000) as finished:
-        session.submit("Write a.txt")
+        session.send_input("Write a.txt")
     assert finished.args == [0]
     assert (places / "a.txt").read_text() == "hello"
     results = picked_backend.asked[1][-1]["results"]
@@ -94,7 +94,7 @@ def test_the_agent_writes_and_runs(qtbot, places):
     shown = make_plain(session.blocks.get(1, "output"))
     assert "Wrote a.txt" in shown and "Ran cat a.txt" in shown and "Let me write it." in shown
     assert "hello" not in shown
-    session.act("details:call_2", 1)
+    session.click_block_button("details:call_2", 1)
     assert "hello" in session.blocks.get(1, "output")
     assert "Use tabs." in picked_backend.instructions[0] and str(places) in picked_backend.instructions[0]
     path = Path(session.target.toLocalFile())
@@ -110,13 +110,13 @@ def test_ask_mode_waits_to_be_allowed(qtbot, places):
     ]
     session, picked_backend, _ = start_session(qtbot, places, answers, mode="ask")
     with qtbot.waitSignal(session.permission_requested, check_params_cb=lambda asking: asking is session, timeout=5000):
-        session.submit("Write a.txt")
+        session.send_input("Write a.txt")
     qtbot.waitUntil(lambda: get_rows(session)[-1]["output_actions"] != [])
     assert not (places / "a.txt").exists()
     row = session.blocks.rowCount() - 1
     assert "+hello" in session.blocks.get(row, "output")
     with qtbot.waitSignal(session.response_finished, timeout=5000):
-        session.act("deny", row)
+        session.click_block_button("deny", row)
     assert not (places / "a.txt").exists()
     assert picked_backend.asked[1][-1]["results"][0]["failed"]
 
@@ -132,16 +132,16 @@ def test_each_call_that_asks_needs_you(qtbot, places):
     session, _, _ = start_session(qtbot, places, answers, mode="ask")
     needed = []
     session.permission_requested.connect(needed.append)
-    session.submit("Write a.txt, then b.txt")
+    session.send_input("Write a.txt, then b.txt")
     qtbot.waitUntil(lambda: len(needed) == 1)
-    session.act("approve", session.blocks.rowCount() - 1)
+    session.click_block_button("approve", session.blocks.rowCount() - 1)
     qtbot.waitUntil(lambda: len(needed) == 2)
     with qtbot.waitSignal(session.response_finished, timeout=5000):
-        session.act("deny", session.blocks.rowCount() - 1)
+        session.click_block_button("deny", session.blocks.rowCount() - 1)
     assert (places / "a.txt").exists() and not (places / "b.txt").exists()
     denied = next(step for step in session._conversation.turns[0].tool_calls if step.id == "call_2")
     denied.state = "asking"
-    session.act("approve", session.blocks.rowCount() - 1)
+    session.click_block_button("approve", session.blocks.rowCount() - 1)
     assert not (places / "b.txt").exists()
 
 
@@ -158,7 +158,7 @@ def test_rewind_can_undo_what_the_agent_changed(qtbot, places):
     ]
     session, _, _ = start_session(qtbot, places, answers)
     with qtbot.waitSignal(session.response_finished, timeout=5000):
-        session.submit("Change things")
+        session.send_input("Change things")
     assert (places / "kept.txt").read_text() == "after"
     with qtbot.waitSignal(session.answer_requested) as asked:
         session.run_metacommand("rewind", "")
@@ -181,9 +181,9 @@ def test_stopping_gives_the_calls_that_didnt_run(qtbot, places):
         )
     ]
     session, _, _ = start_session(qtbot, places, answers, mode="ask")
-    session.submit("Write two files")
+    session.send_input("Write two files")
     qtbot.waitUntil(lambda: len(get_rows(session)) == 2 and get_rows(session)[1]["output_actions"] != [])
-    session.kill()
+    session.stop()
     turn = session._conversation.turns[0]
     assert turn.messages[-1]["role"] == "tool"
     assert [result["content"] for result in turn.messages[-1]["results"]] == [harness.conversation.STOPPED] * 2
@@ -197,13 +197,13 @@ def test_a_message_about_the_work_is_sent_with_the_results(qtbot, places):
     ]
     session, picked_backend, sessions = start_session(qtbot, places, answers, mode="ask")
     session.picked_assistant_backend.answers.insert(0, fakes.make_reply("now"))
-    session.submit("Write a.txt")
+    session.send_input("Write a.txt")
     qtbot.waitUntil(lambda: len(get_rows(session)) == 2 and get_rows(session)[1]["output_actions"] != [])
-    session.submit("Make it say y")
+    session.send_input("Make it say y")
     assert get_rows(session)[2]["status"] == -2
     qtbot.waitUntil(lambda: get_rows(session)[2]["command_actions"] == [])
     with qtbot.waitSignal(session.response_finished, timeout=5000):
-        session.act("approve", 1)
+        session.click_block_button("approve", 1)
     assert picked_backend.asked[1][-2]["role"] == "tool"
     sent = f"{harness.prompts.SENT_WHILE_WORKING}\n\nMake it say y"
     assert picked_backend.asked[1][-1] == {"role": "user", "content": sent, "attachments": []}
@@ -233,13 +233,13 @@ def test_outside_mode_reaches_files_outside(qtbot, places):
     ]
     session, picked_backend, _ = start_session(qtbot, places, answers)
     with qtbot.waitSignal(session.response_finished, timeout=5000):
-        session.submit("Read the notes")
+        session.send_input("Read the notes")
     assert "/confine" in picked_backend.asked[1][-1]["results"][0]["content"]
     session.run_metacommand("confine", "")
     assert session.outside
     assert any(segment["icon"] == harness.status_bar.OUTSIDE_ICON for segment in session.status.left._segments)
     with qtbot.waitSignal(session.response_finished, timeout=5000):
-        session.submit("Change the notes")
+        session.send_input("Change the notes")
     # File changes aren't checked, even outside the workspace.
     assert notes.read_text() == "new" and picked_backend.checked == []
     assert harness.prompts.OUTSIDE_INSTRUCTIONS in picked_backend.instructions[2]
@@ -257,7 +257,7 @@ def test_commands_are_checked_in_auto(qtbot, places):
     picked_backend.checks.append(fakes.make_reply("deny: It deletes the build folder."))
     # A command the checker denies doesn't run. The agent is told why, and the user isn't asked.
     with qtbot.waitSignal(session.response_finished, timeout=5000):
-        session.submit("Clean up")
+        session.send_input("Clean up")
     result = picked_backend.asked[1][-1]["results"][0]
     assert result["failed"] and "It deletes the build folder." in result["content"]
     assert (
@@ -268,7 +268,7 @@ def test_commands_are_checked_in_auto(qtbot, places):
     session.set_permissions("dangerous")
     picked_backend.answers.append(fakes.make_reply("Done."))
     with qtbot.waitSignal(session.response_finished, timeout=20000):
-        session.submit("List them")
+        session.send_input("List them")
     assert len(picked_backend.checked) == 1
     session.close()
 
@@ -287,11 +287,11 @@ def test_the_assistant_checks_commands_by_default(qtbot, places):
     settings = fakes.Settings({"harness.permissions": "auto"})
     session = HarnessTab(RecentWorkspaces(fakes.Settings({})), places, None, settings, Theme(), Fonts(), accounts)
     with qtbot.waitSignal(session.response_finished, timeout=20000):
-        session.submit("List them")
+        session.send_input("List them")
     assert len(accounts.assistant.checked) == 1 and accounts.picked_backend.checked == []
     settings.values["ai.checker"] = "main"
     with qtbot.waitSignal(session.response_finished, timeout=20000):
-        session.submit("List them again")
+        session.send_input("List them again")
     assert len(accounts.assistant.checked) == 1 and len(accounts.picked_backend.checked) == 1
     session.close()
 
@@ -306,7 +306,7 @@ def test_scratch_commands_neither_ask_nor_are_checked(qtbot, places, mode):
     ]
     session, picked_backend, _ = start_session(qtbot, places, answers, mode=mode)
     with qtbot.waitSignal(session.response_finished, timeout=20000):
-        session.submit("Try it")
+        session.send_input("Try it")
     assert picked_backend.asked[1][-1]["results"][0]["content"].startswith("ran")
     assert picked_backend.checked == []
     session.close()
@@ -348,7 +348,7 @@ def test_sandbox_can_be_turned_off(qtbot, places):
     assert any(segment["icon"] == harness.status_bar.WARNING_ICON for segment in session.status.left._segments)
     picked_backend.checks.append(fakes.make_reply("deny: It runs outside the sandbox."))
     with qtbot.waitSignal(session.response_finished, timeout=5000):
-        session.submit("Say hi")
+        session.send_input("Say hi")
     assert harness.prompts.UNSANDBOXED_INSTRUCTIONS in picked_backend.instructions[0]
     assert "outside the sandbox, as the user" in picked_backend.checked[0][-1]["content"]
     assert read_own_settings(session)["unsandboxed"] is True
@@ -382,7 +382,7 @@ def test_folders_can_be_added(qtbot, places):
     assert session.added == [other.resolve()]
     assert any(segment["icon"] == harness.status_bar.FOLDER_ICON for segment in session.status.left._segments)
     with qtbot.waitSignal(session.response_finished, timeout=20000):
-        session.submit("Change the other folder")
+        session.send_input("Change the other folder")
     assert str(other.resolve()) in picked_backend.instructions[0]
     assert (other / "notes.txt").read_text() == "new" and (other / "made.txt").read_text() == "made\n"
     assert read_own_settings(session)["added"] == [str(other.resolve())]
@@ -415,7 +415,7 @@ def test_rewind_puts_files_back_exactly(qtbot, places):
     ]
     session, _, _ = start_session(qtbot, places, answers)
     with qtbot.waitSignal(session.response_finished, timeout=20000):
-        session.submit("Shout")
+        session.send_input("Shout")
     assert (places / "latin.txt").read_bytes() == (places / "other.txt").read_bytes() == b"caf\xe9 au LAIT\n"
     with qtbot.waitSignal(session.answer_requested) as asked:
         session.run_metacommand("rewind", "")
@@ -432,7 +432,7 @@ def test_replace_is_undone_like_any_change(qtbot, places):
     answers = [fakes.make_reply("", fakes.make_call(1, "read_file", path="logo.png"), swap), fakes.make_reply("Done.")]
     session, _, _ = start_session(qtbot, places, answers)
     with qtbot.waitSignal(session.response_finished, timeout=5000):
-        session.submit("Use the new logo")
+        session.send_input("Use the new logo")
     assert (places / "logo.png").read_bytes() == b"\x89PNG\0new"
     with qtbot.waitSignal(session.answer_requested) as asked:
         session.run_metacommand("rewind", "")
@@ -449,16 +449,16 @@ def test_send_now_overrides_waiting(qtbot, places):
     ]
     session, picked_backend, _ = start_session(qtbot, places, answers, mode="ask")
     session.picked_assistant_backend.answers[:0] = [fakes.make_reply("wait"), fakes.make_reply("wait")]
-    session.submit("Write a.txt")
+    session.send_input("Write a.txt")
     qtbot.waitUntil(lambda: len(get_rows(session)) == 2 and get_rows(session)[1]["output_actions"] != [])
-    session.submit("Use y instead")
-    session.submit("Then list the files")
+    session.send_input("Use y instead")
+    session.send_input("Then list the files")
     qtbot.waitUntil(lambda: [item["send"] for item in session._queue.items] == [False, False])
     assert get_rows(session)[2]["command_actions"] == [harness.message_queue.SEND_NOW_BUTTON]
-    session.act("send", 2)
+    session.click_block_button("send", 2)
     assert get_rows(session)[2]["command_actions"] == []
     with qtbot.waitSignals([session.response_finished, session.response_finished], timeout=5000):
-        session.act("approve", 1)
+        session.click_block_button("approve", 1)
     assert picked_backend.asked[1][-1]["content"] == f"{harness.prompts.SENT_WHILE_WORKING}\n\nUse y instead"
     assert picked_backend.asked[2][-1]["content"] == "Then list the files"
     assert [turn.message for turn in session._conversation.turns] == ["Write a.txt", "Then list the files"]
@@ -471,14 +471,14 @@ def test_send_now_key_sends_every_waiting_message(qtbot, places):
     ]
     session, picked_backend, _ = start_session(qtbot, places, answers, mode="ask")
     session.picked_assistant_backend.answers[:0] = [fakes.make_reply("wait")]
-    session.submit("Write a.txt")
+    session.send_input("Write a.txt")
     qtbot.waitUntil(lambda: len(get_rows(session)) == 2 and get_rows(session)[1]["output_actions"] != [])
-    session.submit("Use y instead")
-    session.submit("Name it b.txt")
+    session.send_input("Use y instead")
+    session.send_input("Name it b.txt")
     session.send_waiting()
     assert [row["command_actions"] for row in get_rows(session)[2:]] == [[], []]
     with qtbot.waitSignal(session.response_finished, timeout=5000):
-        session.act("approve", 1)
+        session.click_block_button("approve", 1)
     sent = [message["content"] for message in picked_backend.asked[1][-2:]]
     assert sent == [f"{harness.prompts.SENT_WHILE_WORKING}\n\n{text}" for text in ("Use y instead", "Name it b.txt")]
     assert [turn.message for turn in session._conversation.turns] == ["Write a.txt"]
@@ -491,7 +491,7 @@ def test_btw_asks_aside_while_working_and_idle(qtbot, places):
         fakes.make_reply("Done."),
     ]
     session, picked_backend, _ = start_session(qtbot, places, answers, mode="ask")
-    session.submit("Write a.txt")
+    session.send_input("Write a.txt")
     qtbot.waitUntil(lambda: len(get_rows(session)) == 2 and get_rows(session)[1]["output_actions"] != [])
     with qtbot.waitSignal(session.popup_requested) as opened:
         session.run_metacommand("btw", "What are you writing?")
@@ -508,7 +508,7 @@ def test_btw_asks_aside_while_working_and_idle(qtbot, places):
     assert asked[-1] == {"role": "user", "content": f"{harness.prompts.BTW_INSTRUCTIONS}\n\nWhat are you writing?"}
     assert picked_backend.instructions[1] == picked_backend.instructions[0]
     with qtbot.waitSignal(session.response_finished, timeout=5000):
-        session.act("approve", 1)
+        session.click_block_button("approve", 1)
     assert all(
         harness.prompts.BTW_INSTRUCTIONS not in str(message.get("content")) for message in picked_backend.asked[2]
     )
@@ -544,7 +544,7 @@ def test_chat_changes_nothing(qtbot, places):
     ]
     session, picked_backend, _ = start_session(qtbot, places, answers, mode="chat")
     with qtbot.waitSignal(session.response_finished, timeout=5000):
-        session.submit("What would you change?")
+        session.send_input("What would you change?")
     results = picked_backend.asked[1][-1]["results"]
     assert "Use tabs." in results[0]["content"] and not results[0]["failed"]
     assert results[1]["failed"] and "Chat mode" in results[1]["content"]
@@ -565,11 +565,11 @@ def test_commands_run_outside_the_sandbox_once_its_off(qtbot, places):
     ]
     session, picked_backend, _ = start_session(qtbot, places, answers, mode="auto")
     with qtbot.waitSignal(session.response_finished, timeout=20000):
-        session.submit("Read it in the sandbox")
+        session.send_input("Read it in the sandbox")
     assert "reached" not in picked_backend.asked[1][-1]["results"][0]["content"]
     session.run_metacommand("sandbox", "")
     with qtbot.waitSignal(session.response_finished, timeout=20000):
-        session.submit("Read it outside")
+        session.send_input("Read it outside")
     assert picked_backend.asked[3][-1]["results"][0]["content"].startswith("reached")
     session.close()
 
@@ -589,7 +589,7 @@ def test_the_scratchpad_is_the_agents_own(qtbot, places):
     ]
     session.run_metacommand("sandbox", "")
     with qtbot.waitSignal(session.response_finished, timeout=20000):
-        session.submit("Try it out")
+        session.send_input("Try it out")
     result = picked_backend.asked[2][-1]["results"][0]["content"]
     assert result.startswith(f"{scratch}\nprint(1)") and "(Exit status 1.)" in result
     assert (scratch / "tried.txt").read_text() == "tried\n"
@@ -618,7 +618,7 @@ def test_artifacts_open_in_the_browser(qtbot, places, monkeypatch, mode):
     answers = [fakes.make_reply("", make_artifact_call(1, "logos", "<p>one</p>")), fakes.make_reply("Done.")]
     session, picked_backend, sessions = start_session(qtbot, places, answers, mode=mode)
     with qtbot.waitSignal(session.response_finished, timeout=5000):
-        session.submit("Show me logos")
+        session.send_input("Show me logos")
     page = session._artifacts / "logos.html"
     assert page.read_text() == "<p>one</p>" and opened == [str(page)]
     assert picked_backend.asked[1][-1]["results"][0]["content"] == f"Made {page}, and opened it in the user's browser."
@@ -648,12 +648,12 @@ def test_artifacts_are_reached_like_the_scratchpad(qtbot, places, monkeypatch):
         fakes.make_reply("Done."),
     ]
     with qtbot.waitSignal(session.response_finished, timeout=20000):
-        session.submit("Show me logos")
+        session.send_input("Show me logos")
     assert page.read_text() == '<img src="two.svg">'
     assert (session._artifacts / "two.svg").exists() and (session._artifacts / "three.svg").exists()
     assert session._conversation.turns[0].changes == {}
     with qtbot.waitSignal(session.open_requested) as opened:
-        session.act("fork", 0)
+        session.click_block_button("fork", 0)
     path = Path(opened.args[0].toLocalFile())
     copy = (path.parent / harness.sessions.ARTIFACTS_FOLDER).resolve() / "logos.html"
     assert copy.read_text() == '<img src="two.svg">'
@@ -684,7 +684,7 @@ def test_the_agent_keeps_memories(qtbot, places, mode):
         fakes.make_reply("Saved."),
     ]
     with qtbot.waitSignal(session.response_finished, timeout=20000):
-        session.submit("Remember that I like tabs")
+        session.send_input("Remember that I like tabs")
     assert (memories / "tabs.md").read_text() == note and not (memories / "spare.md").exists()
     assert picked_backend.asked[2][-1]["results"][0]["content"] == (
         "tabs:\nTabs, not spaces.\nThe user asked for tabs.\nIn every file.\n(And 1 more line.)"
@@ -700,7 +700,7 @@ def test_the_agent_keeps_memories(qtbot, places, mode):
         fakes.make_reply("Done."),
     ]
     with qtbot.waitSignal(later.response_finished, timeout=20000):
-        later.submit("What do I like?")
+        later.send_input("What do I like?")
     assert (
         "tabs:\nTabs, not spaces." in picked_backend.instructions[0]
         and "Even Makefiles" not in picked_backend.instructions[0]
@@ -719,7 +719,7 @@ def test_pending_is_kept_in_the_sessions_folder(qtbot, places):
     answers = [fakes.make_reply("", fakes.make_call(1, "run", command="touch made")), fakes.make_reply("Done.")]
     session, _, _ = start_session(qtbot, places, answers)
     with qtbot.waitSignal(session.response_finished, timeout=20000):
-        session.submit("Make it")
+        session.send_input("Make it")
     pending = Path(session.target.toLocalFile()).parent / "pending"
     assert (places / "made").exists() and sorted(path.name for path in pending.iterdir()) == ["state", "tmp"]
     session.close()
@@ -776,9 +776,9 @@ def test_diffs_follow_the_theme(qtbot, places):
     answers = [fakes.make_reply("", fakes.make_call(0, "read_file", path="kept.txt"), edit), fakes.make_reply("Done.")]
     session, _, _ = start_session(qtbot, places, answers)
     with qtbot.waitSignal(session.response_finished, timeout=5000):
-        session.submit("Change it")
+        session.send_input("Change it")
     row = 1
-    session.act("details:call_1", row)
+    session.click_block_button("details:call_1", row)
     assert "#808080" in session.blocks.get(row, "output") and "+after" in session.blocks.get(row, "output")
     session._theme.get_color = lambda name: QColor("#123456")
     session._theme.changed.emit()
@@ -792,7 +792,7 @@ def test_messages_include_and_attach_files(qtbot, places, tmp_path):
     session.attachments.attach([QUrl.fromLocalFile(str(outside))])
     assert [chip["name"] for chip in session.attachments.chips] == ["picked.txt"]
     with qtbot.waitSignal(session.response_finished, timeout=5000):
-        session.submit("Follow @[AGENTS.md]")
+        session.send_input("Follow @[AGENTS.md]")
     sent = picked_backend.asked[0][-1]
     assert [(file["name"], file["data"]) for file in sent["attachments"]] == [
         ("picked.txt", b"Picked by you."),
@@ -811,10 +811,10 @@ def test_attachments_can_be_deleted(qtbot, places, tmp_path):
     session, picked_backend, _ = start_session(qtbot, places, answers)
     session.attachments.attach([QUrl.fromLocalFile(str(outside))])
     with qtbot.waitSignal(session.response_finished, timeout=5000):
-        session.submit("Follow @[AGENTS.md]")
+        session.send_input("Follow @[AGENTS.md]")
     rows = session.status.attachments
     assert [row["text"] for row in rows] == ["picked.txt", "AGENTS.md"]
-    folder = session._folder / "attachments"
+    folder = session._session_folder / "attachments"
     picked = folder / rows[0]["target"]
     session.attachments.attach([QUrl.fromLocalFile(str(outside))])
     session.status.act("delete_attachment", rows[0]["target"])
@@ -825,7 +825,7 @@ def test_attachments_can_be_deleted(qtbot, places, tmp_path):
     session.status.act("delete_attachment", session.status.attachments[0]["target"])
     assert session.status.attachments == [] and list(folder.iterdir()) == [picked]
     with qtbot.waitSignal(session.response_finished, timeout=5000):
-        session.submit("Go on")
+        session.send_input("Go on")
     assert picked_backend.asked[-1][0]["attachments"] == []
 
 
@@ -841,17 +841,17 @@ def test_a_file_deleted_mid_turn_isnt_sent_again(qtbot, places, tmp_path):
     session, picked_backend, _ = start_session(qtbot, places, answers, mode="ask")
     session.attachments.attach([QUrl.fromLocalFile(str(outside))])
     with qtbot.waitSignal(session.permission_requested, timeout=5000):
-        session.submit("")
+        session.send_input("")
     session.status.act("delete_attachment", session.status.attachments[0]["target"])
     with qtbot.waitSignal(session.response_finished, timeout=5000):
-        session.act("approve", session.blocks.rowCount() - 1)
+        session.click_block_button("approve", session.blocks.rowCount() - 1)
     assert picked_backend.asked[-1][0] == {"role": "user", "content": gui.dialogues.NO_FILES, "attachments": []}
 
 
 def test_a_missing_include_isnt_sent(qtbot, places):
     session, picked_backend, _ = start_session(qtbot, places, [])
     with qtbot.waitSignal(session.fill_requested) as filled:
-        session.submit("Read @[nope.txt]")
+        session.send_input("Read @[nope.txt]")
     assert filled.args == ["Read @[nope.txt]"]
     assert picked_backend.asked == [] and not session.busy
 
@@ -862,9 +862,9 @@ def test_fork(qtbot, places):
     answers = [fakes.make_reply("", fakes.make_call(0, "read_file", path="kept.txt"), edit), fakes.make_reply("Done.")]
     session, _, sessions = start_session(qtbot, places, answers)
     with qtbot.waitSignal(session.response_finished, timeout=5000):
-        session.submit("Change it")
+        session.send_input("Change it")
     with qtbot.waitSignal(session.open_requested) as opened:
-        session.act("fork", 0)
+        session.click_block_button("fork", 0)
     path = Path(opened.args[0].toLocalFile())
     fork = sessions.load(path)
     assert fork.name.endswith("(Fork)") and harness.workspace.read_workspace(path) == str(places)
@@ -875,10 +875,10 @@ def test_compacting_by_command_and_by_itself(qtbot, places):
     answers = [fakes.make_reply("One.", tokens=200_000), fakes.make_reply("Two."), fakes.make_reply("Three.")]
     session, picked_backend, _ = start_session(qtbot, places, answers)
     with qtbot.waitSignal(session.response_finished, timeout=5000):
-        session.submit("First")
+        session.send_input("First")
     # The first request filled most of the context, so the next message waits for the session to be compacted.
     with qtbot.waitSignal(session.response_finished, timeout=5000):
-        session.submit("Second")
+        session.send_input("Second")
     assert (session._compactor.summary, session._compactor.summary_cutoff) == ("A title", 1)
     assert "compacted to this summary:\n\nA title" in picked_backend.instructions[1]
     assert [message["content"] for message in picked_backend.asked[1]] == ["Second"]
@@ -887,7 +887,7 @@ def test_compacting_by_command_and_by_itself(qtbot, places):
     qtbot.waitUntil(lambda: not session.busy)
     assert session._compactor.summary_cutoff == 2
     with qtbot.waitSignal(session.response_finished, timeout=5000):
-        session.submit("Third")
+        session.send_input("Third")
     assert [message["content"] for message in picked_backend.asked[2]] == ["Third"]
 
 
@@ -897,7 +897,7 @@ def test_pin_and_search(qtbot, places):
     session.run_metacommand("pin", "")
     assert session.badges
     with qtbot.waitSignal(session.response_finished, timeout=5000):
-        session.submit("First")
+        session.send_input("First")
     saved = Path(session.target.toLocalFile())
     assert gui.dialogues.is_pinned(saved) and read_own_settings(session)["pinned"]
     assert sessions.find_dialogues()[0]["icon_button"]["name"] == "unpin"
@@ -918,7 +918,7 @@ def test_running_commands_are_named_and_killed(qtbot, places):
     session, picked_backend, _ = start_session(
         qtbot, places, [fakes.make_reply("", fakes.make_call(1, "run", command="sleep 30")), fakes.make_reply("Done.")]
     )
-    session.submit("Wait a while")
+    session.send_input("Wait a while")
     qtbot.waitUntil(lambda: bool(session._commands.running), timeout=10000)
     status = session.status
     icon = [
@@ -948,16 +948,16 @@ def test_commands_in_the_background(qtbot, places):
     ]
     session, picked_backend, _ = start_session(qtbot, places, answers)
     with qtbot.waitSignal(session.response_finished, timeout=10000):
-        session.submit("Start it")
+        session.send_input("Start it")
     assert "background as bg-1" in picked_backend.asked[1][-1]["results"][0]["content"]
     # The command keeps running after the turn, and its block shows what it prints.
     assert [run.step.arguments["command"] for run in session._commands.running] == [script]
     row = 1
     assert "Started for i in 1 2 3" in make_plain(session.blocks.get(row, "output"))
-    session.act("details:call_1", row)
+    session.click_block_button("details:call_1", row)
     qtbot.waitUntil(lambda: "line 3" in session.blocks.get(row, "output"), timeout=10000)
     with qtbot.waitSignal(session.response_finished, timeout=10000):
-        session.submit("Check it")
+        session.send_input("Check it")
     output = picked_backend.asked[3][-1]["results"][0]["content"]
     assert "line 1" in output and "(It's still running.)" in output
     assert picked_backend.asked[4][-1]["results"][0]["content"] == "Killed it."
@@ -984,7 +984,7 @@ def answer_splitting(messages, instructions):
 
 def test_subagents_work_in_the_background(qtbot, places):
     session, picked_backend, _ = start_session(qtbot, places, answer_splitting)
-    session.submit("Split it up")
+    session.send_input("Split it up")
 
     # The agent is told of each subagent's end, with its calls' results if it's still working, or else in a turn of
     # its own. The last request holds all of these messages.
@@ -999,7 +999,7 @@ def test_subagents_work_in_the_background(qtbot, places):
     assert sum("You're a subagent" in told for told in picked_backend.instructions) == 2
     assert "Subagent: Look around" in session.blocks.get(1, "output")
     with qtbot.waitSignal(session.open_requested) as opened:
-        session.act("transcript:call_1", 1)
+        session.click_block_button("transcript:call_1", 1)
     key = opened.args[0].path()
     subagent = harness.subagents.SUBAGENTS[key]
     assert subagent.read_only and subagent.name == "Look around" and subagent.last_output == "Found it."
@@ -1030,7 +1030,7 @@ def test_a_subagent_waits_for_you(qtbot, places):
     session.permission_requested.connect(needed.append)
     # The tab's agent doesn't wait for the subagent.
     with qtbot.waitSignal(session.response_finished, timeout=5000):
-        session.submit("Have it written")
+        session.send_input("Have it written")
     qtbot.waitUntil(lambda: session.status.subagents[0]["text"].endswith("(waiting for you)"), timeout=5000)
     assert session.status.subagents[0]["detail"].endswith(" tokens")
     left = session.status.left
@@ -1039,7 +1039,7 @@ def test_a_subagent_waits_for_you(qtbot, places):
     subagent = session._subagents.working[0]
     assert needed == [subagent]
     asking = next(r for r in range(subagent.blocks.rowCount()) if subagent.blocks.get(r, "output_actions"))
-    subagent.act("approve", asking)
+    subagent.click_block_button("approve", asking)
     qtbot.waitUntil(lambda: session.last_output == "It's written.", timeout=10000)
     assert (places / "a.txt").read_text() == "hi"
 
@@ -1076,7 +1076,7 @@ def test_commands_changes_are_the_sessions(qtbot, places, monkeypatch):
     ]
     session, picked_backend, _ = start_session(qtbot, places, answers)
     with qtbot.waitSignal(session.response_finished, timeout=10000):
-        session.submit("Change it")
+        session.send_input("Change it")
     # The second command started in the folder where the first ended, with the variable it exported.
     assert f"{places / 'sub'}\nx=1" in picked_backend.asked[2][-1]["results"][0]["content"]
     assert (places / "a.txt").read_text() == "two\n"
@@ -1131,10 +1131,10 @@ def test_unsandboxed_and_background_changes_are_the_sessions(qtbot, places, monk
     session, _, _ = start_session(qtbot, places, answers, mode="dangerous")
     session.run_metacommand("sandbox", "")
     with qtbot.waitSignal(session.response_finished, timeout=20000):
-        session.submit("Change it with the sandbox off")
+        session.send_input("Change it with the sandbox off")
     assert (places / "a.txt").read_text() == "reached\n"
     with qtbot.waitSignal(session.response_finished, timeout=20000):
-        session.submit("Start them")
+        session.send_input("Start them")
     # A direct command writes to the workspace at once. The other's writes land only once it ends, and count as the
     # session's.
     qtbot.waitUntil(lambda: (places / "now.txt").exists(), timeout=30000)
@@ -1159,7 +1159,7 @@ def test_background_commands_tell_when_they_end(qtbot, places):
         return fakes.make_reply("", fakes.make_call(1, "run", command="sleep 0.5; echo built", background=True))
 
     session, _, _ = start_session(qtbot, places, answer_building)
-    session.submit("Build it")
+    session.send_input("Build it")
     qtbot.waitUntil(lambda: session.last_output == "The build finished.", timeout=15000)
     told = session._conversation.turns[1]
     assert told.message.startswith("(Background) The command bg-1") and "exit status 0" in told.message
@@ -1180,7 +1180,7 @@ def test_the_agent_doesnt_sleep_on_background_work(qtbot, places):
         return fakes.make_reply("", fakes.make_call(1, "task", description="Write it", prompt="Write a.txt."))
 
     session, picked_backend, _ = start_session(qtbot, places, answer_waiting, mode="ask")
-    session.submit("Have it written")
+    session.send_input("Have it written")
     assert session.stoppable
     qtbot.waitUntil(lambda: session.last_output == "Ok.", timeout=10000)
     refused = [m for m in picked_backend.asked[-1] if m["role"] == "tool"][-1]["results"][0]
@@ -1209,7 +1209,7 @@ def test_a_subagent_is_done_once_its_background_work_is(qtbot, places):
         return fakes.make_reply("", fakes.make_call(1, "task", description="Build it", prompt="Build it."))
 
     session, _, _ = start_session(qtbot, places, answer_building)
-    session.submit("Have it built")
+    session.send_input("Have it built")
     qtbot.waitUntil(lambda: session.last_output == "Noted.", timeout=15000)
     told = session._conversation.turns[-1]
     assert told.note and session._read_files(told.included)[0]["data"] == b"Built it."
@@ -1240,7 +1240,7 @@ def test_rewinding_stops_what_its_turns_started(qtbot, places):
 
     session, _, _ = start_session(qtbot, places, answer_starting)
     with qtbot.waitSignal(session.response_finished, timeout=10000):
-        session.submit("Start things")
+        session.send_input("Start things")
     [subagent] = session._subagents.working
     qtbot.waitUntil(lambda: (places / "a.txt").exists() and subagent._commands._command is not None, timeout=10000)
     qtbot.waitUntil(
@@ -1268,7 +1268,7 @@ def test_the_agent_can_sleep_beside_a_server(qtbot, places):
     ]
     session, picked_backend, _ = start_session(qtbot, places, answers)
     with qtbot.waitSignal(session.response_finished, timeout=10000):
-        session.submit("Start the server")
+        session.send_input("Start the server")
     result = picked_backend.asked[2][-1]["results"][0]
     assert not result.get("failed") and "up" in result["content"]
     session.close()
@@ -1288,7 +1288,7 @@ def test_the_checker_isnt_told_notes_as_asked(qtbot, places):
         return fakes.make_reply("", fakes.make_call(1, "run", command="sleep 0.3", background=True))
 
     session, picked_backend, _ = start_session(qtbot, places, answer_checking)
-    session.submit("Build it")
+    session.send_input("Build it")
     qtbot.waitUntil(lambda: session.last_output == "Checked.", timeout=15000)
     asked = picked_backend.checked[-1][0]["content"]
     assert asked.startswith("What the user asked:\n\nBuild it") and "(Background)" not in asked
@@ -1301,7 +1301,7 @@ def test_the_checker_isnt_told_notes_as_asked(qtbot, places):
 # session. Only the user's message gets a block of its own.
 def test_notes_arent_shown(qtbot, places):
     session, picked_backend, _ = start_session(qtbot, places, answer_splitting)
-    session.submit("Split it up")
+    session.send_input("Split it up")
 
     def list_told():
         return [m for m in picked_backend.asked[-1] if m["role"] == "user" and m["content"].startswith("(Background)")]
@@ -1318,7 +1318,7 @@ def test_notes_arent_shown(qtbot, places):
     assert commands == ["Split it up"]
     assert not any("(Background)" in output for output in outputs)
     assert any("Noted." in output for output in outputs)
-    path = session._path
+    path = session._turns_file
     session.close()
     accounts = BackendAccounts(answer_splitting)
     settings = fakes.Settings({"harness.permissions": "auto"})
@@ -1357,7 +1357,7 @@ def test_git_segment_shows_the_sessions_files(qtbot, places, monkeypatch):
     ]
     session, _, _ = start_session(qtbot, places, answers)
     with qtbot.waitSignal(session.response_finished, timeout=5000):
-        session.submit("Change things")
+        session.send_input("Change things")
 
     def get_segment():
         session.status.refresh()
@@ -1423,7 +1423,7 @@ def test_the_review_follows_the_workspace(qtbot, places, monkeypatch):
     ]
     session, _, _ = start_session(qtbot, places, answers)
     with qtbot.waitSignal(session.response_finished, timeout=5000):
-        session.submit("Change things")
+        session.send_input("Change things")
     session.run_metacommand("git", "")
     [(folder,)] = opened
     # Deleting the new file in the review window deletes it in the workspace, and it drops out of the next review.
@@ -1463,7 +1463,7 @@ def test_the_review_is_rebased_onto_whats_current(qtbot, places, monkeypatch):
     ]
     session, _, _ = start_session(qtbot, places, answers)
     with qtbot.waitSignal(session.response_finished, timeout=5000):
-        session.submit("Change things")
+        session.send_input("Change things")
     # Other changes to the same files are then staged, while the workspace keeps the session's changes.
     for name, staged in (("a.txt", "one\ntwo\nTHREE\n"), ("b.txt", "staged\n")):
         kept = (places / name).read_text()
@@ -1502,7 +1502,7 @@ def test_the_review_follows_staging_from_outside(qtbot, places, monkeypatch):
     ]
     session, _, _ = start_session(qtbot, places, answers)
     with qtbot.waitSignal(session.response_finished, timeout=5000):
-        session.submit("Change things")
+        session.send_input("Change things")
     session.run_metacommand("git", "")
     [(folder,)] = opened
 
@@ -1543,7 +1543,7 @@ def test_review_without_a_commit(qtbot, places, monkeypatch):
     ]
     session, _, _ = start_session(qtbot, places, answers)
     with qtbot.waitSignal(session.response_finished, timeout=5000):
-        session.submit("Touch a file")
+        session.send_input("Touch a file")
     session.run_metacommand("git", "")
     [(folder,)] = opened
 

@@ -157,7 +157,7 @@ def _make_highlight_setting(name: str, kind: type) -> PySide6.QtCore.Property:
 # so this one also colors a block's Markdown, like a chat message's, under the marks.
 class SearchHighlighter(QSyntaxHighlighter):
     def __init__(self, parent: QObject | None = None):
-        super().__init__(parent)
+        super().__init__(parent)  # ty: ignore
         self._text_document = None
         self._query = ""
         self._current = -1

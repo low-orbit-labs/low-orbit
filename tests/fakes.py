@@ -80,7 +80,7 @@ class PickedBackend(QObject):
             answer = self.answers(messages, instructions) if callable(self.answers) else self.answers.pop(0)
             if answer["content"]:
                 reply.take(answer["content"])
-            request.spend(answer.get("tokens", 1))
+            request.tokens_used(answer.get("tokens", 1))
         reply.calls, reply.native = answer["calls"], answer["native"]
 
 

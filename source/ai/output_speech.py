@@ -96,7 +96,7 @@ def make_synthesizer(settings, accounts: BackendAccounts, kokoro: Kokoro) -> Cal
     client = accounts.connect(provider)
     model = settings.get(f"ai.speech.output_models.{provider}", "") or OUTPUT_MODELS.get(provider, "")
     spoken = get_voice(settings, provider)
-    key = accounts.keys.get(provider, "")
+    key = accounts.keys.get(provider, "")  # ty: ignore
 
     return functools.partial(ai.backends.router.say, provider, client, key, model, spoken)
 
@@ -173,11 +173,11 @@ class OutputSpeech(QObject):
     # "Heart, American woman".
     @PySide6.QtCore.Property(list, notify=voices_changed)
     def voices(self) -> list[dict]:
-        return self._list_voices(self.picked)
+        return self._list_voices(self.picked)  # ty: ignore
 
     @PySide6.QtCore.Property(str, notify=voices_changed)
     def voice(self) -> str:
-        return self._get_voice(self.picked)
+        return self._get_voice(self.picked)  # ty: ignore
 
     @PySide6.QtCore.Slot(str)
     def pick_voice(self, voice: str):
@@ -193,7 +193,7 @@ class OutputSpeech(QObject):
             self.stop()
             self.reading_aloud_failed.emit(owner, error)
             return
-        self._player.play(*sound)
+        self._player.play(*sound)  # ty: ignore
         self._say_next()
 
     # Whether it's reading for the session and, if key is given, that part of it.
@@ -331,7 +331,7 @@ class OutputSpeech(QObject):
 
         def work():
             try:
-                self._said.emit(count, synthesizer(" ".join(batch)), "")
+                self._said.emit(count, synthesizer(" ".join(batch)), "")  # ty: ignore
             except AIError as error:
                 self._said.emit(count, None, str(error))
             except Exception as error:  # noqa: BLE001

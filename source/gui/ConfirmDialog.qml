@@ -5,7 +5,7 @@ import QtQuick.Layouts
 // Asks before something that can't be undone, like deleting a chat. Over the dimmed window it shows the question, and
 // Cancel beside a red button that does it. Enter does it too. Escape or a click outside cancels.
 Popup {
-    id: dialog
+    id: confirmDialog
     property string text
     property string button
     // What the red button does, kept until it's clicked or the dialog is cancelled.
@@ -65,12 +65,12 @@ Popup {
     contentItem: ColumnLayout {
         spacing: 16
         focus: true
-        Keys.onReturnPressed: dialog.accept()
-        Keys.onEnterPressed: dialog.accept()
+        Keys.onReturnPressed: confirmDialog.accept()
+        Keys.onEnterPressed: confirmDialog.accept()
 
         Label {
             Layout.fillWidth: true
-            text: Markdown.render(dialog.text)
+            text: Markdown.render(confirmDialog.text)
             textFormat: Text.RichText
             wrapMode: Text.Wrap
         }
@@ -82,22 +82,22 @@ Popup {
             Button {
                 text: "Cancel"
                 focusPolicy: Qt.NoFocus
-                onClicked: dialog.close()
+                onClicked: confirmDialog.close()
             }
 
             Button {
-                visible: dialog.other !== ""
-                text: dialog.other
+                visible: confirmDialog.other !== ""
+                text: confirmDialog.other
                 focusPolicy: Qt.NoFocus
-                onClicked: dialog.acceptOther()
+                onClicked: confirmDialog.acceptOther()
             }
 
             Button {
-                text: dialog.button
+                text: confirmDialog.button
                 focusPolicy: Qt.NoFocus
                 palette.button: Theme.red
                 palette.buttonText: Theme.base
-                onClicked: dialog.accept()
+                onClicked: confirmDialog.accept()
             }
         }
     }

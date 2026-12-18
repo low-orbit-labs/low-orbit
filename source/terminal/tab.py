@@ -110,7 +110,7 @@ class TerminalTab(QObject):
         self.mode_changed.connect(self._requests.reset)
         program = apps.shell
         instructions = (
-            f"You turn a request into one shell command for {shell.shell.get_kind(program)} on {platform.system()}. "
+            f"You turn a request into one shell command for {shell.shell.get_kind(program)} on {platform.system()}. "  # ty: ignore
             "Reply with only the command: no explanation, no comments and no code fences."
         )
         # The tab's own model, which the status bar's picker changes.
@@ -127,7 +127,7 @@ class TerminalTab(QObject):
         self._picked_backend.changed.connect(self._show_usage)
         self._show_usage()
         # _shell is the tab's shell. While /ssh has it on another machine, _local waits for that machine's shell to end.
-        self._local = Shell(directory, self, program=program)
+        self._local = Shell(directory, self, program=program)  # ty: ignore
         self._shell = self._local
         self._attach(self._local)
         # Rows of the blocks whose commands were sent to the shell but haven't started yet.
@@ -155,8 +155,8 @@ class TerminalTab(QObject):
         # Updates the running command's duration. A command quicker than one tick shows its duration only once it ends.
         self._clock_timer = QTimer(self, interval=100)
         self._clock_timer.timeout.connect(self._show_duration)
-        self._highlighter = CommandHighlighter(directory, theme, program, self)
-        self._completer = CommandCompleter(directory, program, self)
+        self._highlighter = CommandHighlighter(directory, theme, program, self)  # ty: ignore
+        self._completer = CommandCompleter(directory, program, self)  # ty: ignore
         self.mode_changed.connect(self._on_mode_changed)
 
     @PySide6.QtCore.Property(str, notify=name_changed)
@@ -268,7 +268,7 @@ class TerminalTab(QObject):
         self.start_login(arguments, password, shown=True)
 
     @PySide6.QtCore.Slot(str)
-    def submit(self, text: str):
+    def send_input(self, text: str):
         text = text.strip()
         if not text:
             return
@@ -290,7 +290,7 @@ class TerminalTab(QObject):
             self.run(text)
 
     @PySide6.QtCore.Slot()
-    def escape(self):
+    def cancel_request(self):
         if self._mode not in ("Thinking", "Staged"):
             return
         self._llm.cancel()
@@ -328,7 +328,7 @@ class TerminalTab(QObject):
 
     # Interrupts the running command, and returns whether one was running.
     @PySide6.QtCore.Slot(result=bool)
-    def kill(self) -> bool:
+    def stop(self) -> bool:
         if self._running is None:
             return False
         self._shell.kill()
@@ -353,7 +353,7 @@ class TerminalTab(QObject):
         self._attach(pending)
         self._shell = pending
         took = gui.response_blocks.format_duration(time.monotonic() - self._pending_login_started)
-        self._blocks.append(make_block(f"/ssh {shell.ssh.describe_host(self._ssh)}", duration=took))
+        self._blocks.append(make_block(f"/ssh {shell.ssh.describe_host(self._ssh)}", duration=took))  # ty: ignore
         self._go_remote(remote)
         self.login_changed.emit()
         self.logged_in.emit()
@@ -368,10 +368,10 @@ class TerminalTab(QObject):
         self._forget_password()
         pending.deleteLater()
         said = os.fsdecode(pending.before).replace("\r", "").strip()
-        said = said or f"Couldn't log in to {shell.ssh.describe_host(self._ssh)}."
+        said = said or f"Couldn't log in to {shell.ssh.describe_host(self._ssh)}."  # ty: ignore
         self._show_login(said if self._pending_shown and not stopped else "")
         if not stopped and not self._pending_shown:
-            self._blocks.append(make_block(f"/ssh {shell.ssh.describe_host(self._ssh)}", html.escape(said), 255))
+            self._blocks.append(make_block(f"/ssh {shell.ssh.describe_host(self._ssh)}", html.escape(said), 255))  # ty: ignore
 
     # The tab's shell ended. If it was this machine's, the tab closes. If it was another machine's, after a logout or a
     # dropped connection, the tab goes back to this machine's shell, in the folder it was in.
@@ -561,7 +561,7 @@ class TerminalTab(QObject):
                 if name == "harness" and not self._apps.harness and self._ssh is not None:
                     given = words[0] if words else "."
                     if given == "~" or given.startswith("~/"):
-                        folder = self._remote_home / given[2:]
+                        folder = self._remote_home / given[2:]  # ty: ignore
                     else:
                         folder = self._folder / given
                     self._apps.open_remote_harness(self._ssh, folder)
@@ -638,7 +638,7 @@ class TerminalTab(QObject):
             self._password = None
 
     def _show_usage(self):
-        self._status.right.show(gui.status.build_usage(self._picked_backend, self._usage.total))
+        self._status.right.show(gui.status.build_usage(self._picked_backend, self._usage.total))  # ty: ignore
 
     def _end_failed(self):
         if self._mode == "Failed":

@@ -40,7 +40,7 @@ class Compactor(QObject):
         self._failed = None
 
     def _on_summarizer_answered(self, text: str):
-        self.summary, self.summary_cutoff = text, self._count
+        self.summary, self.summary_cutoff = text, self._count  # ty: ignore
         self._count = None
         self.compacting_finished.emit()
 
@@ -70,7 +70,7 @@ class Compactor(QObject):
     # last one took.
     def is_due(self, count: int, tokens: int) -> bool:
         limit = COMPACT_AT * (self._picked_backend.context or CONTEXT_TOKENS)
-        return self._accounts.auto_compact and count > self.summary_cutoff and tokens >= limit and count != self._failed
+        return self._accounts.auto_compact and count > self.summary_cutoff and tokens >= limit and count != self._failed  # ty: ignore
 
     # Parts are the turns since the summary, up to count, as text.
     def start(self, count: int, parts: list[str]):

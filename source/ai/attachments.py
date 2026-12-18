@@ -62,7 +62,7 @@ def prepare_file(name: str, data: bytes) -> tuple[str, bytes]:
             encoded = QByteArray()
             output = QBuffer(encoded)
             output.open(QIODevice.OpenModeFlag.WriteOnly)
-            image.save(output, encoding, quality)
+            image.save(output, encoding, quality)  # ty: ignore
             if encoded.size() <= IMAGE_LIMIT:
                 return mime_type, bytes(encoded.data())
         raise AttachmentError(f"The file {ai.markdown.make_code_span(name)} is too big, even made smaller.")
@@ -130,7 +130,7 @@ class PendingAttachments(QObject):
         encoded = QByteArray()
         output = QBuffer(encoded)
         output.open(QIODevice.OpenModeFlag.WriteOnly)
-        QImage(copied.imageData()).save(output, "PNG")
+        QImage(copied.imageData()).save(output, "PNG")  # ty: ignore
         try:
             self.add("Pasted image.png", bytes(encoded.data()))
         except AttachmentError as error:

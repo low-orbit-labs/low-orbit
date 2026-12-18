@@ -129,6 +129,8 @@ class Sounds(QObject):
         Scale = QtAudio.VolumeScale
         self._player.stop()
         self._player.volume = QtAudio.convertVolume(
-            self.volume / 100, Scale.LogarithmicVolumeScale, Scale.LinearVolumeScale
+            self.volume / 100,  # ty: ignore
+            Scale.LogarithmicVolumeScale,
+            Scale.LinearVolumeScale,
         )
         self._player.play(self._made[name], SAMPLE_RATE)

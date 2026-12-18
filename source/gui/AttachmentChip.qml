@@ -1,9 +1,8 @@
 import QtQuick
 import QtQuick.Controls
 
-// An attachment's icon and name. A removable one has a button that signals removed.
 Rectangle {
-    id: chip
+    id: attachmentChip
     required property string name
     required property string icon
     property bool removable: false
@@ -22,24 +21,24 @@ Rectangle {
 
         Label {
             anchors.verticalCenter: parent.verticalCenter
-            text: chip.icon
+            text: attachmentChip.icon
             color: Theme.muted
         }
 
         Label {
             anchors.verticalCenter: parent.verticalCenter
             width: Math.min(implicitWidth, 240)
-            text: chip.name
+            text: attachmentChip.name
             textFormat: Text.PlainText
             elide: Text.ElideRight
             color: Theme.text
         }
 
-        // Codicons' close.
+        // Button to remove, which is available when still pending
         ToolButton {
             id: removeButton
             anchors.verticalCenter: parent.verticalCenter
-            visible: chip.removable
+            visible: attachmentChip.removable
             padding: 2
             implicitWidth: implicitHeight
             focusPolicy: Qt.NoFocus
@@ -48,7 +47,7 @@ Rectangle {
             ToolTip.text: "Remove"
             ToolTip.visible: hovered
             ToolTip.delay: 500
-            onClicked: chip.removed()
+            onClicked: attachmentChip.removed()
 
             background: Rectangle {
                 visible: removeButton.hovered

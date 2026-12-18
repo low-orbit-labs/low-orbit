@@ -2,22 +2,15 @@ import QtQuick
 import QtQuick.Controls
 
 TextArea {
-    id: input
+    id: inputBox
     property string mode
-    // Gives earlier entries for Up and Down; see history.py.
     property var history
-    // Completes on Tab and offers a lone completion as ghost text; see meta_commands.py's MetacommandCompletion.
     property var completion
-    // Takes a paste that isn't text, like an image in the chat, and returns whether it did. Text is pasted as usual.
     property var takePaste: null
-    // The theme's name for the mode's color. The harness gives each of its modes one. Empty means accent2.
     property string modeStyle: ""
     readonly property color modeColor: modeStyle !== "" ? Theme[modeStyle] ?? Theme.get_color(modeStyle) : Theme.accent2
-    // Outlined red while it holds a meta-command that couldn't be done, until it's changed.
     property bool rejected: false
-    // Edits, like delete line, as {keys: action}, from the Keybindings page. Kept here so a key press doesn't read the
-    // settings.
-    readonly property var edits: Keybindings.edits
+    readonly property var edits: Keymap.edits
     // While set, Enter signals held instead of submitting. Voice input sets it while it listens, to send the input
     // once what was said is in it.
     property bool holdEnter: false
@@ -34,28 +27,28 @@ TextArea {
 
     TextMetrics {
         id: fourSpaces
-        font: input.font
+        font: inputBox.font
         text: "    "
     }
 
     background: Rectangle {
         color: Theme.base
         // The default mode keeps the plain border. Others get their color, dimmed so it doesn't draw the eye.
-        border.color: input.rejected ? Theme.red : input.mode === "" ? Theme.border : Qt.rgba(input.modeColor.r, input.modeColor.g, input.modeColor.b, 0.5)
+        border.color: inputBox.rejected ? Theme.red : inputBox.mode === "" ? Theme.border : Qt.rgba(inputBox.modeColor.r, inputBox.modeColor.g, inputBox.modeColor.b, 0.5)
         radius: 12
     }
 
     // Grey and two pixels wide, a little thicker than the platform's; a delegate has to blink itself.
     cursorDelegate: Item {
         id: cursor
-        visible: input.cursorVisible
+        visible: inputBox.cursorVisible
 
         // Centered on the gap between characters, so inside a word it doesn't merge into the next letter.
         // It fills whole device pixels, or with fractional scaling it would be one wider in some places than others.
         Rectangle {
             readonly property real ratio: cursor.Window.window ? cursor.Window.window.devicePixelRatio : 1
             // The cursor's place in the window, which is what lines up with device pixels.
-            readonly property real sceneX: input.mapToItem(null, cursor.x, 0).x
+            readonly property real sceneX: inputBox.mapToItem(null, cursor.x, 0).x
             x: Math.round((sceneX - width / 2) * ratio) / ratio - sceneX
             width: Math.round(2 * ratio) / ratio
             height: parent.height
@@ -63,7 +56,7 @@ TextArea {
         }
 
         Connections {
-            target: input
+            target: inputBox
             // Typing or moving shows the cursor at once.
             function onCursorPositionChanged() {
                 cursor.opacity = 1;
@@ -84,13 +77,13 @@ TextArea {
     // Sits on the bottom border, cutting it like a legend, with its text aligned to the input's.
     Label {
         id: modeLabel
-        x: input.leftPadding - leftPadding
-        y: input.height - height / 2
+        x: inputBox.leftPadding - leftPadding
+        y: inputBox.height - height / 2
         leftPadding: 4
         rightPadding: 4
-        visible: input.mode !== ""
-        text: input.mode
-        color: input.modeColor
+        visible: inputBox.mode !== ""
+        text: inputBox.mode
+        color: inputBox.modeColor
         font.bold: true
         background: Rectangle {
             color: Theme.base
@@ -100,12 +93,12 @@ TextArea {
     // While stepping through history, lists the entries above the input, newest last, with the current one raised.
     Popup {
         id: historyBox
-        readonly property bool browsing: !!input.history && input.history.position < input.history.entries.length
+        readonly property bool browsing: !!inputBox.history && inputBox.history.position < inputBox.history.entries.length
         readonly property real rowHeight: Math.ceil(metrics.height) + 8
-        visible: browsing && input.activeFocus
+        visible: browsing && inputBox.activeFocus
         closePolicy: Popup.NoAutoClose
         y: -height - 6
-        width: input.width
+        width: inputBox.width
         contentHeight: Math.min(list.contentHeight, 8 * rowHeight)
         padding: 4
 
@@ -117,15 +110,15 @@ TextArea {
 
         FontMetrics {
             id: metrics
-            font: input.font
+            font: inputBox.font
         }
 
         ListView {
             id: list
             anchors.fill: parent
             clip: true
-            model: input.history ? input.history.entries : []
-            currentIndex: input.history ? input.history.position : -1
+            model: inputBox.history ? inputBox.history.entries : []
+            currentIndex: inputBox.history ? inputBox.history.position : -1
             onCurrentIndexChanged: positionViewAtIndex(currentIndex, ListView.Contain)
             ScrollBar.vertical: ScrollBar {}
 
@@ -136,7 +129,7 @@ TextArea {
                 width: ListView.view.width
                 height: historyBox.rowHeight
                 // Lines the text up with the input's.
-                leftPadding: input.leftPadding - historyBox.leftPadding
+                leftPadding: inputBox.leftPadding - historyBox.leftPadding
                 rightPadding: 8
                 verticalAlignment: Text.AlignVCenter
                 text: modelData.replace(/\n/g, " ↵ ")
@@ -150,7 +143,7 @@ TextArea {
                 }
 
                 TapHandler {
-                    onTapped: input.fill(input.history.pick(row.index))
+                    onTapped: inputBox.fill(inputBox.history.pick(row.index))
                 }
             }
         }
@@ -158,136 +151,136 @@ TextArea {
 
     // The rest of the only completion, greyed out after the cursor, for Tab to take.
     Text {
-        x: input.cursorRectangle.x
-        y: input.cursorRectangle.y
-        visible: !!input.completion && input.cursorPosition === input.length && !completionBox.visible
-        text: input.completion ? input.completion.ghost : ""
+        x: inputBox.cursorRectangle.x
+        y: inputBox.cursorRectangle.y
+        visible: !!inputBox.completion && inputBox.cursorPosition === inputBox.length && !completionBox.visible
+        text: inputBox.completion ? inputBox.completion.ghost : ""
         textFormat: Text.PlainText
-        font: input.codeFont
+        font: inputBox.codeFont
         color: Theme.muted
     }
 
     CompletionBox {
         id: completionBox
-        input: input
-        options: input.completion ? input.completion.options : []
-        onPicked: index => input.completion.pick(index)
+        input: inputBox
+        options: inputBox.completion ? inputBox.completion.options : []
+        onPicked: index => inputBox.completion.pick(index)
     }
 
     onTextChanged: {
-        input.rejected = false;
-        if (input.completion)
-            input.completion.on_input_changed(input.text, input.cursorPosition);
+        inputBox.rejected = false;
+        if (inputBox.completion)
+            inputBox.completion.on_input_changed(inputBox.text, inputBox.cursorPosition);
     }
-    onCursorPositionChanged: if (input.completion) input.completion.on_input_changed(input.text, input.cursorPosition)
+    onCursorPositionChanged: if (inputBox.completion) inputBox.completion.on_input_changed(inputBox.text, inputBox.cursorPosition)
 
     Connections {
-        target: input.completion ?? null
+        target: inputBox.completion ?? null
 
         function onReplace_requested(text, cursor) {
-            input.text = text;
-            input.cursorPosition = cursor;
+            inputBox.text = text;
+            inputBox.cursorPosition = cursor;
         }
     }
 
     function submit() {
-        const text = input.text;
-        input.clear();
-        input.submitted(text);
+        const text = inputBox.text;
+        inputBox.clear();
+        inputBox.submitted(text);
     }
 
     function fill(text) {
-        input.text = text;
-        input.cursorPosition = text.length;
+        inputBox.text = text;
+        inputBox.cursorPosition = text.length;
     }
 
     // Puts back a meta-command that couldn't be done, like /name without a name, to fix.
     function reject(text) {
-        input.fill(text);
-        input.rejected = true;
+        inputBox.fill(text);
+        inputBox.rejected = true;
     }
 
     // Puts text in at the cursor as a word of its own, like a path picked from the status bar.
     function insertText(text) {
-        const position = input.cursorPosition;
-        const word = (/^$|\s$/.test(input.getText(0, position)) ? "" : " ") + text + " ";
-        input.insert(position, word);
-        input.cursorPosition = position + word.length;
-        input.forceActiveFocus();
+        const position = inputBox.cursorPosition;
+        const word = (/^$|\s$/.test(inputBox.getText(0, position)) ? "" : " ") + text + " ";
+        inputBox.insert(position, word);
+        inputBox.cursorPosition = position + word.length;
+        inputBox.forceActiveFocus();
     }
 
     // Up and Down only recall from the edge lines, so they still move the cursor inside a multi-line entry.
     function isAtFirstLine() {
-        return input.cursorRectangle.y === input.positionToRectangle(0).y;
+        return inputBox.cursorRectangle.y === inputBox.positionToRectangle(0).y;
     }
 
     function isAtLastLine() {
-        return input.cursorRectangle.y === input.positionToRectangle(input.length).y;
+        return inputBox.cursorRectangle.y === inputBox.positionToRectangle(inputBox.length).y;
     }
 
     function recall(entry) {
-        if (entry !== input.text)
-            input.fill(entry);
+        if (entry !== inputBox.text)
+            inputBox.fill(entry);
     }
 
     // The selection stays on the text it was on, with the cursor at the same end; see editing.py.
     function edit(action) {
-        const anchor = input.cursorPosition === input.selectionStart ? input.selectionEnd : input.selectionStart;
-        const [newAnchor, position] = Editing.edit(action, input.textDocument, anchor, input.cursorPosition);
-        input.select(newAnchor, position);
+        const anchor = inputBox.cursorPosition === inputBox.selectionStart ? inputBox.selectionEnd : inputBox.selectionStart;
+        const [newAnchor, position] = Editing.edit(action, inputBox.textDocument, anchor, inputBox.cursorPosition);
+        inputBox.select(newAnchor, position);
     }
 
     Keys.onPressed: event => {
         const enter = event.key === Qt.Key_Return || event.key === Qt.Key_Enter;
         const tab = event.key === Qt.Key_Tab && !(event.modifiers & Qt.ShiftModifier);
         // Like zsh, Tab with only whitespace before it on its line indents, by four spaces, instead of completing.
-        const indent = tab && /^\s*$/.test(input.getText(0, input.selectionStart).split("\n").pop());
-        const edit = input.edits[Keybindings.describe_key(event.key, event.modifiers)];
+        const indent = tab && /^\s*$/.test(inputBox.getText(0, inputBox.selectionStart).split("\n").pop());
+        const edit = inputBox.edits[Keymap.describe_key(event.key, event.modifiers)];
         if (edit) {
-            input.edit(edit);
+            inputBox.edit(edit);
             event.accepted = true;
-        } else if (input.takePaste && event.matches(StandardKey.Paste) && input.takePaste()) {
+        } else if (inputBox.takePaste && event.matches(StandardKey.Paste) && inputBox.takePaste()) {
             event.accepted = true;
         } else if (indent) {
-            const position = input.selectionStart;
-            input.remove(position, input.selectionEnd);
-            input.insert(position, "    ");
-            input.cursorPosition = position + 4;
+            const position = inputBox.selectionStart;
+            inputBox.remove(position, inputBox.selectionEnd);
+            inputBox.insert(position, "    ");
+            inputBox.cursorPosition = position + 4;
             event.accepted = true;
         } else if (completionBox.visible && (event.key === Qt.Key_Up || event.key === Qt.Key_Down)) {
             completionBox.step(event.key === Qt.Key_Up ? -1 : 1);
             event.accepted = true;
         } else if (completionBox.visible && (tab || (enter && !(event.modifiers & Qt.ShiftModifier)))) {
-            input.completion.pick(completionBox.currentIndex);
+            inputBox.completion.pick(completionBox.currentIndex);
             event.accepted = true;
         } else if (completionBox.visible && event.key === Qt.Key_Escape) {
-            input.completion.dismiss();
+            inputBox.completion.dismiss();
             event.accepted = true;
-        } else if (tab && input.completion) {
-            input.completion.on_tab_pressed();
+        } else if (tab && inputBox.completion) {
+            inputBox.completion.on_tab_pressed();
             event.accepted = true;
         } else if (enter && !(event.modifiers & Qt.ShiftModifier)) {
-            if (input.holdEnter)
-                input.held();
+            if (inputBox.holdEnter)
+                inputBox.held();
             else if (historyBox.browsing)
-                input.history.reset();
+                inputBox.history.reset();
             else
-                input.submit();
+                inputBox.submit();
             event.accepted = true;
-        } else if (event.matches(StandardKey.Copy) && input.selectedText === "") {
-            input.copyElsewhere();
+        } else if (event.matches(StandardKey.Copy) && inputBox.selectedText === "") {
+            inputBox.copyElsewhere();
             event.accepted = true;
         } else if (event.key === Qt.Key_Escape) {
             if (historyBox.browsing)
-                input.fill(input.history.cancel());
+                inputBox.fill(inputBox.history.cancel());
             else
-                input.escaped();
+                inputBox.escaped();
             event.accepted = true;
-        } else if (event.key === Qt.Key_Up && event.modifiers === Qt.NoModifier && input.history && input.isAtFirstLine()) {
-            input.recall(input.history.go_older(input.text));
+        } else if (event.key === Qt.Key_Up && event.modifiers === Qt.NoModifier && inputBox.history && inputBox.isAtFirstLine()) {
+            inputBox.recall(inputBox.history.go_older(inputBox.text));
             event.accepted = true;
-        } else if (event.key === Qt.Key_Down && event.modifiers === Qt.NoModifier && input.history && input.isAtLastLine()) {
-            input.recall(input.history.go_newer(input.text));
+        } else if (event.key === Qt.Key_Down && event.modifiers === Qt.NoModifier && inputBox.history && inputBox.isAtLastLine()) {
+            inputBox.recall(inputBox.history.go_newer(inputBox.text));
             event.accepted = true;
         }
     }

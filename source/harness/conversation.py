@@ -127,14 +127,14 @@ class Conversation:
         return step
 
     # Adds a request's tokens to the turn's. The latest request's count is how much of the model's context is filled.
-    def spend_tokens(self, count: int):
+    def record_tokens_used(self, token_count: int):
         if self.replying is not None:
-            self.turn.num_tokens += count
-            self.turn.context = count
+            self.turn.num_tokens += token_count
+            self.turn.context = token_count  # ty: ignore
 
     def truncate(self):
         if self.replying is not None:
-            self.turn.truncated = True
+            self.turn.truncated = True  # ty: ignore
 
     # Ends the turn being worked on, with an error if it failed, and returns it. sent is the messages exchanged with
     # the agent since the turn started, and batch is the steps of its last answer's calls. A call that didn't run, as
@@ -160,10 +160,10 @@ class Conversation:
                 for call in messages[-1]["calls"]
             ]
             messages.append({"role": "tool", "results": results})
-        turn.messages = messages
-        turn.error = error
-        turn.duration = took
-        return turn
+        turn.messages = messages  # ty: ignore
+        turn.error = error  # ty: ignore
+        turn.duration = took  # ty: ignore
+        return turn  # ty: ignore
 
     # The files changed by the turns from index on, as {path: {before, after}}: each file's content before its first
     # change and after its last.

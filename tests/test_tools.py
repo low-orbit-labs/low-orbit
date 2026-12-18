@@ -66,7 +66,7 @@ def ask(provider, client, messages, tools=TOOLS, model="m"):
         messages=messages,
         tools=tools,
         stopped=lambda: False,
-        spend=lambda tokens: None,
+        tokens_used=lambda tokens: None,
         searched=lambda query, finished: None,
     )
     reply = ai.backends.router.answer(request, shown.append)

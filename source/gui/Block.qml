@@ -15,12 +15,12 @@ Frame {
     // A note worded by the session. On a command it's how long the command has taken, shown on the bottom border. On
     // output it's something like the tokens a chat's reply used, shown at the right of the buttons' row.
     property string note: ""
-    // Whether the block's command is running. A button on the bottom border then signals kill.
-    property bool killable: false
+    // Whether the block's command is running. A button on the bottom border then signals stop.
+    property bool stoppable: false
     // The tab's search query, and where the current match starts in the text, or -1 if it's in another block.
     property string query: ""
     property int currentMatch: -1
-    // The buttons besides copy, each {name, icon, tip, shown, style}. Clicking one signals act with its name. A button
+    // The buttons besides copy, each {name, icon, tip, shown, style}. Clicking one signals buttonClicked with its name. A button
     // with shown set shows without hovering.
     property var actions: []
     readonly property bool actionRow: !boxed && actions.length > 0
@@ -30,9 +30,9 @@ Frame {
     property bool markdown: false
     // Attached files, each {name, icon}, shown as chips above the text.
     property var attachments: []
-    signal kill()
+    signal stop()
     signal selected()
-    signal act(string name)
+    signal buttonClicked(string name)
     // The duration and the copy button hang halfway below a box, which keeps room there so nothing covers them.
     bottomInset: boxed ? Math.ceil(timing.height / 2) : 0
     bottomPadding: padding + bottomInset
@@ -144,7 +144,7 @@ Frame {
             selectedTextColor: block.palette.highlightedText
             onSelectedTextChanged: if (selectedText !== "") block.selected()
             // A link to action:name does what the button of that name would, like a harness call's link to its details.
-            onLinkActivated: link => link.startsWith("action:") ? block.act(link.slice(7)) : Qt.openUrlExternally(link)
+            onLinkActivated: link => link.startsWith("action:") ? block.buttonClicked(link.slice(7)) : Qt.openUrlExternally(link)
             Component.onCompleted: showText()
 
             // On its own, TextEdit keeps the I-beam over a link.
@@ -253,7 +253,7 @@ Frame {
             readonly property real least: widest.advanceWidth + leftPadding + rightPadding
             // The room kept for the duration while the command runs or the note shows. It's never narrower than least,
             // so the buttons before it stay put as the time grows. A longer time widens it, moving them over.
-            readonly property real room: block.killable || block.note !== ""
+            readonly property real room: block.stoppable || block.note !== ""
                 ? Math.max(least, widestShown, implicitWidth) : 0
             // The widest the duration has been, so its room never narrows back, like when 59m 59s turns to 1h 0m.
             property real widestShown: 0
@@ -280,7 +280,7 @@ Frame {
 
         // Sits on the bottom border before the duration, shown the whole time the command runs.
         ToolButton {
-            id: killButton
+            id: stopButton
             anchors.right: parent.right
             // Clear of the duration's room, counting the background, which reaches past the button.
             anchors.rightMargin: timing.room + timing.gap - rightInset
@@ -291,17 +291,17 @@ Frame {
             rightInset: -4
             topInset: -2
             bottomInset: -2
-            visible: block.boxed && block.killable
+            visible: block.boxed && block.stoppable
             focusPolicy: Qt.NoFocus
             // Codicons' debug-stop.
             text: ""
             palette.buttonText: hovered ? Theme.red : Theme.muted
-            onClicked: block.kill()
+            onClicked: block.stop()
 
             contentItem: Icon {
-                text: killButton.text
-                color: killButton.palette.buttonText
-                font: killButton.font
+                text: stopButton.text
+                color: stopButton.palette.buttonText
+                font: stopButton.font
             }
 
             // Raised only while hovered, and otherwise cuts the border like the duration.
@@ -312,7 +312,7 @@ Frame {
 
                 Rectangle {
                     anchors.fill: parent
-                    visible: killButton.hovered
+                    visible: stopButton.hovered
                     color: Theme.border
                     radius: 6
                 }
@@ -324,11 +324,11 @@ Frame {
             // The duration's room, which the button keeps clear of. On output it's never narrower than least, so the
             // copy button lines up with the command's.
             readonly property real room: block.boxed ? timing.room : Math.max(timing.least, timing.room)
-            // It sits before the kill button, or else the duration's room.
-            anchors.right: killButton.visible ? killButton.left : parent.right
-            // Its background meets the kill button's, since both reach past their buttons. Without a kill button, it
+            // It sits before the stop button, or else the duration's room.
+            anchors.right: stopButton.visible ? stopButton.left : parent.right
+            // Its background meets the stop button's, since both reach past their buttons. Without a stop button, it
             // keeps clear of the duration's room.
-            anchors.rightMargin: killButton.visible ? -killButton.leftInset - rightInset
+            anchors.rightMargin: stopButton.visible ? -stopButton.leftInset - rightInset
                 : room > 0 ? room + timing.gap - rightInset : 0
             // On a box, it sits on the bottom border, level with the duration; on output, over its last line.
             y: block.boxed ? parent.height + block.padding - height / 2 : parent.height - height
@@ -405,7 +405,7 @@ Frame {
                     ToolTip.text: modelData.tip
                     ToolTip.visible: hovered
                     ToolTip.delay: 500
-                    onClicked: block.act(modelData.name)
+                    onClicked: block.buttonClicked(modelData.name)
 
                     contentItem: Icon {
                         text: actionButton.text
