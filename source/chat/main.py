@@ -5,7 +5,7 @@ from ai.output_speech import OutputSpeech
 from chat.chats import SavedChats
 from chat.tab import ChatTab
 from gui.app import App
-from gui.auto_delete_setting import AutoDeleteSetting
+from gui.auto_delete_switch import AutoDeleteSwitch
 from gui.sounds import SoundPlayer
 
 import sys
@@ -24,8 +24,8 @@ def main() -> int:
     chats = SavedChats(chat.chats.CHATS_FOLDER, app.settings)
     PySide6.QtQml.qmlRegisterSingletonInstance(SavedChats, "chat", 1, 0, "SavedChats", chats)  # ty: ignore
 
-    auto_delete = AutoDeleteSetting(app.settings)
-    PySide6.QtQml.qmlRegisterSingletonInstance(AutoDeleteSetting, "chat", 1, 0, "AutoDelete", auto_delete)  # ty: ignore
+    auto_delete = AutoDeleteSwitch(app.settings)
+    PySide6.QtQml.qmlRegisterSingletonInstance(AutoDeleteSwitch, "chat", 1, 0, "AutoDeleteSwitch", auto_delete)  # ty: ignore
 
     speaker = OutputSpeech(app.settings, app.accounts, SoundPlayer())
     PySide6.QtQml.qmlRegisterSingletonInstance(OutputSpeech, "chat", 1, 0, "OutputSpeech", speaker)  # ty: ignore

@@ -1,5 +1,5 @@
 from PySide6.QtCore import QObject, QProcess, QUrl
-from gui.meta_commands import MetaCommandError
+from gui.meta_commands import MetacommandError
 from gui.status import Segments
 from harness.command_runner import CommandRunner
 from harness.sessions import SavedSessions
@@ -173,7 +173,7 @@ class HarnessStatusBar(QObject):
     # Opens the session's changes to review and stage, as /git does. If it can't, nothing happens.
     @PySide6.QtCore.Slot()
     def review_changes(self):
-        with contextlib.suppress(MetaCommandError):
+        with contextlib.suppress(MetacommandError):
             self._session.run_metacommand("git", "")
 
     @PySide6.QtCore.Property(list, notify=left_changed)

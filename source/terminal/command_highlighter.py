@@ -4,7 +4,7 @@ from pathlib import Path
 from typing import Final
 from PySide6.QtCore import QObject, QProcess
 from PySide6.QtGui import QFont, QTextCharFormat
-from gui.meta_commands import MetaCommandHighlighter
+from gui.meta_commands import MetacommandHighlighter
 from gui.theme import Theme
 
 import itertools
@@ -296,7 +296,7 @@ class _Scanner:
         return i
 
 
-class CommandHighlighter(MetaCommandHighlighter):
+class CommandHighlighter(MetacommandHighlighter):
     def __init__(self, directory: Path, theme: Theme, program: str, parent: QObject):
         super().__init__(theme, parent)
         self._enabled = True

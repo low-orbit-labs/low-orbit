@@ -9,7 +9,7 @@ from ai.picked_backend import PickedBackend
 from gui.dialogues import Attachment, Dialogue
 from gui.fonts import Fonts
 from gui.history import History
-from gui.meta_commands import MetaCommandError
+from gui.meta_commands import MetacommandError
 from gui.response_blocks import ResponseBlocks
 from gui.settings import Settings
 from gui.theme import Theme
@@ -772,7 +772,7 @@ class HarnessTab(QObject):
     def run_metacommand(self, name: str, argument: str):
 
         # Opens the session's changes in the diff app the settings pick: as a review worktree, or as before and after
-        # folders for an app that can't stage. Raises MetaCommandError with why it can't.
+        # folders for an app that can't stage. Raises MetacommandError with why it can't.
         def show_changes():
 
             # A changed file that was since put back, or a new one that was since deleted, doesn't count.
@@ -784,19 +784,19 @@ class HarnessTab(QObject):
 
             # A diff app can only show files on this machine.
             if self._host is not None:
-                raise MetaCommandError("The meta-command `/git` works only with this machine's files.")
+                raise MetacommandError("The meta-command `/git` works only with this machine's files.")
             before = {
                 path: change["before"]
                 for path, change in self._conversation.collect_changes().items()
                 if has_changed(path, change)
             }
             if not before:
-                raise MetaCommandError(
+                raise MetacommandError(
                     "The meta-command `/git` has nothing to show, since the session hasn't changed any files."
                 )
             app = DiffApps(self._settings)
             if not app.program:
-                raise MetaCommandError(
+                raise MetacommandError(
                     "The meta-command `/git` needs a diff app, and none is set or installed. Pick one under Settings, "
                     "in the gear menu."
                 )
@@ -805,7 +805,7 @@ class HarnessTab(QObject):
             else:
                 paths = [path for path in before if not os.path.isabs(path)]
                 if not paths:
-                    raise MetaCommandError(
+                    raise MetacommandError(
                         "The meta-command `/git` has nothing to show, since the session hasn't changed any files in "
                         "the workspace."
                     )
@@ -817,7 +817,7 @@ class HarnessTab(QObject):
                 ]
             if not app.open(*folders):
                 program = ai.markdown.make_code_span(os.path.basename(app.program))
-                raise MetaCommandError(f"The meta-command `/git` couldn't start {program}.")
+                raise MetacommandError(f"The meta-command `/git` couldn't start {program}.")
 
         # A fork holds only turns that have ended, so it leaves out the one being worked on.
         def fork_session():
@@ -827,10 +827,10 @@ class HarnessTab(QObject):
                 else self._conversation.replying - 1
             )
             if last < 0:
-                raise MetaCommandError("The meta-command `/fork` has to wait for the first turn to end.")
+                raise MetacommandError("The meta-command `/fork` has to wait for the first turn to end.")
             error = self._fork(last)
             if error:
-                raise MetaCommandError(f"The meta-command `/fork` failed. {error}")
+                raise MetacommandError(f"The meta-command `/fork` failed. {error}")
 
         # A side question, asked on top of everything the agent has been told and has done, even while it works, and
         # answered in a popup. An answer's calls need results before another message, so calls still running get a
@@ -854,7 +854,7 @@ class HarnessTab(QObject):
 
         def add_dir():
             if self._host is not None:
-                raise MetaCommandError(
+                raise MetacommandError(
                     "The meta-command `/add-dir` can't add folders to a workspace on another machine."
                 )
             if not argument:
@@ -862,21 +862,21 @@ class HarnessTab(QObject):
                 return
             problem = self._add_folder(argument)
             if problem:
-                raise MetaCommandError(f"The meta-command `/add-dir` failed. {problem}")
+                raise MetacommandError(f"The meta-command `/add-dir` failed. {problem}")
 
         # Without bubblewrap, there's no sandbox to turn on.
         def toggle_sandbox():
             if self._commands.problem:
-                raise MetaCommandError(f"The meta-command `/sandbox` failed. {self._commands.problem}")
+                raise MetacommandError(f"The meta-command `/sandbox` failed. {self._commands.problem}")
             self._commands.unsandboxed = not self._commands.unsandboxed
             self._settings.set("unsandboxed", self._commands.unsandboxed or None)
             self.reach_changed.emit()
 
         def compact_session():
             if self.busy:
-                raise MetaCommandError("The meta-command `/compact` can't run while the session is busy.")
+                raise MetacommandError("The meta-command `/compact` can't run while the session is busy.")
             if len(self._conversation.turns) <= self._compactor.summary_cutoff:
-                raise MetaCommandError("The meta-command `/compact` has nothing new to compact.")
+                raise MetacommandError("The meta-command `/compact` has nothing new to compact.")
             self._compact(len(self._conversation.turns), asked=True)
 
         # Opens the session with exactly this name, or else the only session that has every word. If several have
@@ -889,7 +889,7 @@ class HarnessTab(QObject):
             elif rows:
                 self.popup_requested.emit("sessions", argument)
             else:
-                raise MetaCommandError(
+                raise MetacommandError(
                     "The meta-command `/resume` found no session of this folder matching "
                     f"{ai.markdown.make_code_span(argument)}."
                 )
@@ -897,19 +897,19 @@ class HarnessTab(QObject):
         # The file is given relative to the workspace, or with ~. This works only for a workspace on this machine.
         def attach_file():
             if self._host is not None:
-                raise MetaCommandError(
+                raise MetacommandError(
                     "The meta-command `/attach` takes no path with a workspace on another machine: it picks a file "
                     "from this one."
                 )
             path = self._workspace / Path(argument).expanduser()
             error = self._pending_attachments.add_file(path)
             if error:
-                raise MetaCommandError(f"The meta-command `/attach` failed. {error}")
+                raise MetacommandError(f"The meta-command `/attach` failed. {error}")
 
         match name:
             case "fork":
                 if not self._conversation.turns:
-                    raise MetaCommandError("The meta-command `/fork` has nothing to fork yet.")
+                    raise MetacommandError("The meta-command `/fork` has nothing to fork yet.")
                 fork_session()
             case "git":
                 show_changes()
@@ -934,7 +934,7 @@ class HarnessTab(QObject):
                 compact_session()
             case "retry" | "rewind":
                 if not self._conversation.turns:
-                    raise MetaCommandError(f"The meta-command `/{name}` has nothing to {name} yet.")
+                    raise MetacommandError(f"The meta-command `/{name}` has nothing to {name} yet.")
                 self._ask_about_changes(name, len(self._conversation.turns) - 1)
             case "resume":
                 if argument:

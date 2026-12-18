@@ -16,7 +16,7 @@ from PySide6.QtGui import (
 )
 from gui.dialogues import WebSearch
 from gui.fonts import Fonts
-from gui.meta_commands import MetaCommandHighlighter
+from gui.meta_commands import MetacommandHighlighter
 from gui.theme import Theme
 
 import bisect
@@ -198,7 +198,7 @@ class MarkdownStyles:
 
 # Colors Markdown in the input box, for apps whose input is Markdown, like the chat. A sent message keeps its colors in
 # its block; see search.py's SearchHighlighter.
-class MarkdownHighlighter(MetaCommandHighlighter):
+class MarkdownHighlighter(MetacommandHighlighter):
     def __init__(
         self,
         theme: Theme,

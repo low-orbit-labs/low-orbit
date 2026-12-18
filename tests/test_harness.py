@@ -2,7 +2,7 @@ from pathlib import Path
 from PySide6.QtCore import QObject, QUrl
 from PySide6.QtGui import QColor, QDesktopServices, QTextDocument
 from fakes import BackendAccounts, Fonts, Theme
-from gui.meta_commands import MetaCommandError, MetaCommands
+from gui.meta_commands import MetacommandError, Metacommands
 from gui.sounds import Sounds
 from harness.diffs import DiffApps
 from harness.recent_workspaces import RecentWorkspaces
@@ -340,7 +340,7 @@ def test_sandbox_can_be_turned_off(qtbot, places):
     answers = [fakes.make_reply("", fakes.make_call(1, "run", command="touch hi")), fakes.make_reply("Ok.")]
     session, picked_backend, _ = start_session(qtbot, places, answers)
     if session._commands.problem:
-        with pytest.raises(MetaCommandError, match="can't be sandboxed"):
+        with pytest.raises(MetacommandError, match="can't be sandboxed"):
             session.run_metacommand("sandbox", "")
         pytest.skip("the sandbox can't run here, so it can't be turned off")
     session.run_metacommand("sandbox", "")
@@ -374,7 +374,7 @@ def test_folders_can_be_added(qtbot, places):
     ]
     session, picked_backend, _ = start_session(qtbot, places, answers)
     for given in [str(Path.home()), str(places), "missing"]:
-        with pytest.raises(MetaCommandError):
+        with pytest.raises(MetacommandError):
             session.run_metacommand("add-dir", given)
     with qtbot.waitSignal(session.pick_folder_requested):
         session.run_metacommand("add-dir", "")
@@ -1095,7 +1095,7 @@ def test_commands_changes_are_the_sessions(qtbot, places, monkeypatch):
         session.run_metacommand("rewind", "")
     session.answer(asked.args[0]["name"], "button")
     assert (places / "a.txt").read_text() == "one\n"
-    with pytest.raises(MetaCommandError, match="hasn't changed any files"):
+    with pytest.raises(MetacommandError, match="hasn't changed any files"):
         session.run_metacommand("git", "")
     session.close()
     # The review outlives the tab.
@@ -1381,10 +1381,10 @@ def test_git_segment_shows_the_sessions_files(qtbot, places, monkeypatch):
 
 
 # A meta-command that can't be done says why, naming itself, for a popup to show.
-def test_a_failed_meta_command_says_why(qtbot, places, tmp_path, monkeypatch):
+def test_a_failed_metacommand_says_why(qtbot, places, tmp_path, monkeypatch):
     monkeypatch.setattr(gui.meta_commands, "METACOMMANDS", gui.meta_commands.METACOMMANDS | harness.tab.METACOMMANDS)
     session, _, _ = start_session(qtbot, places, [])
-    commands = MetaCommands(None, Sounds(gui.settings.Settings(tmp_path / "s.toml", "harness")), Theme(), Fonts())
+    commands = Metacommands(None, Sounds(gui.settings.Settings(tmp_path / "s.toml", "harness")), Theme(), Fonts())
     reasons = []
     session.error_popup_requested.connect(reasons.append)
     assert commands.run(session, "/git") == "failed" and reasons == [
@@ -1436,7 +1436,7 @@ def test_the_review_follows_the_workspace(qtbot, places, monkeypatch):
     subprocess.run(["git", "-C", str(folder), "checkout", "--", "a.txt"], check=True)
     qtbot.waitUntil(lambda: (places / "a.txt").read_text() == "one\n", timeout=5000)
     assert git("status", "--porcelain") == ""
-    with pytest.raises(MetaCommandError, match="hasn't changed any files"):
+    with pytest.raises(MetacommandError, match="hasn't changed any files"):
         session.run_metacommand("git", "")
     session.close()
     assert folder.exists()

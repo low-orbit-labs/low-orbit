@@ -8,7 +8,7 @@ import gui.dialogues
 
 # The Settings page's switch for deleting the dialogues left unchanged for 30 days as they're read, like a chat's or a
 # workspace's sessions. The setting is in the app's own table.
-class AutoDeleteSetting(QObject):
+class AutoDeleteSwitch(QObject):
     enabled_changed = PySide6.QtCore.Signal()
 
     def __init__(self, settings: Settings, parent: QObject | None = None):

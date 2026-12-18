@@ -15,9 +15,9 @@ FocusScope {
     // The search that finds the find bar's text, for the bar to step through and count.
     readonly property alias matches: search
     onFindingChanged: if (!finding) focusInput()
-    // The app's popups for the status bar, and its other popups, like the terminal's for /ssh. Empty if it has none.
-    property url statusPopups
-    property url popups
+    // The app's popups for the status bar, and those only its meta-commands open, like /ssh's. Empty if it has none.
+    property url statusBarPopups
+    property url metacommandPopups
     // The input box, which an app's popup can open above, like the harness's /btw answer.
     readonly property Item input: inputBox
     // Prose, like a chat's, holds at most 140 characters a line, in a column down the middle with the input box; a
@@ -54,7 +54,7 @@ FocusScope {
 
     // Runs a meta-command from its keybinding. One that needs an argument, like /name, goes in the input box instead.
     function runCommand(name) {
-        const text = MetaCommands.press(tab.session, name);
+        const text = Metacommands.press(tab.session, name);
         if (text !== "") {
             inputBox.fill(text);
             inputBox.forceActiveFocus();
@@ -285,7 +285,7 @@ FocusScope {
             // Meta-commands, like /name, are the same in every app. Anything else goes to the session. A meta-command
             // that fails stays in the input, outlined red, and a popup says why.
             onSubmitted: text => {
-                const result = MetaCommands.run(tab.session, text);
+                const result = Metacommands.run(tab.session, text);
                 if (result === "other")
                     tab.session.submit(text);
                 else if (result === "failed")
@@ -398,7 +398,7 @@ FocusScope {
             status: tab.session.status
             pickedBackend: tab.session.picked_backend
             pickedAssistantBackend: tab.session.picked_assistant_backend ?? null
-            popups: tab.statusPopups
+            popups: tab.statusBarPopups
             onOpenPage: kind => tab.openPage(kind)
             onRunCommand: command => tab.session.run(command)
             onInsertText: text => inputBox.insertText(text)
@@ -500,7 +500,7 @@ FocusScope {
 
     // Meta-commands complete in every tab. A session that completes the rest of its input, like the terminal's, gives
     // its own completion.
-    MetaCommandCompletion {
+    MetacommandCompletion {
         id: completion
         session: tab.session.completion ?? null
     }
@@ -567,11 +567,11 @@ FocusScope {
         font: sizer.font
     }
 
-    // The app's popups that aren't the status bar's, which its session opens with open(action, query). They're given the
-    // tab, and closing one gives the input the keys back.
+    // The app's meta-command popups, which its session opens with open(action, query). They're given the tab, and
+    // closing one gives the input the keys back.
     Loader {
         id: appPopups
-        Component.onCompleted: if (tab.popups.toString() !== "") setSource(tab.popups, { tab: tab })
+        Component.onCompleted: if (tab.metacommandPopups.toString() !== "") setSource(tab.metacommandPopups, { tab: tab })
         onLoaded: {
             for (const each of item.data) {
                 if (each instanceof Popup)
@@ -586,8 +586,8 @@ FocusScope {
     }
 
     // Why the session couldn't do a meta-command, like the harness's /git with no changes.
-    ErrorReasonPopup {
-        id: errorReasonPopup
+    ErrorPopup {
+        id: errorPopup
         onClosed: tab.focusInput()
     }
 
@@ -597,7 +597,7 @@ FocusScope {
         ignoreUnknownSignals: true
 
         function onError_popup_requested(reason) {
-            errorReasonPopup.show(reason);
+            errorPopup.show(reason);
         }
 
         function onFill_requested(text) {
@@ -645,7 +645,7 @@ FocusScope {
 
         function onListening_failed(owner, error) {
             if (owner === tab.session)
-                errorReasonPopup.show(error);
+                errorPopup.show(error);
         }
     }
 }

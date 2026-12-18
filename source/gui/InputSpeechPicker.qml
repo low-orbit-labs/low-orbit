@@ -1,7 +1,7 @@
 import QtQuick
 
 // Picks what hears voice input: Whisper, on this computer, or a provider that's set up and has speech.
-StatusPopup {
+RowListPopup {
     id: picker
     onAboutToShow: AI.refresh()
 

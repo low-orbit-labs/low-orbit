@@ -45,13 +45,13 @@ def find_command_name(text: str) -> tuple[tuple[int, int], str] | None:
 # Raised by a session's run_metacommand when it can't do a meta-command, to say why: a full sentence of Markdown that names
 # the meta-command as code, like "The meta-command `/compact` has nothing new to compact." The text stays in the
 # input, outlined red, to fix or try again, and a popup shows the reason.
-class MetaCommandError(Exception):
+class MetacommandError(Exception):
     pass
 
 
 # Meta-commands work the same in every app's tabs. They act through the tab's session, which provides last_output,
 # set_name, kill, picked_backend, popup_requested, error_popup_requested, run_metacommand and history.
-class MetaCommands(QObject):
+class Metacommands(QObject):
     def __init__(self, tabs: Tabs, sounds: Sounds, theme: Theme, fonts: Fonts, parent: QObject | None = None):
         super().__init__(parent)
         self._tabs = tabs
@@ -100,7 +100,7 @@ class MetaCommands(QObject):
         name, *arguments = text[1:].split()
         try:
             if "<" in METACOMMANDS[name][0] and not arguments:
-                raise MetaCommandError(f"The meta-command `/{name}` needs an argument.")
+                raise MetacommandError(f"The meta-command `/{name}` needs an argument.")
             if name == "close":
                 self._sounds.play("closed")
                 # Later, so the tab isn't removed while the key that submitted this is still being handled.
@@ -109,27 +109,27 @@ class MetaCommands(QObject):
                 session.set_name(" ".join(arguments))
             elif name == "copy":
                 if not (output := session.last_output):
-                    raise MetaCommandError("The meta-command `/copy` has nothing to copy yet.")
+                    raise MetacommandError("The meta-command `/copy` has nothing to copy yet.")
                 QGuiApplication.clipboard().setText(output)
             elif name == "stop":
                 if not session.kill():
-                    raise MetaCommandError("The meta-command `/stop` found nothing running.")
+                    raise MetacommandError("The meta-command `/stop` found nothing running.")
             elif name == "model" and arguments:
                 words = " ".join(arguments)
                 if not session.picked_backend.pick_model(words):
-                    raise MetaCommandError(
+                    raise MetacommandError(
                         f"The meta-command `/model` found no single model matching {ai.markdown.make_code_span(words)}."
                     )
             elif name == "effort" and arguments:
                 if not (efforts := session.picked_backend.efforts):
-                    raise MetaCommandError(
+                    raise MetacommandError(
                         "The meta-command `/effort` can't set an effort, since the model picked has no effort levels."
                     )
                 if arguments[0] not in efforts:
                     *others, last = [f"`{effort}`" for effort in efforts]
                     listed = f"{', '.join(others)} or {last}" if others else last
                     given = ai.markdown.make_code_span(arguments[0])
-                    raise MetaCommandError(f"The meta-command `/effort` takes {listed}, not {given}.")
+                    raise MetacommandError(f"The meta-command `/effort` takes {listed}, not {given}.")
                 session.picked_backend.set_effort(arguments[0])
             # With no argument, both open the status bar's model picker, which has the efforts too.
             elif name in ("model", "effort"):
@@ -141,7 +141,7 @@ class MetaCommands(QObject):
             # Anything else is the app's own, like the chat's /retry. The session runs it with the text after the name.
             else:
                 session.run_metacommand(name, text[1 + len(name) :].strip())
-        except MetaCommandError as error:
+        except MetacommandError as error:
             session.error_popup_requested.emit(str(error))
             return "failed"
         return "done"
@@ -150,7 +150,7 @@ class MetaCommands(QObject):
 # Colors a meta-command's name green in the input. A name no meta-command has turns red once none starts with it, so
 # not while one is still being typed. A subclass colors any other input in highlight_input, which gets the line's text
 # and the whole input's.
-class MetaCommandHighlighter(QSyntaxHighlighter):
+class MetacommandHighlighter(QSyntaxHighlighter):
     # Pass fonts for an input box in the prose font, so meta-commands and code show in the code font.
     def __init__(
         self,
@@ -199,7 +199,7 @@ class MetaCommandHighlighter(QSyntaxHighlighter):
 
 # Completes meta-commands on Tab, and shows a single match as ghost text. Everything else, even a meta-command's
 # arguments, is left to the session's own completion.
-class MetaCommandCompletion(QObject):
+class MetacommandCompletion(QObject):
     ghost_changed = PySide6.QtCore.Signal()
     options_changed = PySide6.QtCore.Signal()
     # Asks the input box to show this text, with its cursor at this position.

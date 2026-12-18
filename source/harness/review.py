@@ -2,7 +2,7 @@ from pathlib import Path
 from subprocess import CompletedProcess
 from tempfile import TemporaryDirectory
 from PySide6.QtCore import QCoreApplication, QFileSystemWatcher, QObject, QTimer
-from gui.meta_commands import MetaCommandError
+from gui.meta_commands import MetacommandError
 from harness.workspace_files import ToolError, WorkspaceFiles
 
 import os
@@ -125,7 +125,7 @@ class Review(QObject):
     # Makes the worktree in folder, the session's, replacing any made before, for the paths the session changed, which
     # are relative to the workspace. Each file starts as the repository has it staged, or as the workspace has it if it
     # isn't staged. The session's changes, as its turns keep them, are then merged in, with conflict markers where both
-    # changed the same lines. Returns the worktree's folder, or raises MetaCommandError with why it can't be made. The
+    # changed the same lines. Returns the worktree's folder, or raises MetacommandError with why it can't be made. The
     # workspace's files are reached only through files.
     def make_worktree(
         self,
@@ -142,7 +142,7 @@ class Review(QObject):
             found = run_git(workspace, "rev-parse", "--show-toplevel", "--show-prefix")
             lines = os.fsdecode(found.stdout).split("\n")
             if found.returncode != 0 or len(lines) < 2:
-                raise MetaCommandError("The meta-command `/git` needs the workspace to be in a git repository.")
+                raise MetacommandError("The meta-command `/git` needs the workspace to be in a git repository.")
             root, prefix = Path(lines[0]), lines[1]
             return root, prefix
 
@@ -166,7 +166,7 @@ class Review(QObject):
                 not base
                 or run_git(root, "worktree", "add", "--no-checkout", "--detach", str(worktree), base).returncode != 0
             ):
-                raise MetaCommandError("The meta-command `/git` couldn't make a worktree for the review.")
+                raise MetacommandError("The meta-command `/git` couldn't make a worktree for the review.")
             # Its index holds everything in its commit, but only the session's files are in its working tree. The others
             # are marked skip-worktree, so git doesn't look for them.
             run_git(worktree, "read-tree", base)

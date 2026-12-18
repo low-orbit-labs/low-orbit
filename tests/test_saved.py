@@ -1,7 +1,7 @@
 from pathlib import Path
 from PySide6.QtCore import QUrl
 from chat.chats import ChatTurn, SavedChats
-from gui.auto_delete_setting import AutoDeleteSetting
+from gui.auto_delete_switch import AutoDeleteSwitch
 from gui.dialogues import Attachment, Dialogue, WebSearch
 from harness.recent_workspaces import RecentWorkspaces
 from harness.sessions import MessageStep, SessionTurn, TextStep
@@ -275,7 +275,7 @@ def test_old_dialogues_are_deleted_with_the_setting_on(saved_sessions, tmp_path)
 
 # The Settings page's switch for deleting old dialogues writes the setting in the app's own table.
 def test_auto_delete_is_switched_in_the_apps_settings(qtbot, tmp_path):
-    switch = AutoDeleteSetting(fakes.Settings({}).override_with(tmp_path / "settings.toml"))
+    switch = AutoDeleteSwitch(fakes.Settings({}).override_with(tmp_path / "settings.toml"))
     assert not switch.enabled
     with qtbot.waitSignal(switch.enabled_changed):
         switch.set_enabled(True)

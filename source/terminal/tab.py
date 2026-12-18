@@ -7,7 +7,7 @@ from ai.llm import LLM, TokenUsage
 from ai.picked_backend import PickedBackend
 from gui.fonts import Fonts
 from gui.history import History
-from gui.meta_commands import MetaCommandError
+from gui.meta_commands import MetacommandError
 from gui.response_blocks import ResponseBlocks
 from gui.theme import Theme
 from shell.output import Output
@@ -491,11 +491,11 @@ class TerminalTab(QObject):
 
         def cat(path: Path):
             if not path.is_file():
-                raise MetaCommandError(
+                raise MetacommandError(
                     f"The meta-command `/cat` found no file at {ai.markdown.make_code_span(argument)}."
                 )
             if path.stat().st_size > CAT_LIMIT:
-                raise MetaCommandError(
+                raise MetacommandError(
                     f"The meta-command `/cat` shows files up to {CAT_LIMIT // 1000} kB, and "
                     f"{ai.markdown.make_code_span(argument)} is bigger."
                 )
@@ -504,7 +504,7 @@ class TerminalTab(QObject):
             except UnicodeDecodeError:
                 text = None
             if text is None or "\0" in text:
-                raise MetaCommandError(
+                raise MetacommandError(
                     f"The meta-command `/cat` can't show {ai.markdown.make_code_span(argument)}, since it isn't text."
                 )
 
@@ -542,17 +542,17 @@ class TerminalTab(QObject):
             # /ssh takes no argument: its popup lists the machines logged in to, and a new connection.
             if name == "ssh":
                 if words:
-                    raise MetaCommandError(
+                    raise MetacommandError(
                         "The meta-command `/ssh` takes no argument: it lists the machines to log in to."
                     )
                 if self._shell is not self._local:
-                    raise MetaCommandError(
+                    raise MetacommandError(
                         "The meta-command `/ssh` can't run in a tab that's on another machine already."
                     )
                 self.popup_requested.emit("ssh", "")
                 return
             if len(words) > 1:
-                raise MetaCommandError(
+                raise MetacommandError(
                     f"The meta-command `/{name}` takes one path, so put quotes around a path with spaces."
                 )
             if self._remote:
@@ -567,20 +567,20 @@ class TerminalTab(QObject):
                     self._apps.open_remote_harness(self._ssh, folder)
                     return
                 if name == "harness":
-                    raise MetaCommandError(
+                    raise MetacommandError(
                         "The meta-command `/harness` can't open a folder on another machine in "
                         f"{ai.markdown.escape(self._apps.harness_name)}."
                     )
-                raise MetaCommandError(f"The meta-command `/{name}` works only with this machine's files.")
+                raise MetacommandError(f"The meta-command `/{name}` works only with this machine's files.")
             path = self._folder / Path(*words).expanduser()
             {"cat": cat, "harness": self._apps.open_harness, "editor": self._apps.open_editor}[name](path)
         # shlex.split fails on a quote left open, and expanduser on a ~ before a name that isn't a user's.
         except ValueError, RuntimeError:
-            raise MetaCommandError(
+            raise MetacommandError(
                 f"The meta-command `/{name}` can't read {ai.markdown.make_code_span(argument)} as a path."
             )
         except OSError as error:
-            raise MetaCommandError(
+            raise MetacommandError(
                 f"The meta-command `/{name}` couldn't read {ai.markdown.make_code_span(argument)}: "
                 f"{ai.markdown.escape(error.strerror or str(error))}."
             )
