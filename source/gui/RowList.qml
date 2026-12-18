@@ -6,7 +6,7 @@ import QtQuick.Layouts
 // chats. An item can have buttons, each {name, icon, tip}. An item or a button with confirm, {text, button}, asks
 // first.
 ListView {
-    id: list
+    id: rowList
     property var rows: []
     // Whether the rows are a tree, like folders and files: each is indented by its depth, and a folder starts with a
     // triangle that opens or closes it.
@@ -67,9 +67,9 @@ ListView {
 
     function pick(data) {
         if (data.confirm)
-            confirmation.ask(data.confirm, () => list.picked(data));
+            confirmation.ask(data.confirm, () => rowList.picked(data));
         else
-            list.picked(data);
+            rowList.picked(data);
     }
 
     // The model is set here rather than bound, so new rows, like when a folder in a tree opens, keep the scroll and
@@ -98,12 +98,12 @@ ListView {
         readonly property bool isItem: modelData.kind === "item"
         readonly property bool expandable: modelData.expanded === true || modelData.expanded === false
         // Where the row starts, after its indent in a tree, and where its icon goes, after a folder's triangle.
-        readonly property real lead: list.tree ? 8 + 16 * (modelData.depth ?? 0) : 8
+        readonly property real lead: rowList.tree ? 8 + 16 * (modelData.depth ?? 0) : 8
         readonly property real iconX: expandable ? lead + 16 : lead
         width: ListView.view.width
-        height: isItem ? list.rowHeight : implicitHeight
+        height: isItem ? rowList.rowHeight : implicitHeight
         // The text follows the icon, unless an item in a tree has none, like the top folder.
-        leftPadding: !isItem ? lead : list.tree && modelData.icon === "" ? iconX : iconX + 20
+        leftPadding: !isItem ? lead : rowList.tree && modelData.icon === "" ? iconX : iconX + 20
         // Clear of the buttons while they show, and of its detail.
         rightPadding: 8 + (buttons.visible ? buttons.width : 0) + (detail.visible ? detail.implicitWidth + 12 : 0)
         topPadding: 4
@@ -118,7 +118,7 @@ ListView {
 
         background: Rectangle {
             radius: 8
-            color: row.isItem && (hover.hovered || row.modelData.picked || row.ListView.isCurrentItem && list.activeFocus) ? list.raisedColor : "transparent"
+            color: row.isItem && (hover.hovered || row.modelData.picked || row.ListView.isCurrentItem && rowList.activeFocus) ? rowList.raisedColor : "transparent"
         }
 
         // Codicons' triangle-down when open and triangle-right when closed.
@@ -169,11 +169,11 @@ ListView {
             onTapped: eventPoint => {
                 const data = row.modelData;
                 if (row.expandable && eventPoint.position.x < row.iconX)
-                    list.toggled(data);
+                    rowList.toggled(data);
                 else if (iconHover.hovered)
-                    list.acted(data, data.icon_button.name);
+                    rowList.acted(data, data.icon_button.name);
                 else
-                    list.pick(data);
+                    rowList.pick(data);
             }
         }
 
@@ -214,9 +214,9 @@ ListView {
                         const data = row.modelData;
                         const name = modelData.name;
                         if (modelData.confirm)
-                            confirmation.ask(modelData.confirm, () => list.acted(data, name));
+                            confirmation.ask(modelData.confirm, () => rowList.acted(data, name));
                         else
-                            list.acted(data, name);
+                            rowList.acted(data, name);
                     }
 
                     background: Rectangle {

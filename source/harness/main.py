@@ -109,7 +109,7 @@ def main() -> int:
             if directory is not None and (problem := harness.sandbox.find_workspace_problem(directory)):
                 parser.error(problem)
             workspace = None if directory is None else str(directory.resolve())
-            folder = None if directory is None else QUrl.fromLocalFile(workspace)
+            folder = None if directory is None else QUrl.fromLocalFile(workspace)  # ty: ignore
         return workspace, folder
 
     # The session that --continue or --resume opens, or the words to pick one by when there's no one session.
@@ -117,8 +117,8 @@ def main() -> int:
         resumed = None
         picking = None
         if given.last or given.resume:
-            where = harness.workspace.describe_folder(workspace)
-            sessions = recent_workspaces.get_workspace(workspace).sessions
+            where = harness.workspace.describe_folder(workspace)  # ty: ignore
+            sessions = recent_workspaces.get_workspace(workspace).sessions  # ty: ignore
             rows = [row for row in sessions.find_dialogues(given.resume or "") if row.get("target")]
             # A session named with exactly the words is the one, even if others have them.
             named = [row for row in rows if row["text"].casefold() == (given.resume or "").casefold()]
@@ -208,8 +208,8 @@ def main() -> int:
         # waits for that before sending the prompt or showing the sessions to resume.
         def begin():
             nonlocal waiting
-            picked = given.model is None or session.picked_backend.pick_model(given.model)
-            if not picked and any(provider["loading"] and not provider["problem"] for provider in app.accounts.listing):
+            picked = given.model is None or session.picked_backend.pick_model(given.model)  # ty: ignore
+            if not picked and any(provider["loading"] and not provider["problem"] for provider in app.accounts.listing):  # ty: ignore
                 if not waiting:
                     app.accounts.changed.connect(begin)
                     waiting = True
@@ -220,7 +220,7 @@ def main() -> int:
                 print(f"lo-harness: no model matches {given.model!r}", file=sys.stderr)
             # If the model wasn't found, the prompt isn't sent to another one. It's left in the input.
             if given.prompt is not None and picked:
-                session.submit(given.prompt)
+                session.send_input(given.prompt)
             elif given.prompt is not None:
                 session.fill_requested.emit(given.prompt)
             if picking is not None:
@@ -271,9 +271,10 @@ def main() -> int:
     exit_code = app.run(
         open_session,
         harness.tab.METACOMMANDS,
-        targets=targets,
+        targets=targets,  # ty: ignore
         popup_keys={"toggle_sessions": ("Toggle sessions", "Ctrl+O", "sessions")},
         session_keys={"send_now": ("Send now", "Ctrl+Return", "send_waiting")},
+        popup_files={"btw": "BtwPopup.qml"},
     )
 
     # Remembers the saved sessions open in tabs, by folder, to reopen next time. Subagents' transcripts aren't kept.

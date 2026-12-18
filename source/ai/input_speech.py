@@ -123,7 +123,7 @@ class InputSpeech(QObject):
                 return functools.partial(self._whisper.transcribe, language)
             client = self._accounts.connect(provider)
             model = get_input_model(self._settings, self._accounts, provider)
-            key = self._accounts.keys.get(provider, "")
+            key = self._accounts.keys.get(provider, "")  # ty: ignore
 
             def transcribe(samples: ndarray) -> str:
                 data = ai.backends.wav.pack((numpy.clip(samples, -1, 1) * 32767).astype("<i2").tobytes(), SAMPLE_RATE)

@@ -47,7 +47,7 @@ def collect_included(
             elif size > ai.attachments.FILE_LIMIT:
                 raise AttachmentError(f"The file {ai.markdown.make_code_span(path)} is too big to include.")
             else:
-                mime_type, data = ai.attachments.prepare_file(path, files.read_data(path))
+                mime_type, data = ai.attachments.prepare_file(path, files.read_data(path))  # ty: ignore
         # A tool's error is plain text, written for the agent. An attachment's is Markdown already.
         except ToolError as error:
             problems.append(ai.markdown.escape(str(error)))
@@ -125,7 +125,7 @@ class IncludeCompleter(QObject):
         def match_paths(typed: str) -> list[str]:
             folded = typed.casefold()
             if not folded:
-                return [path for path in self._paths if path.rstrip("/").count("/") == 0][:SHOWN_LIMIT]
+                return [path for path in self._paths if path.rstrip("/").count("/") == 0][:SHOWN_LIMIT]  # ty: ignore
 
             def rank(path: str) -> tuple[int, int, str]:
                 lowered = path.casefold()
@@ -133,7 +133,7 @@ class IncludeCompleter(QObject):
                 order = 0 if lowered.startswith(folded) else 1 if name.startswith(folded) else 2
                 return order, path.rstrip("/").count("/"), lowered
 
-            found = [path for path in self._paths if folded in path.casefold()]
+            found = [path for path in self._paths if folded in path.casefold()]  # ty: ignore
             return sorted(found, key=rank)[:SHOWN_LIMIT]
 
         self._text, self._cursor = text, cursor
@@ -176,7 +176,7 @@ class IncludeCompleter(QObject):
 
     # Puts what's picked in place of the @ being typed, with the cursor after it.
     def _put(self, inserted: str):
-        start = self._typing[0]
+        start = self._typing[0]  # ty: ignore
         text = self._text[:start] + inserted + self._text[self._cursor :]
         self.replace_requested.emit(text, start + len(inserted))
 

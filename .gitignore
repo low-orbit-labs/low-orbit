@@ -8,7 +8,6 @@ wheels/
 .cache/
 source/gui/fonts/
 source/ai/backends/models/
-uv.lock
 
 AGENTS.md
 .envrc

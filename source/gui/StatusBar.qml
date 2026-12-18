@@ -3,13 +3,13 @@ import QtQuick.Controls
 import QtQuick.Layouts
 
 ToolBar {
-    id: bar
+    id: statusBar
     required property var status
     // The tab's own model, which the model picker changes, and the tab's own assistant model in an app that has one,
     // like the chat. Without one, the picker changes the app's default assistant.
     property var pickedBackend: null
     property var pickedAssistantBackend: null
-    // The app's own popups, which its segments open with open(action, segment, query). They're given the bar.
+    // The app's own popups, which its segments open with open(action, segment, query). They get the bar as statusBar.
     property url popups
     signal openPage(string kind)
     signal runCommand(string command)
@@ -33,8 +33,8 @@ ToolBar {
         interval: 1000
         repeat: true
         triggeredOnStart: true
-        running: bar.visible
-        onTriggered: bar.status.refresh()
+        running: statusBar.visible
+        onTriggered: statusBar.status.refresh()
     }
 
     component Segment: RowLayout {
@@ -76,12 +76,12 @@ ToolBar {
 
     function activate(segment, query) {
         if (segment.action.startsWith("/")) {
-            bar.pressCommand(segment.action.slice(1));
+            statusBar.pressCommand(segment.action.slice(1));
             return;
         }
         if (segment.action === "model" || segment.action === "assistant") {
-            picker.pickedBackend = segment.action === "model" ? bar.pickedBackend
-                : bar.pickedAssistantBackend ?? AI.assistant;
+            picker.pickedBackend = segment.action === "model" ? statusBar.pickedBackend
+                : statusBar.pickedAssistantBackend ?? AI.assistant;
             picker.openAbove(segment);
             return;
         }
@@ -94,7 +94,7 @@ ToolBar {
         for (const segments of [leftSegments, rightSegments]) {
             for (let index = 0; index < segments.count; index++) {
                 if (segments.itemAt(index).action === action) {
-                    bar.activate(segments.itemAt(index), query);
+                    statusBar.activate(segments.itemAt(index), query);
                     return;
                 }
             }
@@ -103,17 +103,17 @@ ToolBar {
 
     ModelPicker {
         id: picker
-        onOpenPage: kind => bar.openPage(kind)
-        onClosed: bar.popupClosed()
+        onOpenPage: kind => statusBar.openPage(kind)
+        onClosed: statusBar.popupClosed()
     }
 
     Loader {
         id: appPopups
-        Component.onCompleted: if (bar.popups.toString() !== "") setSource(bar.popups, { bar: bar })
+        Component.onCompleted: if (statusBar.popups.toString() !== "") setSource(statusBar.popups, { statusBar: statusBar })
         onLoaded: {
             for (const each of item.data) {
                 if (each instanceof Popup)
-                    each.closed.connect(bar.popupClosed);
+                    each.closed.connect(statusBar.popupClosed);
             }
         }
     }
@@ -124,11 +124,11 @@ ToolBar {
 
         Repeater {
             id: leftSegments
-            model: bar.status.left
+            model: statusBar.status.left
 
             Segment {
                 id: leftSegment
-                onActivated: bar.activate(leftSegment)
+                onActivated: statusBar.activate(leftSegment)
             }
         }
 
@@ -138,11 +138,11 @@ ToolBar {
 
         Repeater {
             id: rightSegments
-            model: bar.status.right
+            model: statusBar.status.right
 
             Segment {
                 id: rightSegment
-                onActivated: bar.activate(rightSegment)
+                onActivated: statusBar.activate(rightSegment)
             }
         }
     }

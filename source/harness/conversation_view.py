@@ -13,8 +13,6 @@ from harness.workspace_files import WorkspaceFiles
 
 import time
 
-import PySide6.QtCore
-
 import ai.attachments
 import gui.markdown
 import gui.response_blocks
@@ -59,9 +57,6 @@ def make_block(command: str = "", output: str = "", status: int = 0, **fields) -
 # which every other block comes before. printed(step) returns what the step's command has printed so far, or None if
 # that isn't known.
 class ConversationView(QObject):
-    # Why compacting failed when no block shows it, as Markdown.
-    compacting_failed = PySide6.QtCore.Signal(str)
-
     def __init__(
         self,
         conversation: Conversation,
@@ -101,6 +96,11 @@ class ConversationView(QObject):
         self._clock_timer.timeout.connect(self._show_duration)
         theme.changed.connect(self._show_replies)
         fonts.changed.connect(self._show_replies)
+
+    # Whether a /compact asked for the compacting going on, so its block shows how it ends.
+    @property
+    def compacting_asked(self) -> bool:
+        return self._compact_row is not None
 
     # Adds a block above those of the waiting messages, and returns its row.
     def add(self, entry: dict) -> int:
@@ -171,7 +171,7 @@ class ConversationView(QObject):
         if steps and not isinstance(steps[-1], MessageStep):
             row = self._places[id(steps[-1])]["row"]
         elif turn.note and not steps:
-            row = self.rows[self._conversation.replying]
+            row = self.rows[self._conversation.replying]  # ty: ignore
         else:
             row = self.add(make_block())
         self._places[id(step)] = {"step": step, "row": row, "expanded": False}
@@ -269,8 +269,7 @@ class ConversationView(QObject):
             self.blocks.update(self.rows[count], "divider", COMPACTING_DIVIDER)
 
     # Shows how compacting ended. The block of a /compact that asked for it becomes the divider, or shows why it
-    # failed. Compacting that started by itself shows a notice only if it failed, since the waiting message shows the
-    # divider.
+    # failed. Compacting that started by itself has no block, since the waiting message shows the divider.
     def end_compacting(self, count: int, text: str, status: int):
         if status == 0:
             self._divider_row = None
@@ -285,10 +284,8 @@ class ConversationView(QObject):
             self.blocks.update(row, "divider", "")
             self.blocks.update(row, "output", gui.markdown.render(text, self._theme, self._fonts))
             self.blocks.update(row, "status", status)
-        elif status:
-            if count < len(self.rows):
-                self.blocks.update(self.rows[count], "divider", "")
-            self.compacting_failed.emit(text)
+        elif status and count < len(self.rows):
+            self.blocks.update(self.rows[count], "divider", "")
 
     # The summary of the first summary_cutoff turns no longer stands, so nothing shows the divider.
     def forget_summary(self, summary_cutoff: int):

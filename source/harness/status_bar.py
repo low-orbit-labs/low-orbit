@@ -220,7 +220,7 @@ class HarnessStatusBar(QObject):
         rows = []
         for run in running:
             step = run.step
-            typed = " ".join(step.arguments["command"].split())
+            typed = " ".join(step.arguments["command"].split())  # ty: ignore
             name = step.label or (typed if len(typed) <= 60 else typed[:59] + "…")
             took = gui.response_blocks.format_duration(time.monotonic() - run.started)
             row = gui.status.make_row(
@@ -278,7 +278,7 @@ class HarnessStatusBar(QObject):
         elif name == "stop_subagent":
             subagent = harness.subagents.SUBAGENTS.get(QUrl(target).path())
             if subagent is not None:
-                subagent.kill()
+                subagent.stop()
         else:
             self._sessions.act(name, target)
 

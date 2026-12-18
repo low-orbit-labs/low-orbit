@@ -2,9 +2,8 @@ import QtQuick
 import QtQuick.Controls
 import QtQuick.Layouts
 
-// A box on a page holding related settings, under a heading.
 Frame {
-    id: section
+    id: settingsSection
     property string title
     default property alias content: column.data
     Layout.fillWidth: true
@@ -22,8 +21,8 @@ Frame {
         spacing: 12
 
         Label {
-            visible: section.title !== ""
-            text: section.title
+            visible: settingsSection.title !== ""
+            text: settingsSection.title
             font.bold: true
         }
     }

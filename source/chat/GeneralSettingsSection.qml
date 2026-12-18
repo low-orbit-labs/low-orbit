@@ -4,8 +4,7 @@ import QtQuick.Layouts
 import gui
 import chat
 
-// The chat's General block on the Settings page: whether old chats are deleted.
-PageSection {
+SettingsSection {
     title: "General"
 
     RowLayout {
@@ -13,7 +12,7 @@ PageSection {
 
         Label {
             Layout.fillWidth: true
-            text: "Delete unpinned chats after 30 days"
+            text: "Delete chats after 30 days"
         }
 
         SettingsSwitch {

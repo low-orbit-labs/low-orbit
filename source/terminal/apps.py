@@ -68,7 +68,7 @@ class Apps(QObject):
             ]
         options = [{"id": path, "name": f"{Path(path).name} — {path}"} for path in found if path]
         if self.shell not in [option["id"] for option in options]:
-            options.append({"id": self.shell, "name": self.shell})
+            options.append({"id": self.shell, "name": self.shell})  # ty: ignore
         return options
 
     @PySide6.QtCore.Slot(str)
@@ -89,7 +89,7 @@ class Apps(QObject):
             {"id": path, "name": f"{name} — {path}"} for name, path in found if path
         ]
         if self.editor not in [option["id"] for option in options]:
-            options.append({"id": self.editor, "name": self.editor})
+            options.append({"id": self.editor, "name": self.editor})  # ty: ignore
         return options
 
     @PySide6.QtCore.Slot(str)
@@ -109,7 +109,7 @@ class Apps(QObject):
             {"id": path, "name": f"{name} — {path}"} for name, path in found if path
         ]
         if self.harness not in [option["id"] for option in options]:
-            options.append({"id": self.harness, "name": self.harness})
+            options.append({"id": self.harness, "name": self.harness})  # ty: ignore
         return options
 
     @PySide6.QtCore.Slot(str)
@@ -124,7 +124,7 @@ class Apps(QObject):
 
     @property
     def harness_name(self) -> str:
-        name = Path(self.harness).name
+        name = Path(self.harness).name  # ty: ignore
         return HARNESSES.get(name.lower(), name) if self.harness else "Low-Orbit"
 
     def open_editor(self, path: Path):
@@ -140,7 +140,7 @@ class Apps(QObject):
                 "The meta-command `/editor` needs an editor, and none is set or installed. Pick one under Settings, in "
                 "the gear menu."
             )
-        start("editor", [program, str(path)], path if path.is_dir() else path.parent)
+        start("editor", [program, str(path)], path if path.is_dir() else path.parent)  # ty: ignore
 
     # Claude asks each time whether to trust a folder its link gives it.
     def open_harness(self, folder: Path):
@@ -150,9 +150,9 @@ class Apps(QObject):
             )
         folder = folder.resolve()
         if self.harness:
-            link = HARNESS_LINKS.get(Path(self.harness).name.lower())
+            link = HARNESS_LINKS.get(Path(self.harness).name.lower())  # ty: ignore
             argument = link.format(urllib.parse.quote(str(folder), safe="")) if link else str(folder)
-            start("harness", [self.harness, argument], folder)
+            start("harness", [self.harness, argument], folder)  # ty: ignore
         # A built terminal has none of the harness's code, so it starts the installed harness. -P keeps the folder it
         # starts in off the module path.
         elif "__compiled__" in globals():

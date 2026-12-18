@@ -7,17 +7,18 @@ FocusScope {
     id: tab
     required property var session
     property Block selection: null
-    // Whether the window's find bar is open for this tab, and its text. Both are kept while another tab shows.
+    // Whether the window's find popup is open for this tab, and its text. Both are kept while another tab shows.
     property bool finding: false
     property string findText: ""
-    // Whether the find bar has the keys. The window sets it.
+    // Whether the find popup has the keys. The window sets it.
     property bool findFocused: false
-    // The search that finds the find bar's text, for the bar to step through and count.
+    // The search that finds the find popup's text, for the popup to step through and count.
     readonly property alias matches: search
     onFindingChanged: if (!finding) focusInput()
-    // The app's popups for the status bar, and those only its meta-commands open, like /ssh's. Empty if it has none.
+    // The app's popups for the status bar. Empty if it has none.
     property url statusBarPopups
-    property url metacommandPopups
+    // The app's other popups, which the session opens by action, as {action: QML file}, like the terminal's for /ssh.
+    property var popupFiles: ({})
     // The input box, which an app's popup can open above, like the harness's /btw answer.
     readonly property Item input: inputBox
     // Prose, like a chat's, holds at most 140 characters a line, in a column down the middle with the input box; a
@@ -202,10 +203,10 @@ FocusScope {
                     markdown: tab.session.prose ?? false
                     textFont: tab.textFont
                     note: entry.duration
-                    killable: entry.running
-                    onKill: tab.session.kill()
+                    stoppable: entry.running
+                    onStop: tab.session.stop()
                     actions: entry.model.command_actions ?? []
-                    onAct: name => tab.session.act(name, entry.index)
+                    onButtonClicked: name => tab.session.click_block_button(name, entry.index)
                     query: search.query
                     currentMatch: search.row === entry.index && search.field === "command" ? search.start : -1
                 }
@@ -231,7 +232,7 @@ FocusScope {
                     actions: entry.model.output_actions ?? []
                     // Only some sessions note something on their output, like the tokens a chat's reply used.
                     note: entry.model.output_note ?? ""
-                    onAct: name => tab.session.act(name, entry.index)
+                    onButtonClicked: name => tab.session.click_block_button(name, entry.index)
                     query: search.query
                     currentMatch: search.row === entry.index && search.field === "output" ? search.start : -1
                 }
@@ -276,18 +277,18 @@ FocusScope {
             rightPadding: micButton.width + 12 + (attachButton.visible ? attachButton.width + 6 : 0)
                 + (stopButton.visible ? stopButton.width + 6 : 0)
             takePaste: tab.session.attachments?.paste ?? null
-            // Not while finding, so a command ending doesn't take the keys from the find bar.
+            // Not while finding, so a command ending doesn't take the keys from the find popup.
             focus: !tab.session.running && !tab.findFocused
             mode: tab.session.mode
             modeStyle: tab.session.mode_style ?? ""
             history: tab.session.history
-            completion: completion
+            completion: metacommandCompletion
             // Meta-commands, like /name, are the same in every app. Anything else goes to the session. A meta-command
             // that fails stays in the input, outlined red, and a popup says why.
             onSubmitted: text => {
                 const result = Metacommands.run(tab.session, text);
                 if (result === "other")
-                    tab.session.submit(text);
+                    tab.session.send_input(text);
                 else if (result === "failed")
                     inputBox.reject(text);
             }
@@ -295,7 +296,7 @@ FocusScope {
             // it, and Escape drops them.
             holdEnter: micButton.voiceState !== ""
             onHeld: Voice.send()
-            onEscaped: micButton.voiceState !== "" ? Voice.cancel() : tab.session.escape()
+            onEscaped: micButton.voiceState !== "" ? Voice.cancel() : tab.session.cancel_request()
             onCopyElsewhere: if (tab.selection) tab.selection.copySelection()
             Component.onCompleted: tab.session.highlight(textDocument)
 
@@ -318,7 +319,7 @@ FocusScope {
                 ToolTip.text: "Stop"
                 ToolTip.visible: hovered
                 ToolTip.delay: 500
-                onClicked: tab.session.kill()
+                onClicked: tab.session.stop()
 
                 background: Rectangle {
                     visible: stopButton.hovered
@@ -484,7 +485,7 @@ FocusScope {
         }
     }
 
-    // While a command runs, keys go to it, but Ctrl+C only copies; the kill button interrupts.
+    // While a command runs, keys go to it, but Ctrl+C only copies; the stop button interrupts.
     Item {
         id: programKeys
         focus: !!tab.session.running && !tab.findFocused
@@ -501,11 +502,11 @@ FocusScope {
     // Meta-commands complete in every tab. A session that completes the rest of its input, like the terminal's, gives
     // its own completion.
     MetacommandCompletion {
-        id: completion
+        id: metacommandCompletion
         session: tab.session.completion ?? null
     }
 
-    // Finds the find bar's text in the blocks while it's open for the tab.
+    // Finds the find popup's text in the blocks while it's open for the tab.
     Search {
         id: search
         blocks: tab.session.blocks
@@ -567,16 +568,18 @@ FocusScope {
         font: sizer.font
     }
 
-    // The app's meta-command popups, which its session opens with open(action, query). They're given the tab, and
-    // closing one gives the input the keys back.
-    Loader {
-        id: appPopups
-        Component.onCompleted: if (tab.metacommandPopups.toString() !== "") setSource(tab.metacommandPopups, { tab: tab })
-        onLoaded: {
-            for (const each of item.data) {
+    // The app's other popups, made from popupFiles, as {action: popups}. Each is given the tab and has open(), and
+    // closing one gives the input the keys back. They're made here rather than by a Repeater, whose items outlive the
+    // tab and would call focusInput() after it's gone.
+    readonly property var appPopups: ({})
+    Component.onCompleted: {
+        for (const action in tab.popupFiles) {
+            const popups = Qt.createComponent(tab.popupFiles[action]).createObject(tab, { tab: tab });
+            for (const each of popups.data) {
                 if (each instanceof Popup)
                     each.closed.connect(tab.focusInput);
             }
+            appPopups[action] = popups;
         }
     }
 
@@ -618,7 +621,9 @@ FocusScope {
         }
 
         function onPopup_requested(action, query) {
-            if (!appPopups.item?.open(action, query))
+            if (action in tab.appPopups)
+                tab.appPopups[action].open();
+            else
                 statusBar.openAction(action, query);
         }
 

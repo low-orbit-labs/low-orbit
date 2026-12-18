@@ -31,7 +31,7 @@ def ask(request: ModelRequest, reply: ModelReply):
             # Tool results are sent as a user's turn, so a user's message right after them, like one sent while the
             # tools ran, joins that turn.
             if role == "user" and number and request.messages[number - 1]["role"] == "tool":
-                sent[-1]["parts"] += build_content(message)
+                sent[-1]["parts"] += build_content(message)  # ty: ignore
             elif role == "tool":
                 parts = [
                     {
@@ -80,8 +80,8 @@ def ask(request: ModelRequest, reply: ModelReply):
         for query in (grounding.web_search_queries or []) if grounding else []:
             if query not in queries:
                 queries.append(query)
-                request.searched(query, False)
-                request.searched(query, True)
+                request.searched(query, False)  # ty: ignore
+                request.searched(query, True)  # ty: ignore
         for source in (grounding.grounding_chunks or []) if grounding else []:
             if source.web and source.web.uri:
                 reply.sources.setdefault(source.web.uri, source.web.title or source.web.uri)
@@ -91,12 +91,12 @@ def ask(request: ModelRequest, reply: ModelReply):
     # The cited pages as {address: title}. The model gives them apart from its text.
     usage = None
     parts = []
-    stream = request.client.models.generate_content_stream(
+    stream = request.client.models.generate_content_stream(  # ty: ignore
         model=request.model, contents=build_conversation(), config=config
     )
     with contextlib.closing(stream):
         for chunk in stream:
-            if request.stopped():
+            if request.stopped():  # ty: ignore
                 break
             if chunk.prompt_feedback and chunk.prompt_feedback.block_reason:
                 raise AIError("The request was declined.")
@@ -115,7 +115,7 @@ def ask(request: ModelRequest, reply: ModelReply):
             if candidate.finish_reason == "MAX_TOKENS":
                 reply.truncated = True
     if usage and usage.total_token_count:
-        request.spend(usage.total_token_count)
+        request.tokens_used(usage.total_token_count)  # ty: ignore
     items = [part.model_dump(mode="json", exclude_none=True) for part in parts]
     reply.native = {"provider": request.provider, "model": request.model, "items": items}
     if not reply.truncated:

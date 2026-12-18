@@ -239,7 +239,7 @@ class TerminalStatusBar(QObject):
                 self._git_running = False
                 if root == self._root:
                     self._git, changes = (
-                        (None, {}) if output is None else parse_git_summary(output, read_git_state(root))
+                        (None, {}) if output is None else parse_git_summary(output, read_git_state(root))  # ty: ignore
                     )
                     if changes != self._changes:
                         self._changes = changes

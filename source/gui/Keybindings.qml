@@ -2,16 +2,13 @@ import QtQuick
 import QtQuick.Controls
 import QtQuick.Layouts
 
-PageView {
-    id: page
-    // The action whose new keys are awaited, or empty.
-    property string recording: ""
+SettingsView {
     title: "Keybindings"
 
     Repeater {
-        model: Keybindings.sections
+        model: Keymap.sections
 
-        PageSection {
+        SettingsSection {
             id: section
             required property var modelData
             title: modelData.title
@@ -31,33 +28,32 @@ PageView {
 
                     Button {
                         id: keys
-                        readonly property bool recording: page.recording === row.modelData.action
+                        property bool recording: false
                         Layout.preferredWidth: 180
                         text: recording ? "Press keys…" : row.modelData.keys || "None"
                         palette.buttonText: recording ? Theme.accent : row.modelData.keys ? Theme.text : Theme.muted
                         onClicked: {
-                            page.recording = row.modelData.action;
+                            recording = true;
                             forceActiveFocus();
                         }
-                        onActiveFocusChanged: if (!activeFocus && recording) page.recording = ""
+                        onActiveFocusChanged: if (!activeFocus) recording = false
 
-                        // While recording, keys come here before any shortcut can take them.
+                        // Ignore shortcuts while recording.
                         Keys.onShortcutOverride: event => event.accepted = recording
                         Keys.onPressed: event => {
                             if (!recording)
                                 return;
                             event.accepted = true;
                             if (event.key === Qt.Key_Escape) {
-                                page.recording = "";
+                                recording = false;
                             } else if (event.key === Qt.Key_Backspace && event.modifiers === Qt.NoModifier) {
-                                page.recording = "";
-                                Keybindings.bind(row.modelData.action, "");
+                                recording = false;
+                                Keymap.bind(row.modelData.action, "");
                             } else {
-                                const name = Keybindings.describe_key(event.key, event.modifiers);
-                                // Nothing yet while only modifiers, like Ctrl, are down.
-                                if (name !== "") {
-                                    page.recording = "";
-                                    Keybindings.bind(row.modelData.action, name);
+                                const name = Keymap.describe_key(event.key, event.modifiers);
+                                if (name !== "") { // Wait on modifiers like Ctrl.
+                                    recording = false;
+                                    Keymap.bind(row.modelData.action, name);
                                 }
                             }
                         }
@@ -66,7 +62,7 @@ PageView {
                     Button {
                         text: "Reset"
                         enabled: row.modelData.keys !== row.modelData.default
-                        onClicked: Keybindings.bind(row.modelData.action, row.modelData.default)
+                        onClicked: Keymap.bind(row.modelData.action, row.modelData.default)
                     }
                 }
             }

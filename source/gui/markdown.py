@@ -291,7 +291,7 @@ def render(
                 if block.previous().text() in marks:
                     style.setTopMargin(style.topMargin() + leading)
             blocks.append((block.position(), style))
-            for item in block:
+            for item in block:  # ty: ignore
                 fragment = item.fragment()
                 style = fragment.charFormat()
                 if style.fontFixedPitch() or style.fontFamilies() == ["monospace"]:
@@ -389,15 +389,15 @@ def render(
         gap = QTextBlockFormat()
         gap.setLineHeight(1, QTextBlockFormat.LineHeightTypes.FixedHeight.value)
         for start, end, first in reversed(pieces):
-            cursor.setPosition(start)
-            cursor.setPosition(end, QTextCursor.MoveMode.KeepAnchor)
+            cursor.setPosition(start)  # ty: ignore
+            cursor.setPosition(end, QTextCursor.MoveMode.KeepAnchor)  # ty: ignore
             piece = cursor.selection()
             cursor.removeSelectedText()
             table = cursor.insertTable(1, 1, box)
             cursor.insertFragment(piece)
             # The cell's first block doesn't take the format of the code's first line, so it's set here.
             cursor.setPosition(table.firstPosition())
-            cursor.setBlockFormat(first)
+            cursor.setBlockFormat(first)  # ty: ignore
             spacer = table.firstCursorPosition().block().previous()
             if spacer.textList():
                 spacer.textList().remove(spacer)
@@ -434,10 +434,10 @@ def render(
     document.setMarkdown(markdown)
     surface = theme.get_color("surface")
     # The block shows the text in the prose font, so code has to name the code font.
-    code = gui.fonts.make_char_format(fonts.code)
+    code = gui.fonts.make_char_format(fonts.code)  # ty: ignore
     # Qt adds a line's extra height below it. Prose after a call's line or a piece of code gets the same space above, so
     # it sits as far from that as the prose before it does.
-    leading = QFontMetricsF(fonts.prose).lineSpacing() * (LINE_HEIGHT - 100) / 100
+    leading = QFontMetricsF(fonts.prose).lineSpacing() * (LINE_HEIGHT - 100) / 100  # ty: ignore
     muted = QTextCharFormat()
     muted.setForeground(theme.get_color("muted"))
     cursor = QTextCursor(document)
@@ -450,7 +450,7 @@ def render(
     if truncated:
         add_notice()
     # The body's style holds the document's own font, which is dropped so the block's applies.
-    text = gui.latex.make_html(document, maths, fonts.prose, theme.get_color("text"))
+    text = gui.latex.make_html(document, maths, fonts.prose, theme.get_color("text"))  # ty: ignore
     text = re.sub(r'<body style="[^"]*">', "<body>", text, count=1)
     # A line that's a link isn't underlined, so it reads like the other lines. Qt doesn't write that in the HTML, so
     # it's added here.

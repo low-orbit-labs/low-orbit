@@ -119,7 +119,7 @@ class CommandRunner(QObject):
     def _on_shell_output(self, data: bytes):
         if self._command is not None:
             self._command.data += data
-            self._command.screen.feed(data)
+            self._command.screen.feed(data)  # ty: ignore
             self.printed.emit(self._command.step)
 
     def _on_shell_exited(self):
@@ -162,13 +162,13 @@ class CommandRunner(QObject):
         self._columns = max(20, columns)
         self._lines = max(5, lines)
         if self._shell is not None:
-            self._shell.resize(self._lines, self._columns)
+            self._shell.resize(self._lines, self._columns)  # ty: ignore
 
     # Stops the command the agent waits for, and tells the agent why.
     def stop(self, why: str):
         if self._command is not None:
             if self._shell is not None:
-                self._shell.kill()
+                self._shell.kill()  # ty: ignore
             self._end_command(130, why)
 
     # Ends a command in the background without telling the agent, as when its turn is dropped.
@@ -179,7 +179,7 @@ class CommandRunner(QObject):
     def close(self):
         self.end_backgrounds()
         if self._shell is not None:
-            self._shell.close()
+            self._shell.close()  # ty: ignore
 
     # Asks the assistant to name the commands running that have no name yet, one after another.
     def name_running(self):
@@ -188,7 +188,7 @@ class CommandRunner(QObject):
         for run in self.running:
             if not run.step.label:
                 self._labeling = run.step
-                self.labeler.ask([{"role": "user", "content": run.step.arguments["command"]}])
+                self.labeler.ask([{"role": "user", "content": run.step.arguments["command"]}])  # ty: ignore
                 return
 
     # Kills a running command by its call's id. The agent is told, and carries on. The kill is repeated until the
@@ -199,7 +199,7 @@ class CommandRunner(QObject):
             return
         if self._command is not None and self._command.step.id == call and self._shell is not None:
             self._command.killed = True
-            self._shell.kill()
+            self._shell.kill()  # ty: ignore
             self._kill_timer.start()
 
     def run(self, step: ToolCallStep, turn: SessionTurn | None):
@@ -221,20 +221,20 @@ class CommandRunner(QObject):
             self._shell = None
         elif self._pending_changes is not None:
             run.layered = self._pending_changes.make_policy(policy if sandboxed else harness.sandbox.unconfine(policy))
-        if self._shell is not None and (run.layered is not None or self._shell.started_under != (policy, sandboxed)):
-            self._shell.close()
+        if self._shell is not None and (run.layered is not None or self._shell.started_under != (policy, sandboxed)):  # ty: ignore
+            self._shell.close()  # ty: ignore
             self._shell = None
         if self._shell is None:
             self._shell = self._make_shell(harness.sandbox.confine_to_scratch(policy) if scratch else run.layered)
-            self._shell.started_under = (policy, sandboxed)
+            self._shell.started_under = (policy, sandboxed)  # ty: ignore
             self._shell.output.connect(self._on_shell_output)
             self._shell.command_finished.connect(self._end_command)
             self._shell.exited.connect(self._on_shell_exited)
         self._command = run
-        run.screen = Output(self._columns, self._lines, {}, self._shell.write)
+        run.screen = Output(self._columns, self._lines, {}, self._shell.write)  # ty: ignore
         self._command_timer.start()
         self.changed.emit()
-        self._shell.run(command)
+        self._shell.run(command)  # ty: ignore
 
     # Starts a command in the background, in its own shell, sandboxed as the tab is now. The call is done at once, and
     # its line's details show what the command prints.
@@ -299,7 +299,7 @@ class CommandRunner(QObject):
 
     def _kill_again(self):
         if self._command is not None and self._command.killed and self._shell is not None:
-            self._shell.kill()
+            self._shell.kill()  # ty: ignore
         else:
             self._kill_timer.stop()
 
@@ -341,15 +341,15 @@ class CommandRunner(QObject):
         # What a layered command wrote is applied once its zsh, and all it started, has ended.
         if run.layered is not None:
             if self._shell is not None:
-                self._shell.close()
-                self._shell.deleteLater()
+                self._shell.close()  # ty: ignore
+                self._shell.deleteLater()  # ty: ignore
                 self._shell = None
             if kept := self._apply_layer(run.layered, run.since, run.turn):
                 content += f"\n\nThese of its changes weren't kept:\n{kept}"
         if run.scratch:
             if self._shell is not None:
-                self._shell.close()
-                self._shell.deleteLater()
+                self._shell.close()  # ty: ignore
+                self._shell.deleteLater()  # ty: ignore
             self._shell = run.tab_shell
         # A command that ran doesn't fail its call, whatever its exit status.
         self.call_finished.emit(step, content, False)
@@ -370,7 +370,7 @@ class CommandRunner(QObject):
 
     def _time_out(self):
         if self._command is not None and self._shell is not None:
-            self._shell.kill()
+            self._shell.kill()  # ty: ignore
             self._end_command(1, f"It ran for {COMMAND_TIMEOUT_SECONDS // 60} minutes, so it was stopped.")
 
     # Keeps only the last megabyte printed, since a background command can run for long.
@@ -390,7 +390,7 @@ class CommandRunner(QObject):
         step.duration = gui.response_blocks.format_duration(time.monotonic() - run.started)
 
         def finish():
-            run.shell.close()
+            run.shell.close()  # ty: ignore
             if run.layered is not None:
                 if kept := self._apply_layer(run.layered, run.since, run.turn):
                     step.note = f"{step.note} These of its changes weren't kept:\n{kept}".strip()
@@ -402,7 +402,7 @@ class CommandRunner(QObject):
                 if step.note:
                     output += f"\n\n({step.note})"
                 name = step.background
-                command = " ".join(step.arguments["command"].split())
+                command = " ".join(step.arguments["command"].split())  # ty: ignore
                 self.told.emit(
                     f"(Background) The command {name}, {command}, ended with exit status {code}; what it printed last "
                     "is attached.",

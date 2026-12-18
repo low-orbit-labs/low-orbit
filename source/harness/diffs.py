@@ -107,7 +107,7 @@ class DiffApps(QObject):
         options = [{"id": "", "name": "Automatic"}]
         options += [{"id": path, "name": f"{name} — {path}"} for name, path in found if path]
         if self.diff_app not in [option["id"] for option in options]:
-            options.append({"id": self.diff_app, "name": self.diff_app})
+            options.append({"id": self.diff_app, "name": self.diff_app})  # ty: ignore
         return options
 
     @PySide6.QtCore.Slot(str)
@@ -123,7 +123,7 @@ class DiffApps(QObject):
     @property
     def program(self) -> str:
         if self.diff_app:
-            return self.diff_app
+            return self.diff_app  # ty: ignore
         editor = resolve_program(str(self._settings.get("apps.editor", "")))
         found = (shutil.which(command) for _, commands in DIFF_APPS for command in commands)
         return (

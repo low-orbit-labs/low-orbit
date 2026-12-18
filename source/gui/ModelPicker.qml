@@ -5,7 +5,7 @@ import QtQuick.Layouts
 // Picks a backend's AI model, from every provider that's set up, and how much effort the model puts in. The picked
 // backend is a tab's own or an app's default.
 RowListPopup {
-    id: picker
+    id: modelPicker
     property var pickedBackend: AI.main
     readonly property color raisedColor: Qt.tint(Theme.surface, Qt.rgba(Theme.border.r, Theme.border.g, Theme.border.b, 0.5))
     signal openPage(string kind)
@@ -26,19 +26,19 @@ RowListPopup {
                 rows.push(row("note", "It has no models.", { style: "muted" }));
             } else {
                 for (const model of provider.models) {
-                    const picked = provider.id === picker.pickedBackend.provider
-                        && model.id === picker.pickedBackend.model;
+                    const picked = provider.id === modelPicker.pickedBackend.provider
+                        && model.id === modelPicker.pickedBackend.model;
                     rows.push(row("item", model.name, { picked: picked, provider: provider.id, model: model.id }));
                 }
             }
         }
         return rows;
     }
-    onPicked: row => picker.pickedBackend.pick(row.provider, row.model)
+    onPicked: row => modelPicker.pickedBackend.pick(row.provider, row.model)
 
     Label {
         Layout.fillWidth: true
-        visible: picker.rows.length === 0
+        visible: modelPicker.rows.length === 0
         padding: 8
         text: "No provider is set up yet. Set one up in Settings."
         wrapMode: Text.Wrap
@@ -50,8 +50,8 @@ RowListPopup {
 
         TapHandler {
             onTapped: {
-                picker.close();
-                picker.openPage("settings");
+                modelPicker.close();
+                modelPicker.openPage("settings");
             }
         }
     }
@@ -60,13 +60,13 @@ RowListPopup {
         Layout.fillWidth: true
         Layout.topMargin: 4
         Layout.bottomMargin: 4
-        visible: picker.pickedBackend.efforts.length > 0
+        visible: modelPicker.pickedBackend.efforts.length > 0
         implicitHeight: 1
         color: Theme.border
     }
 
     Label {
-        visible: picker.pickedBackend.efforts.length > 0
+        visible: modelPicker.pickedBackend.efforts.length > 0
         padding: 4
         leftPadding: 8
         text: "Effort"
@@ -78,16 +78,16 @@ RowListPopup {
         Layout.fillWidth: true
         Layout.leftMargin: 4
         Layout.bottomMargin: 4
-        visible: picker.pickedBackend.efforts.length > 0
+        visible: modelPicker.pickedBackend.efforts.length > 0
         spacing: 4
 
         Repeater {
-            model: picker.pickedBackend.efforts
+            model: modelPicker.pickedBackend.efforts
 
             Label {
                 id: effort
                 required property string modelData
-                readonly property bool picked: picker.pickedBackend.effort === modelData
+                readonly property bool picked: modelPicker.pickedBackend.effort === modelData
                 leftPadding: 10
                 rightPadding: 10
                 topPadding: 4
@@ -97,7 +97,7 @@ RowListPopup {
 
                 background: Rectangle {
                     radius: 8
-                    color: effort.picked || effortHover.hovered ? picker.raisedColor : "transparent"
+                    color: effort.picked || effortHover.hovered ? modelPicker.raisedColor : "transparent"
                     border.color: effort.picked ? Theme.accent2 : "transparent"
                 }
 
@@ -107,7 +107,7 @@ RowListPopup {
                 }
 
                 TapHandler {
-                    onTapped: picker.pickedBackend.set_effort(effort.modelData)
+                    onTapped: modelPicker.pickedBackend.set_effort(effort.modelData)
                 }
             }
         }

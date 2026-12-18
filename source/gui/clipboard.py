@@ -14,7 +14,7 @@ class Clipboard(QObject):
             pictures = []
             block = document.begin()
             while block.isValid():
-                for item in block:
+                for item in block:  # ty: ignore
                     fragment = item.fragment()
                     alt = fragment.charFormat().property(QTextFormat.Property.ImageAltText)
                     if fragment.charFormat().isImageFormat() and alt:

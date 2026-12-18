@@ -57,7 +57,7 @@ Item {
                 anchors.margins: 4
                 spacing: 4
 
-                Field {
+                OneLineTextField {
                     id: sessionSearch
                     Layout.fillWidth: true
                     KeyNavigation.up: newSession
@@ -220,7 +220,7 @@ Item {
                 spacing: 6
 
                 // The server gets more of the row, as it's usually the longer.
-                Field {
+                OneLineTextField {
                     id: user
                     Layout.fillWidth: true
                     Layout.preferredWidth: 2
@@ -234,7 +234,7 @@ Item {
                     color: Theme.muted
                 }
 
-                Field {
+                OneLineTextField {
                     id: server
                     Layout.fillWidth: true
                     Layout.preferredWidth: 3
@@ -244,7 +244,7 @@ Item {
                 }
             }
 
-            Field {
+            OneLineTextField {
                 id: password
                 Layout.fillWidth: true
                 visible: !hostForm.known
@@ -253,7 +253,7 @@ Item {
                 onAccepted: hostForm.logIn()
             }
 
-            Field {
+            OneLineTextField {
                 id: folder
                 Layout.fillWidth: true
                 placeholderText: "folder there, or home"

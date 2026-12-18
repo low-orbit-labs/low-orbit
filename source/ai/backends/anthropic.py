@@ -39,7 +39,7 @@ def ask(request: ModelRequest, reply: ModelReply):
             if role == "user" and number and request.messages[number - 1]["role"] == "tool":
                 parts = build_content(message)
                 if isinstance(parts, list):
-                    sent[-1]["content"] += parts
+                    sent[-1]["content"] += parts  # ty: ignore
                 elif parts:
                     sent[-1]["content"].append({"type": "text", "text": parts})
             elif role == "tool":
@@ -95,7 +95,7 @@ def ask(request: ModelRequest, reply: ModelReply):
 
     # Streams the answer to turn, and returns its final message, or None if the request was stopped.
     def stream_answer(turn: list):
-        with request.client.beta.messages.stream(
+        with request.client.beta.messages.stream(  # ty: ignore
             model=request.model,
             max_tokens=(request.info or {}).get("output") or MAX_TOKENS,
             system=request.instructions,
@@ -103,14 +103,14 @@ def ask(request: ModelRequest, reply: ModelReply):
             **arguments,
         ) as stream:
             for event in stream:
-                if request.stopped():
+                if request.stopped():  # ty: ignore
                     return
                 # A search starts once its whole query has arrived, and ends when its results begin.
                 if event.type == "content_block_stop" and event.content_block.type == "server_tool_use":
                     reply.after_search = True
-                    request.searched(str(event.content_block.input.get("query", "")), False)
+                    request.searched(str(event.content_block.input.get("query", "")), False)  # ty: ignore
                 elif event.type == "content_block_start" and event.content_block.type == "web_search_tool_result":
-                    request.searched("", True)
+                    request.searched("", True)  # ty: ignore
                 elif event.type == "text":
                     reply.take(event.text)
             return stream.get_final_message()
@@ -126,7 +126,7 @@ def ask(request: ModelRequest, reply: ModelReply):
         if response is None:
             return
         used = response.usage
-        request.spend(
+        request.tokens_used(  # ty: ignore
             used.input_tokens
             + used.output_tokens
             + (used.cache_creation_input_tokens or 0)

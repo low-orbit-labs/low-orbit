@@ -29,11 +29,11 @@ def test_chats_save_pin_find_and_delete(qtbot, tmp_path):
     chats = SavedChats(tmp_path, fakes.Settings({}))
     assert [row["text"] for row in chats.find_dialogues("")] == ["No chats are saved yet."]
     data = b"hello"
-    first = chats.make_path()
+    first = chats.make_dialogue_folder() / gui.dialogues.TURNS_FILE
     attachment = gui.dialogues.keep_attachment(first.parent, "a.txt", "text/plain", data)
     file_name = attachment.file_name
     chats.save(first, make_chat("First", attachment))
-    second = chats.make_path()
+    second = chats.make_dialogue_folder() / gui.dialogues.TURNS_FILE
     chats.save(second, make_chat("Second"))
     assert first.parent.parent == tmp_path and first.name == "turns.json"
     assert (first.parent / "attachments" / file_name).read_bytes() == data
@@ -74,7 +74,7 @@ def test_chats_save_pin_find_and_delete(qtbot, tmp_path):
 # tab's to write.
 def test_a_chat_is_kept_as_files(tmp_path):
     chats = SavedChats(tmp_path, fakes.Settings({}))
-    path = chats.make_path()
+    path = chats.make_dialogue_folder() / gui.dialogues.TURNS_FILE
     saved = Dialogue(
         "Files",
         turns=[ChatTurn("One", "1"), ChatTurn("Two", "2")],
@@ -88,7 +88,7 @@ def test_a_chat_is_kept_as_files(tmp_path):
     assert [turn.get("compacted") for turn in json.loads(path.read_text())] == [True, None]
     assert (path.parent / "name.txt").read_text() == "Files" and (path.parent / "tokens.txt").read_text() == "12"
     assert chats.load(path) == saved
-    other = chats.make_path()
+    other = chats.make_dialogue_folder() / gui.dialogues.TURNS_FILE
     chats.save(other, make_chat("Other"))
     changed = path.stat().st_mtime_ns
     chats.save(path, dataclasses.replace(saved, name="Renamed"))
@@ -166,7 +166,7 @@ def test_a_session_turn_is_parsed_without_what_isnt_as_expected():
 # fork gets copies of the ones it has.
 def test_a_sessions_attachments_are_kept_as_files(saved_sessions):
     sessions = Workspace("/a", fakes.Settings({})).sessions
-    path = sessions.make_path()
+    path = sessions.make_dialogue_folder() / gui.dialogues.TURNS_FILE
     asked = gui.dialogues.keep_attachment(path.parent, "a.txt", "text/plain", b"asked")
     told = gui.dialogues.keep_attachment(path.parent, "b.txt", "text/plain", b"told")
     step = MessageStep("More", [], [told], True)
@@ -177,18 +177,18 @@ def test_a_sessions_attachments_are_kept_as_files(saved_sessions):
     assert loaded == Dialogue("Files", turns=[turn])
     files = gui.dialogues.read_files(path.parent, loaded.attachments)
     assert [file["data"] for file in files] == [b"asked", b"told"]
-    fork = sessions.make_path()
+    fork = sessions.make_dialogue_folder() / gui.dialogues.TURNS_FILE
     gui.dialogues.copy_attachments(path.parent, fork.parent, [asked])
     assert [file.name for file in (fork.parent / "attachments").iterdir()] == [asked.file_name]
 
 
 def test_sessions_are_found_by_workspace(saved_sessions):
     sessions = Workspace("/a", fakes.Settings({})).sessions
-    here = sessions.make_path()
+    here = sessions.make_dialogue_folder() / gui.dialogues.TURNS_FILE
     sessions.save(here, Dialogue("Here"))
     sessions.act("pin", QUrl.fromLocalFile(str(here)).toString())
     others = Workspace("/b", fakes.Settings({})).sessions
-    others.save(others.make_path(), Dialogue("There"))
+    others.save(others.make_dialogue_folder() / gui.dialogues.TURNS_FILE, Dialogue("There"))
     rows = sessions.find_dialogues(current=QUrl.fromLocalFile(str(here)).toString())
     assert [(row["text"], row["current"]) for row in rows] == [("Here", True)]
     assert gui.dialogues.is_pinned(here)
@@ -198,7 +198,7 @@ def test_sessions_are_found_by_workspace(saved_sessions):
     spaced = Workspace("/a b", fakes.Settings({}))
     dashed = Workspace("/a-b", fakes.Settings({}))
     assert [spaced.folder.name, dashed.folder.name] == ["a-b", "a-b-2"]
-    spaced.sessions.save(spaced.sessions.make_path(), Dialogue("Spaced"))
+    spaced.sessions.save(spaced.sessions.make_dialogue_folder() / gui.dialogues.TURNS_FILE, Dialogue("Spaced"))
     assert Workspace("/a b", fakes.Settings({})).sessions.paths == spaced.sessions.paths and not dashed.sessions.paths
 
 
@@ -209,7 +209,7 @@ def test_sessions_are_deleted_with_their_scratchpads(saved_sessions):
     sessions, others = Workspace("/a", fakes.Settings({})).sessions, Workspace("/b", fakes.Settings({})).sessions
     named = {}
     for name, store in [("Kept", sessions), ("Gone", sessions), ("Other", others)]:
-        named[name] = store.make_path()
+        named[name] = store.make_dialogue_folder() / gui.dialogues.TURNS_FILE
         store.save(named[name], Dialogue(name))
         (named[name].parent / harness.sessions.SCRATCH_FOLDER).mkdir(parents=True)
     sessions.act("pin", QUrl.fromLocalFile(str(named["Kept"])).toString())
@@ -230,7 +230,7 @@ def test_sessions_are_deleted_with_their_scratchpads(saved_sessions):
     assert not named["Kept"].parent.exists()
     key = shell.ssh.make_target(["me@box"], "/home/me/my proj")
     remote = Workspace(key, fakes.Settings({})).sessions
-    remote.save(remote.make_path(), Dialogue("Remote"))
+    remote.save(remote.make_dialogue_folder() / gui.dialogues.TURNS_FILE, Dialogue("Remote"))
     found = RecentWorkspaces(fakes.Settings({})).get_sessions_at(QUrl(key))
     assert [row["text"] for row in found.find_dialogues()] == ["Remote", "Delete all"]
 
@@ -244,7 +244,7 @@ def test_sessions_are_found_by_what_was_said(saved_sessions):
     steps = [TextStep("The tests pass."), MessageStep("Also the docs", user=True), MessageStep("Command ended")]
     said = SessionTurn(message="Fix the build", steps=steps, attached=[plan])
     note = SessionTurn(note=True, message="The background command failed.")
-    sessions.save(sessions.make_path(), Dialogue("Work", turns=[said, note]))
+    sessions.save(sessions.make_dialogue_folder() / gui.dialogues.TURNS_FILE, Dialogue("Work", turns=[said, note]))
     found = ["fix build", "TESTS pass", "docs", "plan.txt", "work"]
     assert [[row["text"] for row in sessions.find_dialogues(words)] for words in found] == [["Work"]] * len(found)
     for words in ("background", "command ended"):
@@ -255,12 +255,12 @@ def test_sessions_are_found_by_what_was_said(saved_sessions):
 # read, except the pinned ones. With it off, as it is by default, they're kept.
 def test_old_dialogues_are_deleted_with_the_setting_on(saved_sessions, tmp_path):
     chats = SavedChats(tmp_path / "chats", fakes.Settings({}))
-    old, pinned, new = (chats.make_path() for _ in range(3))
+    old, pinned, new = (chats.make_dialogue_folder() / gui.dialogues.TURNS_FILE for _ in range(3))
     for path in (old, pinned, new):
         chats.save(path, make_chat(path.parent.name))
     chats.act("pin", QUrl.fromLocalFile(str(pinned)).toString())
     sessions = Workspace("/a", fakes.Settings({})).sessions
-    old_session = sessions.make_path()
+    old_session = sessions.make_dialogue_folder() / gui.dialogues.TURNS_FILE
     sessions.save(old_session, Dialogue("Old"))
     (old_session.parent / harness.sessions.SCRATCH_FOLDER).mkdir()
     month_ago = time.time() - 31 * 24 * 60 * 60

@@ -56,7 +56,7 @@ def ask(request: ModelRequest, reply: ModelReply):
         }
         for tool in request.tools
     ]
-    stream = request.client.chat.completions.create(
+    stream = request.client.chat.completions.create(  # ty: ignore
         model=request.model,
         messages=[{"role": "system", "content": request.instructions}, *build_conversation()],
         stream=True,
@@ -68,11 +68,11 @@ def ask(request: ModelRequest, reply: ModelReply):
     coming = {}
     with stream:
         for chunk in stream:
-            if request.stopped():
+            if request.stopped():  # ty: ignore
                 break
             # The usage comes last, in a chunk of its own.
             if chunk.usage:
-                request.spend(chunk.usage.total_tokens)
+                request.tokens_used(chunk.usage.total_tokens)  # ty: ignore
             delta = chunk.choices[0].delta if chunk.choices else None
             if delta and delta.refusal:
                 raise AIError("The request was declined.")

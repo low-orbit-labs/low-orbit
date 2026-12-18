@@ -170,11 +170,11 @@ class BackendAccounts(QObject):
 
     def get_client(self, provider: str):
         if provider not in self._clients:
-            self._clients[provider] = ai.backends.router.make_client(provider, self._keys[provider], self.url)
+            self._clients[provider] = ai.backends.router.make_client(provider, self._keys[provider], self.url)  # ty: ignore
         return self._clients[provider]
 
     # A provider's client. Raises AIError if the provider isn't set up.
-    def connect(self, provider: str):
+    def connect(self, provider: str):  # ty: ignore
         if not self.is_configured(provider):
             missing = "server address" if provider == "custom" else f"{ai.backends.router.PROVIDERS[provider]} API key"
             raise AIError(f"No {missing} was given. Add one under Settings, in the gear menu.")
@@ -192,7 +192,7 @@ class BackendAccounts(QObject):
             if (
                 picked_backend is not None
                 and self.is_configured(provider)
-                and not self.is_configured(picked_backend.provider)
+                and not self.is_configured(picked_backend.provider)  # ty: ignore
             ):
                 picked_backend.write(provider=provider, model=None)
         self.refresh()

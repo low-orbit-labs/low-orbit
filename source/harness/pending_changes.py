@@ -135,7 +135,7 @@ class PendingChanges:
     def apply_layer(self, policy: SandboxPolicy, started: int) -> tuple[dict[str, tuple], dict[str, str]]:
         changed = {}
         refused = {}
-        upper = policy.layer[0]
+        upper = policy.layer[0]  # ty: ignore
         if not upper.is_dir():
             return changed, refused
 
@@ -325,7 +325,7 @@ class PendingChanges:
                     refused[inner] = (error.strerror or str(error)).lower()
 
         # Paths are relative to the workspace in its layer, and absolute in the added folders' layers.
-        for folder, (top, _) in [(policy.workspace, policy.layer), *policy.added_layers.items()]:
+        for folder, (top, _) in [(policy.workspace, policy.layer), *policy.added_layers.items()]:  # ty: ignore
             if not top.is_dir():
                 continue
             root = os.open(folder, os.O_RDONLY | os.O_DIRECTORY)

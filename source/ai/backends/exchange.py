@@ -30,7 +30,7 @@ class ModelRequest:
     cache: bool = False
     tools: Sequence[dict] = ()
     stopped: Callable[[], bool] | None = None
-    spend: Callable[[int], None] | None = None
+    tokens_used: Callable[[int], None] | None = None
     searched: Callable[[str, bool], None] | None = None
 
 

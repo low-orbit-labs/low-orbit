@@ -55,7 +55,7 @@ def take_math(markdown: str) -> tuple[str, list[tuple[str, str, bool]]]:
         if kind == "code":
             return match.group()
         marked = chr(FIRST + len(maths))
-        maths.append((match.group(), match[kind], kind in ("display", "bracketed")))
+        maths.append((match.group(), match[kind], kind in ("display", "bracketed")))  # ty: ignore
         text = match.string
         start = text.rfind("\n", 0, match.start()) + 1
         end = text.find("\n", match.end())

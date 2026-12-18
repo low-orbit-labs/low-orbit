@@ -3,7 +3,7 @@ import QtQuick.Controls
 
 // Lists completions above the input box, like its history list, with the picked one raised and descriptions aligned.
 Popup {
-    id: box
+    id: completionBox
     required property Item input
     // Each {word, description}.
     property var options: []
@@ -39,7 +39,7 @@ Popup {
         id: list
         anchors.fill: parent
         clip: true
-        model: box.options
+        model: completionBox.options
         onModelChanged: currentIndex = 0
         onCurrentIndexChanged: positionViewAtIndex(currentIndex, ListView.Contain)
         ScrollBar.vertical: ScrollBar {}
@@ -49,7 +49,7 @@ Popup {
             required property var modelData
             required property int index
             width: ListView.view.width
-            height: box.rowHeight
+            height: completionBox.rowHeight
 
             Rectangle {
                 anchors.fill: parent
@@ -60,13 +60,13 @@ Popup {
             Row {
                 anchors.fill: parent
                 // Lines the words up with the input's text.
-                leftPadding: box.input.leftPadding - box.leftPadding
+                leftPadding: completionBox.input.leftPadding - completionBox.leftPadding
                 rightPadding: 8
                 spacing: 16
 
                 Label {
                     anchors.verticalCenter: parent.verticalCenter
-                    width: box.wordWidth
+                    width: completionBox.wordWidth
                     text: row.modelData.word
                     textFormat: Text.PlainText
                     elide: Text.ElideRight
@@ -83,7 +83,7 @@ Popup {
             }
 
             TapHandler {
-                onTapped: box.picked(row.index)
+                onTapped: completionBox.picked(row.index)
             }
         }
     }

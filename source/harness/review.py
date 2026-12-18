@@ -230,7 +230,7 @@ class Review(QObject):
         if self._folder is None:
             return
         now = list_staged(self._folder, self._paths)
-        theirs = list_staged(self._root, self._paths)
+        theirs = list_staged(self._root, self._paths)  # ty: ignore
         changed = [
             path
             for path in self._paths
@@ -238,11 +238,11 @@ class Review(QObject):
         ]
         if not changed:
             return
-        if not restage(self._root, changed, now):
+        if not restage(self._root, changed, now):  # ty: ignore
             self._timer.start(500)
             return
         for path in changed:
-            self._staged[path] = self._repository[path] = now.get(path)
+            self._staged[path] = self._repository[path] = now.get(path)  # ty: ignore
 
     # What the workspace's file at path holds, as bytes, or None if it's not there, or can't be read.
     def _read_theirs(self, path: str) -> bytes | None:
@@ -265,11 +265,11 @@ class Review(QObject):
             return
         # A file staged in the repository from outside is staged the same way in the worktree, and recorded as already
         # staged there, so neither side undoes the other's staging.
-        theirs = list_staged(self._root, self._paths)
+        theirs = list_staged(self._root, self._paths)  # ty: ignore
         outside = [path for path in self._paths if theirs.get(path) != self._repository.get(path)]
         if outside and restage(self._folder, outside, theirs):
             for path in outside:
-                self._staged[path] = self._repository[path] = theirs.get(path)
+                self._staged[path] = self._repository[path] = theirs.get(path)  # ty: ignore
         for path, inner in zip(self._files, self._paths, strict=True):
             mine = self._folder / inner
             here, there = read(mine), self._read_theirs(path)

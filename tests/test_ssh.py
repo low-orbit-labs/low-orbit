@@ -128,7 +128,7 @@ def work_on(qtbot, workspace, host, command, mode=None):
     if mode is not None:
         session.set_permissions(mode)
     with qtbot.waitSignal(session.response_finished, timeout=30000):
-        session.submit("Where are you?")
+        session.send_input("Where are you?")
     session.close()
     return session, accounts.picked_backend
 

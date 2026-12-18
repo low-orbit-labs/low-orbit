@@ -6,7 +6,7 @@ import QtQuick.Layouts
 // over the rows, which opens empty and with the keys. What's typed there is the query, and Enter picks the first row
 // with a target. Anything else put in the popup goes below the rows, like the model picker's efforts.
 PopupBox {
-    id: popup
+    id: rowListPopup
     property alias rows: list.rows
     property alias tree: list.tree
     property bool searchable: false
@@ -38,25 +38,25 @@ PopupBox {
         open();
     }
 
-    Field {
+    OneLineTextField {
         id: search
         Layout.fillWidth: true
         Layout.bottomMargin: 4
-        visible: popup.searchable
+        visible: rowListPopup.searchable
         KeyNavigation.down: list
         onAccepted: {
             const first = list.rows.find(row => row.target);
             if (first)
-                popup.picked(first);
+                rowListPopup.picked(first);
         }
     }
 
     RowList {
         id: list
-        above: popup.searchable ? search : null
-        maximumHeight: popup.fillAbove ? popup.getRoomAbove(popup.fillAbove) - y : 12 * rowHeight
-        onPicked: row => popup.picked(row)
-        onToggled: row => popup.toggled(row)
-        onActed: (row, name) => popup.acted(row, name)
+        above: rowListPopup.searchable ? search : null
+        maximumHeight: rowListPopup.fillAbove ? rowListPopup.getRoomAbove(rowListPopup.fillAbove) - y : 12 * rowHeight
+        onPicked: row => rowListPopup.picked(row)
+        onToggled: row => rowListPopup.toggled(row)
+        onActed: (row, name) => rowListPopup.acted(row, name)
     }
 }

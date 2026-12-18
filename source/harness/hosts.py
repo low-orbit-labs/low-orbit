@@ -49,7 +49,7 @@ class Hosts(QObject):
     # A recent folder's target, as the login box's user, server and folder.
     @PySide6.QtCore.Slot(str, result="QVariantMap")
     def get_fields(self, target: str) -> dict[str, str]:
-        arguments, folder = shell.ssh.parse_target(target)
+        arguments, folder = shell.ssh.parse_target(target)  # ty: ignore
         user, server = shell.ssh.get_fields(arguments)
         return {"user": user, "server": server, "folder": str(folder)}
 

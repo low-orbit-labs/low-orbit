@@ -2,9 +2,8 @@ import QtQuick
 import QtQuick.Controls
 import QtQuick.Layouts
 
-// A page that opens as a tab, like Settings: a heading and what's put in it, in a column down the middle that scrolls.
 FocusScope {
-    id: page
+    id: settingsView
     required property string title
     default property alias content: column.data
 
@@ -23,7 +22,7 @@ FocusScope {
             spacing: 16
 
             Label {
-                text: page.title
+                text: settingsView.title
                 font.pointSize: Fonts.font.pointSize * 1.5
                 font.bold: true
             }
