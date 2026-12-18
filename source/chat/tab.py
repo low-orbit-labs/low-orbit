@@ -14,7 +14,7 @@ from gui.dialogues import Attachment, Dialogue, WebSearch
 from gui.fonts import Fonts
 from gui.history import History
 from gui.markdown import MarkdownHighlighter
-from gui.meta_commands import MetaCommandError
+from gui.meta_commands import MetacommandError
 from gui.response_blocks import ResponseBlocks
 from gui.settings import Settings
 from gui.theme import Theme
@@ -436,9 +436,9 @@ class ChatTab(QObject):
 
         def compact_chat():
             if self.busy:
-                raise MetaCommandError("The meta-command `/compact` can't run while the chat is busy.")
+                raise MetacommandError("The meta-command `/compact` can't run while the chat is busy.")
             if len(self._turns) <= self._compactor.summary_cutoff:
-                raise MetaCommandError("The meta-command `/compact` has nothing new to compact.")
+                raise MetacommandError("The meta-command `/compact` has nothing new to compact.")
             self._compact(asked=True)
 
         def resume_chat(argument: str):
@@ -449,17 +449,17 @@ class ChatTab(QObject):
             elif rows:
                 self.popup_requested.emit("chats", argument)
             else:
-                raise MetaCommandError(
+                raise MetacommandError(
                     f"The meta-command `/resume` found no chat matching {ai.markdown.make_code_span(argument)}."
                 )
 
         def read_last_reply():
             replies = [index for index, turn in enumerate(self._turns) if turn.reply and not turn.error]
             if not replies:
-                raise MetaCommandError("The meta-command `/read` has no reply to read yet.")
+                raise MetacommandError("The meta-command `/read` has no reply to read yet.")
             error = self._read_aloud(replies[-1])
             if error:
-                raise MetaCommandError(f"The meta-command `/read` failed. {error}")
+                raise MetacommandError(f"The meta-command `/read` failed. {error}")
 
         def toggle_voice():
             self._voice = not self._voice
@@ -470,21 +470,21 @@ class ChatTab(QObject):
         match name:
             case "retry":
                 if not self._turns:
-                    raise MetaCommandError("The meta-command `/retry` has nothing to retry yet.")
+                    raise MetacommandError("The meta-command `/retry` has nothing to retry yet.")
                 self._retry(len(self._turns) - 1)
             case "rewind":
                 if not self._turns:
-                    raise MetaCommandError("The meta-command `/rewind` has nothing to rewind yet.")
+                    raise MetacommandError("The meta-command `/rewind` has nothing to rewind yet.")
                 self._rewind(len(self._turns) - 2)
             case "fork":
                 if not self._turns:
-                    raise MetaCommandError("The meta-command `/fork` has nothing to fork yet.")
+                    raise MetacommandError("The meta-command `/fork` has nothing to fork yet.")
                 if self._reply_index == 0:  # Cannot fork while the first reply is still happening
-                    raise MetaCommandError("The meta-command `/fork` has to wait for the first reply.")
+                    raise MetacommandError("The meta-command `/fork` has to wait for the first reply.")
                 last_finished = len(self._turns) - 1 if self._reply_index is None else self._reply_index - 1
                 error = self._fork(last_finished)
                 if error:
-                    raise MetaCommandError(f"The meta-command `/fork` failed. {error}")
+                    raise MetacommandError(f"The meta-command `/fork` failed. {error}")
             case "compact":
                 compact_chat()
             case "search":
@@ -499,7 +499,7 @@ class ChatTab(QObject):
                     self.toggle_incognito()
             case "pin":
                 if self._incognito:
-                    raise MetaCommandError("The meta-command `/pin` can't pin an incognito chat.")
+                    raise MetacommandError("The meta-command `/pin` can't pin an incognito chat.")
                 self._settings.set("pinned", None if self.pinned else True)
                 self._chats.changed.emit()
             case "resume":
@@ -512,7 +512,7 @@ class ChatTab(QObject):
                     path = Path.home() / Path(argument).expanduser()
                     error = self._pending_attachments.add_file(path)
                     if error:
-                        raise MetaCommandError(f"The meta-command `/attach` failed. {error}")
+                        raise MetacommandError(f"The meta-command `/attach` failed. {error}")
                 else:
                     self.pick_files_requested.emit()
             case "read":
@@ -524,7 +524,7 @@ class ChatTab(QObject):
                 if not self._voice:
                     problem = self._speaker.find_voice_problem()
                     if problem:
-                        raise MetaCommandError(f"The meta-command `/voice` failed. {problem}")
+                        raise MetacommandError(f"The meta-command `/voice` failed. {problem}")
                 toggle_voice()
 
     def set_name(self, name: str):

@@ -26,7 +26,7 @@ ColumnLayout {
         }
     }
 
-    StatusPopup {
+    RowListPopup {
         id: picker
         readonly property color raisedColor: Qt.tint(Theme.surface, Qt.rgba(Theme.border.r, Theme.border.g, Theme.border.b, 0.5))
 

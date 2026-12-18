@@ -17,8 +17,8 @@ PageSection {
         }
 
         SettingsSwitch {
-            checked: AutoDelete.enabled
-            onToggled: AutoDelete.set_enabled(checked)
+            checked: AutoDeleteSwitch.enabled
+            onToggled: AutoDeleteSwitch.set_enabled(checked)
         }
     }
 }

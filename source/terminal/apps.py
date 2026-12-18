@@ -1,6 +1,6 @@
 from pathlib import Path
 from PySide6.QtCore import QObject, QProcess, QUrl
-from gui.meta_commands import MetaCommandError
+from gui.meta_commands import MetacommandError
 from gui.settings import Settings
 
 import os
@@ -25,10 +25,10 @@ HARNESSES = {"claude-desktop": "Claude", "chatgpt": "Codex", "grok-build": "Grok
 HARNESS_LINKS = {"claude-desktop": "claude://code/new?folder={}", "chatgpt": "codex://threads/new?path={}"}
 
 
-def start(meta_command: str, program: list[str], folder: Path):
+def start(metacommand: str, program: list[str], folder: Path):
     if not QProcess.startDetached(program[0], program[1:], str(folder))[0]:
         name = ai.markdown.make_code_span(Path(program[0]).name)
-        raise MetaCommandError(f"The meta-command `/{meta_command}` couldn't start {name}.")
+        raise MetacommandError(f"The meta-command `/{metacommand}` couldn't start {name}.")
 
 
 # A setting's program as its full path when it's a bare name found on PATH, like code. Otherwise as it's set.
@@ -130,13 +130,13 @@ class Apps(QObject):
     def open_editor(self, path: Path):
         # A file that isn't there yet is made when the editor saves it.
         if not path.parent.is_dir():
-            raise MetaCommandError(
+            raise MetacommandError(
                 f"The meta-command `/editor` found no folder at {ai.markdown.make_code_span(str(path.parent))}."
             )
         found = (shutil.which(command) for _, commands in EDITORS for command in commands)
         program = self.editor or next((candidate for candidate in found if candidate), "")
         if not program:
-            raise MetaCommandError(
+            raise MetacommandError(
                 "The meta-command `/editor` needs an editor, and none is set or installed. Pick one under Settings, in "
                 "the gear menu."
             )
@@ -145,7 +145,7 @@ class Apps(QObject):
     # Claude asks each time whether to trust a folder its link gives it.
     def open_harness(self, folder: Path):
         if not folder.is_dir():
-            raise MetaCommandError(
+            raise MetacommandError(
                 f"The meta-command `/harness` found no folder at {ai.markdown.make_code_span(str(folder))}."
             )
         folder = folder.resolve()

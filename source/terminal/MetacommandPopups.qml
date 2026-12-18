@@ -3,7 +3,7 @@ import QtQuick.Controls
 import QtQuick.Layouts
 import gui
 
-// The terminal's popups that aren't its status bar's: those /ssh opens.
+// The terminal's popups that only its meta-commands open: /ssh's list of machines and its login box.
 Item {
     id: popups
     required property var tab

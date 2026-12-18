@@ -6,7 +6,7 @@ TextArea {
     property string mode
     // Gives earlier entries for Up and Down; see history.py.
     property var history
-    // Completes on Tab and offers a lone completion as ghost text; see meta_commands.py's MetaCommandCompletion.
+    // Completes on Tab and offers a lone completion as ghost text; see meta_commands.py's MetacommandCompletion.
     property var completion
     // Takes a paste that isn't text, like an image in the chat, and returns whether it did. Text is pasted as usual.
     property var takePaste: null

@@ -2,8 +2,8 @@ from argparse import ArgumentParser
 from pathlib import Path
 from PySide6.QtCore import QObject, QTimer, QUrl
 from gui.app import App
-from gui.auto_delete_setting import AutoDeleteSetting
-from gui.meta_commands import MetaCommandError
+from gui.auto_delete_switch import AutoDeleteSwitch
+from gui.meta_commands import MetacommandError
 from harness.diffs import DiffApps
 from harness.hosts import Hosts
 from harness.recent_workspaces import RecentWorkspaces
@@ -195,12 +195,12 @@ def main() -> int:
             session.run_metacommand("search", "")
         # Without bubblewrap, its commands run outside a sandbox already.
         if given.no_sandbox and not session.unsandboxed:
-            with contextlib.suppress(MetaCommandError):
+            with contextlib.suppress(MetacommandError):
                 session.run_metacommand("sandbox", "")
         for added in given.add_dir:
             try:
                 session.run_metacommand("add-dir", str(added.resolve()))
-            except MetaCommandError as error:
+            except MetacommandError as error:
                 print(f"lo-harness: {error}", file=sys.stderr)
         waiting = False
 
@@ -238,8 +238,8 @@ def main() -> int:
     recent_workspaces = RecentWorkspaces(app.settings)
     PySide6.QtQml.qmlRegisterSingletonInstance(RecentWorkspaces, "harness", 1, 0, "RecentWorkspaces", recent_workspaces)  # ty: ignore
 
-    auto_delete = AutoDeleteSetting(app.settings)
-    PySide6.QtQml.qmlRegisterSingletonInstance(AutoDeleteSetting, "harness", 1, 0, "AutoDelete", auto_delete)  # ty: ignore
+    auto_delete = AutoDeleteSwitch(app.settings)
+    PySide6.QtQml.qmlRegisterSingletonInstance(AutoDeleteSwitch, "harness", 1, 0, "AutoDeleteSwitch", auto_delete)  # ty: ignore
 
     defaults = HarnessDefaults(app.settings)
     PySide6.QtQml.qmlRegisterSingletonInstance(HarnessDefaults, "harness", 1, 0, "Harness", defaults)  # ty: ignore

@@ -38,7 +38,7 @@ CenteredPopup {
     Label {
         Layout.fillWidth: true
         Layout.margins: 8
-        text: Markdown.render(MetaCommands.color_commands(popup.reason))
+        text: Markdown.render(Metacommands.color_commands(popup.reason))
         textFormat: Text.RichText
         wrapMode: Text.Wrap
     }

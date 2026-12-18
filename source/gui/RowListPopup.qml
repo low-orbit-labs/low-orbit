@@ -1,10 +1,10 @@
 import QtQuick
 import QtQuick.Layouts
 
-// A list of rows that opens above a part of the status bar, like the model, lined up with that part's left end, or
-// its right end on the bar's right half. A searchable popup has a field over the rows, which opens empty and with the
-// keys. What's typed there is the query, and Enter picks the first row with a target. Anything else put in the popup
-// goes below the rows, like the model picker's efforts.
+// A list of rows that opens above a part of the status bar, like the model, or a button, like the Settings page's
+// pickers, lined up with its left end, or its right end on the window's right half. A searchable popup has a field
+// over the rows, which opens empty and with the keys. What's typed there is the query, and Enter picks the first row
+// with a target. Anything else put in the popup goes below the rows, like the model picker's efforts.
 PopupBox {
     id: popup
     property alias rows: list.rows

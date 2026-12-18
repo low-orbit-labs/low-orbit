@@ -4,7 +4,7 @@ from ai.output_speech import OutputSpeech
 from chat.chats import SavedChats
 from chat.tab import ChatTab
 from fakes import BackendAccounts, Fonts, Theme
-from gui.meta_commands import MetaCommandError, MetaCommands
+from gui.meta_commands import MetacommandError, Metacommands
 from gui.sounds import SoundPlayer, Sounds
 
 import json
@@ -170,7 +170,7 @@ def test_compacting_by_command_and_by_itself(qtbot, chats):
     qtbot.waitUntil(
         lambda: (session._compactor.summary, session._compactor.summary_cutoff) == ("A title", 1), timeout=5000
     )
-    with pytest.raises(MetaCommandError, match="nothing new to compact"):
+    with pytest.raises(MetacommandError, match="nothing new to compact"):
         session.run_metacommand("compact", "")
     send(qtbot, session, "Second")
     assert "compacted to this summary:\n\nA title" in accounts.picked_backend.instructions[-1]
@@ -288,7 +288,7 @@ def test_replies_are_read_aloud(qtbot, chats, said):
         return any(chat.tab.STOP_READING_ALOUD_BUTTON in session.blocks.get(row, "output_actions") for row in rows)
 
     # Nothing has replied yet.
-    with pytest.raises(MetaCommandError, match="no reply to read"):
+    with pytest.raises(MetacommandError, match="no reply to read"):
         session.run_metacommand("read", "")
     session.run_metacommand("voice", "")
     assert session.voice
@@ -310,7 +310,7 @@ def test_sound_turns_sound_effects_off_and_on(qtbot, chats, tmp_path, monkeypatc
     monkeypatch.setattr(SoundPlayer, "play", lambda player, pcm, rate: played.append(rate))
     session, _ = start_session(qtbot, chats, [])
     sounds = Sounds(gui.settings.Settings(tmp_path / "settings.toml", "chat"))
-    commands = MetaCommands(None, sounds, Theme(), Fonts())
+    commands = Metacommands(None, sounds, Theme(), Fonts())
     assert commands.run(session, "/sound") == "done"
     assert not sounds.enabled
     assert played == []
@@ -322,9 +322,9 @@ def test_sound_turns_sound_effects_off_and_on(qtbot, chats, tmp_path, monkeypatc
 
 # A line that looks like a meta-command but isn't one of the app's isn't sent: it stays in the input to fix, and the
 # popup says so. Paths aren't mistaken for meta-commands.
-def test_meta_commands_the_app_hasnt_got_are_kept(qtbot, chats, tmp_path):
+def test_metacommands_the_app_hasnt_got_are_kept(qtbot, chats, tmp_path):
     session, _ = start_session(qtbot, chats, [])
-    commands = MetaCommands(None, Sounds(gui.settings.Settings(tmp_path / "s.toml", "chat")), Theme(), Fonts())
+    commands = Metacommands(None, Sounds(gui.settings.Settings(tmp_path / "s.toml", "chat")), Theme(), Fonts())
     reasons = []
     session.error_popup_requested.connect(reasons.append)
     assert "nonsense" not in gui.meta_commands.METACOMMANDS
@@ -340,7 +340,7 @@ def test_meta_commands_the_app_hasnt_got_are_kept(qtbot, chats, tmp_path):
 # none, it can't be done at all.
 def test_effort_says_which_levels_there_are(qtbot, chats, tmp_path):
     session, accounts = start_session(qtbot, chats, [])
-    commands = MetaCommands(None, Sounds(gui.settings.Settings(tmp_path / "s.toml", "chat")), Theme(), Fonts())
+    commands = Metacommands(None, Sounds(gui.settings.Settings(tmp_path / "s.toml", "chat")), Theme(), Fonts())
     reasons = []
     session.error_popup_requested.connect(reasons.append)
     accounts.picked_backend.efforts = ["low", "medium", "high"]
@@ -353,8 +353,8 @@ def test_effort_says_which_levels_there_are(qtbot, chats, tmp_path):
 
 # A popup's reason shows the meta-commands it names in green and the code font, as the input does. Other code, like a
 # path, is left as Markdown code.
-def test_a_reason_colors_its_meta_commands(qtbot, tmp_path):
-    commands = MetaCommands(None, Sounds(gui.settings.Settings(tmp_path / "s.toml", "chat")), Theme(), Fonts())
+def test_a_reason_colors_its_metacommands(qtbot, tmp_path):
+    commands = Metacommands(None, Sounds(gui.settings.Settings(tmp_path / "s.toml", "chat")), Theme(), Fonts())
     colored = commands.color_commands("The meta-command `/name` found no file at `/tmp`.")
     span = "<span style=\"color: #808080; font-family: 'monospace'; font-size: 10.0pt\">/name</span>"
     assert colored == f"The meta-command {span} found no file at `/tmp`."

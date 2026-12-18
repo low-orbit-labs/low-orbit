@@ -21,7 +21,7 @@ Item {
 
     // The saved chats, pinned first. Picking one opens it in a new tab, or goes to its tab if it's already open. Typing
     // finds chats by what's in them.
-    StatusPopup {
+    RowListPopup {
         id: chatList
         searchable: true
         fillAbove: bar
@@ -44,7 +44,7 @@ Item {
     }
 
     // The files the chat's messages have, each with a button that deletes it from them.
-    StatusPopup {
+    RowListPopup {
         id: attachmentList
         width: Math.min(480, bar.width - 16)
         rows: attachmentList.visible ? bar.status.attachments : []

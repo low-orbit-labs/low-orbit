@@ -12,7 +12,7 @@ from gui.editing import Editing
 from gui.fonts import Fonts, Glyphs
 from gui.keybindings import Keybindings
 from gui.markdown import MarkdownRenderer
-from gui.meta_commands import MetaCommandCompletion, MetaCommands
+from gui.meta_commands import MetacommandCompletion, Metacommands
 from gui.search import Search, SearchHighlighter
 from gui.settings import Settings
 from gui.sounds import Sounds
@@ -72,7 +72,7 @@ class App:
         PySide6.QtQml.qmlRegisterType(Search, "gui", 1, 0, "Search")
         PySide6.QtQml.qmlRegisterType(SearchHighlighter, "gui", 1, 0, "SearchHighlighter")
         PySide6.QtQml.qmlRegisterType(CodeBlocks, "gui", 1, 0, "CodeBlocks")
-        PySide6.QtQml.qmlRegisterType(MetaCommandCompletion, "gui", 1, 0, "MetaCommandCompletion")
+        PySide6.QtQml.qmlRegisterType(MetacommandCompletion, "gui", 1, 0, "MetacommandCompletion")
         # The tabs, once run has opened them. They outlast the window, so what was open as the app quit can still be
         # read after run returns.
         self.tabs = None
@@ -109,8 +109,8 @@ class App:
         PySide6.QtQml.qmlRegisterSingletonInstance(Keybindings, "gui", 1, 0, "Keybindings", keybindings)
 
         self.tabs = Tabs(new_session, targets, self._sounds)
-        commands = MetaCommands(self.tabs, self._sounds, self.theme, self.fonts, self._app)
-        PySide6.QtQml.qmlRegisterSingletonInstance(MetaCommands, "gui", 1, 0, "MetaCommands", commands)
+        commands = Metacommands(self.tabs, self._sounds, self.theme, self.fonts, self._app)
+        PySide6.QtQml.qmlRegisterSingletonInstance(Metacommands, "gui", 1, 0, "Metacommands", commands)
 
         engine = QQmlApplicationEngine()
         engine.addImportPath(gui.qml.IMPORT_PATH)
@@ -129,11 +129,11 @@ class App:
         }
         parts = {
             "start": "Start.qml",
-            "statusPopups": "StatusPopups.qml",
-            "popups": "Popups.qml",
-            "generalSection": "GeneralSection.qml",
-            "aiSection": "AISection.qml",
-            "settingsSection": "SettingsSection.qml",
+            "statusBarPopups": "StatusBarPopups.qml",
+            "metacommandPopups": "MetacommandPopups.qml",
+            "generalSettingsSection": "GeneralSettingsSection.qml",
+            "aiSettingsSection": "AISettingsSection.qml",
+            "appsSettingsSection": "AppsSettingsSection.qml",
         }
         for key, file in parts.items():
             part = self._folder / file

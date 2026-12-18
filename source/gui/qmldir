@@ -11,11 +11,11 @@ PageSection PageSection.qml
 SettingsPage SettingsPage.qml
 KeybindingsPage KeybindingsPage.qml
 ModelPicker ModelPicker.qml
-SpeechPicker SpeechPicker.qml
+InputSpeechPicker InputSpeechPicker.qml
 PopupBox PopupBox.qml
-StatusPopup StatusPopup.qml
+RowListPopup RowListPopup.qml
 CenteredPopup CenteredPopup.qml
-ErrorReasonPopup ErrorReasonPopup.qml
+ErrorPopup ErrorPopup.qml
 RowList RowList.qml
 FindBar FindBar.qml
 StartButton StartButton.qml

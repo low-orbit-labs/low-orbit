@@ -13,14 +13,14 @@ ApplicationWindow {
     // The app's view for when every tab is closed, which asks for a tab with its newTab signal. If the view has a
     // workspace property, it's given the window's workspace, to offer a new tab there.
     required property url start
-    // The app's popups for its status bars, its other popups, like the terminal's for /ssh, and its parts of the
-    // Settings page: its General block, its rows in the AI block, like the chat's voice for reading aloud, and its own
-    // blocks. Each is empty if the app has none.
-    required property url statusPopups
-    required property url popups
-    required property url generalSection
-    required property url aiSection
-    required property url settingsSection
+    // The app's popups for its status bars, those only its meta-commands open, like the terminal's for /ssh, and its
+    // parts of the Settings page: its General block, its rows in the AI block, like the chat's voice for reading
+    // aloud, and its Apps block. Each is empty if the app has none.
+    required property url statusBarPopups
+    required property url metacommandPopups
+    required property url generalSettingsSection
+    required property url aiSettingsSection
+    required property url appsSettingsSection
     // What each of the app's new-tab keybindings opens, as {action: target}, like the chat's incognito tab.
     required property var tabTargets
     // The status bar popup each popup keybinding of the app toggles, as {action: popup}, like the chat's saved chats.
@@ -345,8 +345,8 @@ ApplicationWindow {
                             }
                             Component.onCompleted: if (showing) window.tab = page
                             Component.onDestruction: if (window.tab === page) window.tab = null
-                            statusPopups: window.statusPopups
-                            popups: window.popups
+                            statusBarPopups: window.statusBarPopups
+                            metacommandPopups: window.metacommandPopups
                             onOpenPage: kind => window.openPage(kind)
                             onOpenTab: target => window.addTab(target)
                         }
@@ -371,9 +371,9 @@ ApplicationWindow {
 
                         SettingsPage {
                             focus: StackLayout.isCurrentItem
-                            generalSection: window.generalSection
-                            aiSection: window.aiSection
-                            section: window.settingsSection
+                            generalSettingsSection: window.generalSettingsSection
+                            aiSettingsSection: window.aiSettingsSection
+                            appsSettingsSection: window.appsSettingsSection
                         }
                     }
 

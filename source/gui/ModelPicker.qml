@@ -4,7 +4,7 @@ import QtQuick.Layouts
 
 // Picks a backend's AI model, from every provider that's set up, and how much effort the model puts in. The picked
 // backend is a tab's own or an app's default.
-StatusPopup {
+RowListPopup {
     id: picker
     property var pickedBackend: AI.main
     readonly property color raisedColor: Qt.tint(Theme.surface, Qt.rgba(Theme.border.r, Theme.border.g, Theme.border.b, 0.5))

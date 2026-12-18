@@ -2,22 +2,22 @@ import QtQuick
 import QtQuick.Controls
 import QtQuick.Layouts
 
-// The settings in blocks: the app's General, AI, AI Providers, Appearance, Sound, then the app's own, like the
-// terminal's Apps. The settings file has a table for each, like [general], in the same order, which BLOCKS in
+// The settings in blocks: the app's General, AI, AI Providers, Appearance, Sound, then the app's Apps, like the
+// terminal's. The settings file has a table for each, like [general], in the same order, which SETTINGS_TABLES in
 // settings.py keeps.
 PageView {
     id: page
     // The app's General block, like the chat's for deleting old chats, its rows in the AI block, like the chat's voice
-    // for reading aloud, and its own blocks at the end, like the terminal's apps for /editor and /harness.
-    property url generalSection
-    property url aiSection
-    property url section
+    // for reading aloud, and its Apps block at the end, like the terminal's for /editor and /harness.
+    property url generalSettingsSection
+    property url aiSettingsSection
+    property url appsSettingsSection
     title: "Settings"
 
     Loader {
         Layout.fillWidth: true
         visible: item !== null
-        source: page.generalSection
+        source: page.generalSettingsSection
     }
 
     PageSection {
@@ -69,14 +69,14 @@ PageView {
             }
         }
 
-        SpeechPicker {
+        InputSpeechPicker {
             id: speechPicker
         }
 
         Loader {
             Layout.fillWidth: true
             visible: item !== null
-            source: page.aiSection
+            source: page.aiSettingsSection
         }
     }
 
@@ -283,6 +283,6 @@ PageView {
     Loader {
         Layout.fillWidth: true
         visible: item !== null
-        source: page.section
+        source: page.appsSettingsSection
     }
 }

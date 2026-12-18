@@ -3,13 +3,13 @@ import QtQuick.Controls
 import QtQuick.Layouts
 import gui
 
-// The harness's popup that doesn't belong to its status bar: the answer to /btw.
+// The harness's popup that only its meta-commands open: the answer to /btw.
 Item {
     id: popups
     required property var tab
     readonly property var session: tab.session
 
-    // Whether the action is one of its own.
+    // Opens the action's popup. Returns false for an action that isn't one of its own.
     function open(action, query) {
         if (action !== "btw")
             return false;
