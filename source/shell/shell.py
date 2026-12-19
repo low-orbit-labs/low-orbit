@@ -60,7 +60,15 @@ def build_startup(program: str) -> tuple[list[str], dict[str, str]]:
             return [program, "--rcfile", str(folder / "bash" / "integration.bash"), "-i"], variables
         case "fish":
             variables["LOW_ORBIT_INTEGRATION"] = str(folder / "fish" / "integration.fish")
-            return [program, "--init-command", "source $LOW_ORBIT_INTEGRATION"], variables
+            # fish 4 marks prompts and commands itself, which would double the integration's marks. Earlier versions
+            # ignore the flag.
+            return [
+                program,
+                "--features",
+                "no-mark-prompt",
+                "--init-command",
+                "source $LOW_ORBIT_INTEGRATION",
+            ], variables
     return [program], make_environment()
 
 

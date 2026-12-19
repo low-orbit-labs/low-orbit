@@ -1062,6 +1062,7 @@ def test_commands_changes_are_the_sessions(qtbot, places, monkeypatch):
     if not harness.pending_changes.is_possible(places, harness.workspace.WORKSPACES_FOLDER):
         pytest.skip("bubblewrap can't mount a layer here")
     opened = []
+    monkeypatch.setattr(DiffApps, "program", "meld")
     monkeypatch.setattr(DiffApps, "open", lambda self, *folders: opened.append(folders) or True)
     (places / "a.txt").write_text("one\n")
     (places / "other.txt").write_text("other\n")
@@ -1108,6 +1109,7 @@ def test_unsandboxed_and_background_changes_are_the_sessions(qtbot, places, monk
     if not harness.pending_changes.is_possible(places, harness.workspace.WORKSPACES_FOLDER):
         pytest.skip("bubblewrap can't mount a layer here")
     opened = []
+    monkeypatch.setattr(DiffApps, "program", "meld")
     monkeypatch.setattr(DiffApps, "open", lambda self, *folders: opened.append(folders) or True)
     make_repository(places)
     # The later command waits until the test makes a file outside the workspace, which it can see with the sandbox off.
@@ -1335,6 +1337,7 @@ def test_notes_arent_shown(qtbot, places):
 # those files and without the branch.
 def test_git_segment_shows_the_sessions_files(qtbot, places, monkeypatch):
     opened = []
+    monkeypatch.setattr(DiffApps, "program", "meld")
     monkeypatch.setattr(DiffApps, "open", lambda self, *folders: opened.append(folders) or True)
 
     def run_git(*arguments):
@@ -1409,6 +1412,7 @@ def test_a_failed_metacommand_says_why(qtbot, places, tmp_path, monkeypatch):
 # and a change in the workspace shows in the review. A file put back as it was drops out of the next review.
 def test_the_review_follows_the_workspace(qtbot, places, monkeypatch):
     opened = []
+    monkeypatch.setattr(DiffApps, "program", "meld")
     monkeypatch.setattr(DiffApps, "open", lambda self, *folders: opened.append(folders) or True)
     (places / "a.txt").write_text("one\n")
     git = make_repository(places)
@@ -1447,6 +1451,7 @@ def test_the_review_follows_the_workspace(qtbot, places, monkeypatch):
 # carries the result to the workspace.
 def test_the_review_is_rebased_onto_whats_current(qtbot, places, monkeypatch):
     opened = []
+    monkeypatch.setattr(DiffApps, "program", "meld")
     monkeypatch.setattr(DiffApps, "open", lambda self, *folders: opened.append(folders) or True)
     (places / "a.txt").write_text("one\ntwo\nthree\n")
     (places / "b.txt").write_text("x\n")
@@ -1485,6 +1490,7 @@ def test_the_review_is_rebased_onto_whats_current(qtbot, places, monkeypatch):
 # review afterwards doesn't undo it.
 def test_the_review_follows_staging_from_outside(qtbot, places, monkeypatch):
     opened = []
+    monkeypatch.setattr(DiffApps, "program", "meld")
     monkeypatch.setattr(DiffApps, "open", lambda self, *folders: opened.append(folders) or True)
     (places / "a.txt").write_text("one\ntwo\nthree\nfour\nfive\n")
     (places / "b.txt").write_text("x\n")
@@ -1535,6 +1541,7 @@ def test_the_review_follows_staging_from_outside(qtbot, places, monkeypatch):
 # to.
 def test_review_without_a_commit(qtbot, places, monkeypatch):
     opened = []
+    monkeypatch.setattr(DiffApps, "program", "meld")
     monkeypatch.setattr(DiffApps, "open", lambda self, *folders: opened.append(folders) or True)
     subprocess.run(["git", "init", "-q", str(places)], check=True)
     answers = [

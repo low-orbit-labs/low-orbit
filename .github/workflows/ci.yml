@@ -21,6 +21,8 @@ jobs:
           zsh fish bubblewrap
           libegl1 libgl1 libxkbcommon0 libfontconfig1 libdbus-1-3 libglib2.0-0t64 libx11-6 libxext6 libxrandr2
           libpulse0 libva2 libva-drm2 libspeechd2
+      - name: Take others' write access off zsh's function folders, or compinit stops each zsh to ask about them
+        run: zsh -fc 'autoload -U compaudit; compaudit' | xargs -r sudo chmod go-w
       - name: Let bubblewrap make user namespaces, which Ubuntu's AppArmor blocks
         run: sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
       - run: uv sync --locked
