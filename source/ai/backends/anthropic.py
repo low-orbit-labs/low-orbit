@@ -1,4 +1,3 @@
-from anthropic import Anthropic
 from ai.backends.exchange import AIError, ModelReply, ModelRequest
 
 import base64
@@ -158,12 +157,15 @@ def ask(request: ModelRequest, reply: ModelReply):
 EFFORTS = ("low", "medium", "high", "xhigh", "max")
 
 
-def make_client(key: str, url: str) -> Anthropic:
-    return Anthropic(api_key=key, timeout=60.0)
+def make_client(key: str, url: str):
+    # Imported on first use, since loading it would slow every app's start.
+    import anthropic
+
+    return anthropic.Anthropic(api_key=key, timeout=60.0)
 
 
 # Anthropic's models that aren't deprecated or retired, each with the capabilities it reports.
-def list_models(client: Anthropic) -> list[dict]:
+def list_models(client) -> list[dict]:
     models = []
     for info in client.models.list(limit=1000):
         if info.lifecycle in ("deprecated", "retired"):

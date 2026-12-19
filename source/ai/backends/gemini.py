@@ -1,5 +1,3 @@
-from google.genai import Client
-from google.genai.types import Content, Part
 from ai.backends.exchange import AIError, ModelReply, ModelRequest
 
 import base64
@@ -22,6 +20,8 @@ def ask(request: ModelRequest, reply: ModelReply):
         return [*parts, {"text": text}] if text else parts
 
     def build_conversation() -> list:
+        import google.genai.types
+
         sent = []
         for number, message in enumerate(request.messages):
             role = message["role"]
@@ -50,7 +50,7 @@ def ask(request: ModelRequest, reply: ModelReply):
             ):
                 # Thought signatures are bytes kept as base64 text, which only parsing from JSON turns back into bytes.
                 answered = json.dumps({"role": "model", "parts": given["items"]})
-                sent.append(Content.model_validate_json(answered))
+                sent.append(google.genai.types.Content.model_validate_json(answered))
             elif role == "assistant" and asked:
                 parts = [{"text": text}] if text else []
                 parts += [{"function_call": {"name": call["name"], "args": call["arguments"] or {}}} for call in asked]
@@ -134,12 +134,15 @@ def ask(request: ModelRequest, reply: ModelReply):
 EFFORTS = ["default", "minimal", "low", "medium", "high", "xhigh"]
 
 
-def make_client(key: str, url: str) -> Client:
+def make_client(key: str, url: str):
+    # Imported on first use, since loading it would slow every app's start.
+    import google.genai
+
     # Its timeout is in milliseconds.
-    return Client(api_key=key, vertexai=False, http_options={"timeout": 60_000})
+    return google.genai.Client(api_key=key, vertexai=False, http_options={"timeout": 60_000})
 
 
-def list_models(client: Client) -> list[dict]:
+def list_models(client) -> list[dict]:
     # Google also lists models for images, speech, music, video and embeddings, and pinned copies of others. Gemma
     # models take no instructions, which every question is sent with.
     unusable = re.compile(r"image|veo|lyria|tts|audio|live|embed|aqa|robotics|computer-use|gemma|-\d{3}$")
@@ -210,14 +213,16 @@ TRANSCRIBING_INSTRUCTIONS = (
 
 
 # What was said in a WAV file.
-def hear(client: Client, key: str, model: str, language: str, data: bytes) -> str:
-    audio = Part.from_bytes(data=data, mime_type="audio/wav")
+def hear(client, key: str, model: str, language: str, data: bytes) -> str:
+    import google.genai.types
+
+    audio = google.genai.types.Part.from_bytes(data=data, mime_type="audio/wav")
     reply = client.models.generate_content(model=model, contents=[audio, TRANSCRIBING_INSTRUCTIONS])
     return (reply.text or "").strip()
 
 
 # Text said in a voice, as mono 16-bit samples and their rate.
-def say(client: Client, key: str, model: str, voice: str, text: str) -> tuple[bytes, int]:
+def say(client, key: str, model: str, voice: str, text: str) -> tuple[bytes, int]:
     interaction = client.interactions.create(
         model=model,
         input=text,
