@@ -1,6 +1,6 @@
 from argparse import ArgumentParser
 from pathlib import Path
-from PySide6.QtCore import QObject, QUrl
+from PySide6.QtCore import QObject, QTimer, QUrl
 from gui.app import App
 from terminal.apps import Apps
 from terminal.tab import TerminalTab
@@ -45,8 +45,12 @@ def main() -> int:
         )
         if target.scheme() == "ssh":
             encoded = target.path(QUrl.ComponentFormattingOption.FullyEncoded)
-            with contextlib.suppress(OSError, ValueError):
-                session.start_login(shlex.split(urllib.parse.unquote(encoded)))
+            if encoded:
+                with contextlib.suppress(OSError, ValueError):
+                    session.start_login(shlex.split(urllib.parse.unquote(encoded)))
+            else:
+                # The start page's Open Remote: /ssh's popup asks where, once the tab is up.
+                QTimer.singleShot(0, lambda: session.popup_requested.emit("ssh", ""))
         return session
 
     exit_code = app.run(

@@ -10,27 +10,24 @@ Item {
     readonly property var session: tab.session
 
     function open() {
-        connections.open();
+        connectionsPopup.open();
     }
 
     // /ssh's list of machines. Picking "New connection" swaps it for the login box. Each popup stays open while it logs
     // in, and closing it then cancels the login.
     CenteredPopup {
-        id: connections
-        onAboutToShow: {
-            sshPopups.session.forget_problem();
-            connectionList.rows = sshPopups.session.list_connections();
-        }
+        id: connectionsPopup
         onOpened: connectionList.forceActiveFocus()
-        onClosed: if (sshPopups.session.connecting) sshPopups.session.cancel_login()
+        onClosed: sshPopups.session.cancel_login()
 
         RowList {
             id: connectionList
+            rows: connectionsPopup.visible ? sshPopups.session.list_connections() : []
             enabled: !sshPopups.session.connecting
             onPicked: row => {
                 if (row.new) {
-                    connections.close();
-                    login.open();
+                    connectionsPopup.close();
+                    loginPopup.open();
                 } else {
                     sshPopups.session.go_to(row.arguments);
                 }
@@ -45,16 +42,15 @@ Item {
     // The login box for a new connection. The server may end with :port, and an empty password logs in with keys. Enter
     // logs in.
     CenteredPopup {
-        id: login
+        id: loginPopup
         width: 400
         onAboutToShow: {
-            sshPopups.session.forget_problem();
-            user.clear();
-            server.clear();
-            password.clear();
+            userField.clear();
+            serverField.clear();
+            passwordField.clear();
         }
-        onOpened: user.forceActiveFocus()
-        onClosed: if (sshPopups.session.connecting) sshPopups.session.cancel_login()
+        onOpened: userField.forceActiveFocus()
+        onClosed: sshPopups.session.cancel_login()
 
         ColumnLayout {
             Layout.fillWidth: true
@@ -68,11 +64,11 @@ Item {
 
                 // The server gets more of the row, as it's usually the longer.
                 OneLineTextField {
-                    id: user
+                    id: userField
                     Layout.fillWidth: true
                     Layout.preferredWidth: 2
                     placeholderText: "username"
-                    onAccepted: sshPopups.session.log_in(user.text, server.text, password.text)
+                    onAccepted: sshPopups.session.log_in(userField.text, serverField.text, passwordField.text)
                 }
 
                 Label {
@@ -81,20 +77,20 @@ Item {
                 }
 
                 OneLineTextField {
-                    id: server
+                    id: serverField
                     Layout.fillWidth: true
                     Layout.preferredWidth: 3
                     placeholderText: "server"
-                    onAccepted: sshPopups.session.log_in(user.text, server.text, password.text)
+                    onAccepted: sshPopups.session.log_in(userField.text, serverField.text, passwordField.text)
                 }
             }
 
             OneLineTextField {
-                id: password
+                id: passwordField
                 Layout.fillWidth: true
                 placeholderText: "password"
                 echoMode: TextInput.Password
-                onAccepted: sshPopups.session.log_in(user.text, server.text, password.text)
+                onAccepted: sshPopups.session.log_in(userField.text, serverField.text, passwordField.text)
             }
         }
 
@@ -119,8 +115,8 @@ Item {
         target: sshPopups.session
 
         function onLogged_in() {
-            connections.close();
-            login.close();
+            connectionsPopup.close();
+            loginPopup.close();
         }
     }
 }

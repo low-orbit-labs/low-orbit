@@ -90,6 +90,17 @@ TextArea {
         }
     }
 
+    // The rest of the only completion, greyed out after the cursor, for Tab to take.
+    Text {
+        x: inputBox.cursorRectangle.x
+        y: inputBox.cursorRectangle.y
+        visible: !!inputBox.completion && inputBox.cursorPosition === inputBox.length && !completionBox.visible
+        text: inputBox.completion ? inputBox.completion.ghost : ""
+        textFormat: Text.PlainText
+        font: inputBox.codeFont
+        color: Theme.muted
+    }
+
     // While stepping through history, lists the entries above the input, newest last, with the current one raised.
     Popup {
         id: historyBox
@@ -147,17 +158,6 @@ TextArea {
                 }
             }
         }
-    }
-
-    // The rest of the only completion, greyed out after the cursor, for Tab to take.
-    Text {
-        x: inputBox.cursorRectangle.x
-        y: inputBox.cursorRectangle.y
-        visible: !!inputBox.completion && inputBox.cursorPosition === inputBox.length && !completionBox.visible
-        text: inputBox.completion ? inputBox.completion.ghost : ""
-        textFormat: Text.PlainText
-        font: inputBox.codeFont
-        color: Theme.muted
     }
 
     CompletionBox {

@@ -88,10 +88,6 @@ ListView {
         font: Fonts.font
     }
 
-    ConfirmDialog {
-        id: confirmation
-    }
-
     delegate: Label {
         id: row
         required property var modelData
@@ -227,5 +223,9 @@ ListView {
                 }
             }
         }
+    }
+
+    ConfirmDialog {
+        id: confirmation
     }
 }

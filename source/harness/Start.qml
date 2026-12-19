@@ -175,11 +175,11 @@ Item {
     // cancels the login.
     CenteredPopup {
         id: hostList
-        onAboutToShow: hostRows.rows = Hosts.list_connections()
         onOpened: hostRows.forceActiveFocus()
 
         RowList {
             id: hostRows
+            rows: hostList.visible ? Hosts.list_connections() : []
             onPicked: row => {
                 hostList.close();
                 hostForm.ask(row.user ?? "", row.server ?? "", "", !row.new);

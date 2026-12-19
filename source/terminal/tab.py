@@ -92,8 +92,8 @@ class TerminalTab(QObject):
         # The file that holds the password a login was given, until ssh has read it or the login is over.
         self._password = None
         # While /ssh logs in: the login's shell, when it started, and whether a popup asked for it and shows the result.
-        # _login_problem is why the last login a popup asked for failed, if it did. _local_folder is this machine's
-        # folder to come back to.
+        # _login_problem is why the last login a popup asked for failed, until the popup closes. _local_folder is this
+        # machine's folder to come back to.
         self._pending_login = None
         self._pending_login_started = 0.0
         self._pending_shown = False
@@ -228,6 +228,7 @@ class TerminalTab(QObject):
         if self._pending_login is not None:
             self._pending_login.close()
             self._on_login_failed(stopped=True)
+        self._show_login("")
 
     @PySide6.QtCore.Property(bool, notify=login_changed)
     def connecting(self) -> bool:
@@ -236,10 +237,6 @@ class TerminalTab(QObject):
     @PySide6.QtCore.Property(str, notify=login_changed)
     def login_problem(self) -> str:
         return self._login_problem
-
-    @PySide6.QtCore.Slot()
-    def forget_problem(self):
-        self._show_login("")
 
     # The rows of /ssh's popup: the machines still logged in to, each with the arguments that reach it without a
     # password, then "New connection", which opens the login box.
