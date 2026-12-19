@@ -94,7 +94,7 @@ TextArea {
     Text {
         x: inputBox.cursorRectangle.x
         y: inputBox.cursorRectangle.y
-        visible: !!inputBox.completion && inputBox.cursorPosition === inputBox.length && !completionBox.visible
+        visible: !!inputBox.completion && inputBox.cursorPosition === inputBox.length
         text: inputBox.completion ? inputBox.completion.ghost : ""
         textFormat: Text.PlainText
         font: inputBox.codeFont
