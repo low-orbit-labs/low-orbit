@@ -6,8 +6,8 @@ from ai.picked_backend import PickedBackend
 
 import PySide6.QtCore
 
-# Compaction is due once the last request used this share of the model's context window, or of CONTEXT_TOKENS when the
-# provider doesn't say how big the window is.
+# Compaction is due once the last request used this share of the context window: its custom size if the settings give
+# one, or else the model's, or CONTEXT_TOKENS when the provider doesn't say how big the window is.
 COMPACT_AT = 0.8
 CONTEXT_TOKENS = 128_000
 
@@ -69,7 +69,7 @@ class Compactor(QObject):
     # Whether to compact automatically before the next turn. count is how many turns there are, and tokens is what the
     # last one took.
     def is_due(self, count: int, tokens: int) -> bool:
-        limit = COMPACT_AT * (self._picked_backend.context or CONTEXT_TOKENS)
+        limit = COMPACT_AT * (self._accounts.context_tokens or self._picked_backend.context or CONTEXT_TOKENS)  # ty: ignore
         return self._accounts.auto_compact and count > self.summary_cutoff and tokens >= limit and count != self._failed  # ty: ignore
 
     # Parts are the turns since the summary, up to count, as text.
