@@ -56,7 +56,7 @@ FETCHED_NOTICES = {
     "kokoro": ["Kokoro-Apache-2.0.txt"],
 }
 # Where the source is. The notices link to the commit the installer was built from.
-REPOSITORY = "https://gitlab.com/dustin_lee/low-orbit"
+REPOSITORY = "https://github.com/low-orbit-labs/low-orbit"
 # License texts in licenses that a package doesn't ship itself: its own, or that of something it bundles, like eSpeak
 # NG, ziamath's font and whisper.cpp.
 PACKAGE_NOTICES = {
@@ -245,7 +245,7 @@ def build(app: str):
             print(f"Some changes aren't committed, so this installer's source isn't all at {commit}.", file=sys.stderr)
         header = f"Third-party notices for {title}\n\n" + textwrap.fill(
             f"{title} is free software under the GNU General Public License, version 3 or later, in LICENSE. This "
-            f"installer was built from the source at {REPOSITORY}/-/tree/{commit}. It includes the software below "
+            f"installer was built from the source at {REPOSITORY}/tree/{commit}. It includes the software below "
             "from others, each under its own license.",
             120,
         )
