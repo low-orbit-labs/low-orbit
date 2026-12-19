@@ -34,6 +34,7 @@ class Updater(QObject):
         # The downloaded installer, named with its version, which runs when the app quits to restart.
         self._installer_file: Path | None = None
         installed = "__compiled__" in globals()
+        # Nuitka swaps this call for the version when it compiles the app, which has no package metadata.
         self._version = importlib.metadata.version("low-orbit") if installed else ""
         self._installer: ReleaseInstaller | None = None
         # The download's progress in percent, or -1 while there's no download.
