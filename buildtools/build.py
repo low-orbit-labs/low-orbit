@@ -131,8 +131,6 @@ def build(app: str):
             "--standalone",
             "--assume-yes-for-downloads",
             "--enable-plugin=pyside6",
-            # The app reads its version from its metadata, to compare with the latest release's.
-            "--include-distribution-metadata=low-orbit",
             # On Windows, the app opens no console behind its window.
             *(["--windows-console-mode=disable", f"--windows-icon-from-ico={icon}"] if sys.platform == "win32" else []),
             # multimedia plays and records sound, and texttospeech speaks with the system's voice.
