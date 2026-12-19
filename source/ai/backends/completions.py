@@ -1,4 +1,3 @@
-from openai import OpenAI
 from ai.backends.exchange import AIError, ModelReply, ModelRequest
 
 import base64
@@ -102,13 +101,16 @@ EFFORTS = ["default", "low", "medium", "high"]
 
 
 # A server that needs no key still has to be sent one.
-def make_client(key: str, url: str) -> OpenAI:
-    return OpenAI(api_key=key or "none", base_url=url, timeout=60.0)
+def make_client(key: str, url: str):
+    # Imported on first use, since loading it would slow every app's start.
+    import openai
+
+    return openai.OpenAI(api_key=key or "none", base_url=url, timeout=60.0)
 
 
 # Every model the server has, newest first. Some servers, like LM Studio, don't say when a model was made. No model is
 # assumed to search.
-def list_models(client: OpenAI) -> list[dict]:
+def list_models(client) -> list[dict]:
     listed = sorted(client.models.list(), key=lambda model: getattr(model, "created", 0) or 0, reverse=True)
     return [
         {"id": model.id, "name": model.id, "efforts": EFFORTS, "adaptive": False, "search": False} for model in listed

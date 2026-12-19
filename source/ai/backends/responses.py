@@ -1,4 +1,3 @@
-from openai import OpenAI
 from ai.backends.exchange import AIError, ModelReply, ModelRequest
 
 import base64
@@ -145,11 +144,14 @@ def ask(request: ModelRequest, reply: ModelReply):
 EFFORTS = ["default", "low", "medium", "high"]
 
 
-def make_client(key: str, url: str) -> OpenAI:
-    return OpenAI(api_key=key, base_url=url, timeout=60.0)
+def make_client(key: str, url: str):
+    # Imported on first use, since loading it would slow every app's start.
+    import openai
+
+    return openai.OpenAI(api_key=key, base_url=url, timeout=60.0)
 
 
-def list_models(client: OpenAI) -> list[dict]:
+def list_models(client) -> list[dict]:
     # OpenAI and xAI list every model, including those for images, speech and embeddings, and dated copies.
     unusable = re.compile(
         r"audio|realtime|tts|transcribe|whisper|image|dall-e|sora|embed|moderation|search|computer-use|"

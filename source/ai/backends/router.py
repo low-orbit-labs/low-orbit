@@ -2,9 +2,7 @@ from collections.abc import Callable
 from httpx2 import TransportError
 from ai.backends.exchange import AIError, ModelReply, ModelRequest
 
-import anthropic
-import google.genai.errors
-import openai
+import importlib
 
 import ai.backends.anthropic
 import ai.backends.completions
@@ -47,31 +45,42 @@ PROVIDER_COMPANIES = {
 def call(provider: str, function: Callable):
     source = PROVIDER_COMPANIES[provider]
     starting = source[:1].upper() + source[1:]
+    # Imported on first use, since loading them would slow every app's start. A provider's calls raise only its own
+    # library's errors, so the others aren't loaded.
+    if provider == "gemini":
+        import google.genai.errors
+
+        try:
+            return function()
+        # Google answers a wrong key with a 400, like any request it can't take, so the error shows Google's own
+        # message.
+        except google.genai.errors.APIError as error:
+            if error.code == 429:
+                raise AIError(f"{starting}'s rate limit was reached. Try again shortly.") from None
+            raise AIError(
+                f"{starting} returned an error ({error.code}): {ai.markdown.escape(str(error.message or error.status))}"
+            ) from None
+        # Google's library doesn't wrap connection errors.
+        except TransportError:
+            raise AIError(f"Couldn't reach {source}. Check the internet connection.") from None
+    # OpenAI's library names its errors like Anthropic's.
+    name = "anthropic" if provider == "anthropic" else "openai"
+    library = importlib.import_module(name)
     try:
         return function()
-    except anthropic.AuthenticationError, openai.AuthenticationError:
+    except library.AuthenticationError:
         raise AIError(f"{starting} rejected the API key.") from None
-    except anthropic.RateLimitError, openai.RateLimitError:
+    except library.RateLimitError:
         raise AIError(f"{starting}'s rate limit was reached. Try again shortly.") from None
-    except (anthropic.APIStatusError, openai.APIStatusError) as error:
+    except library.APIStatusError as error:
         # An error partway through a streamed answer comes with the answer's status, 200.
         status = f" ({error.status_code})" if error.status_code != 200 else ""
         raise AIError(f"{starting} returned an error{status}: {ai.markdown.escape(error.message)}") from None
-    except anthropic.APIConnectionError, openai.APIConnectionError:
+    except library.APIConnectionError:
         raise AIError(f"Couldn't reach {source}. Check the internet connection.") from None
     # OpenAI's errors partway through a streamed answer have no status at all.
-    except (anthropic.APIError, openai.APIError) as error:
+    except library.APIError as error:
         raise AIError(f"{starting} returned an error: {ai.markdown.escape(error.message)}") from None
-    # Google answers a wrong key with a 400, like any request it can't take, so the error shows Google's own message.
-    except google.genai.errors.APIError as error:
-        if error.code == 429:
-            raise AIError(f"{starting}'s rate limit was reached. Try again shortly.") from None
-        raise AIError(
-            f"{starting} returned an error ({error.code}): {ai.markdown.escape(str(error.message or error.status))}"
-        ) from None
-    # Google's library doesn't wrap connection errors.
-    except TransportError:
-        raise AIError(f"Couldn't reach {source}. Check the internet connection.") from None
 
 
 # A provider's client, made with its key. url is a custom server's address.
