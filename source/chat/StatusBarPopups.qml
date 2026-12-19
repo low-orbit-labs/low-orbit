@@ -40,7 +40,6 @@ Item {
 
     RowListPopup {
         id: attachmentList
-        width: Math.min(480, statusBar.width - 16)
         rows: attachmentList.visible ? statusBar.status.attachments : []
         onActed: (row, name) => statusBar.status.delete_attachment(row.target)
     }
