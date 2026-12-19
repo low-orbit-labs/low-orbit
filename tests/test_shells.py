@@ -2,6 +2,7 @@ from types import SimpleNamespace
 from shell.shell import Shell
 from terminal.command_completer import CommandCompleter
 
+import re
 import shutil
 
 import pytest
@@ -32,12 +33,19 @@ def home(tmp_path, monkeypatch):
     return home
 
 
+# What a shell printed, without the escape sequences that style it or name the window, like the title and colors fish
+# sets at the start of each command.
+def strip_escapes(printed):
+    return re.sub(rb"\x1b\][^\x07]*\x07|\x1b\[[0-?]*[ -/]*[@-~]|\x1b[()].", b"", printed)
+
+
 def run(qtbot, running, command):
     output = []
     running.output.connect(output.append)
     with qtbot.waitSignal(running.command_finished, timeout=10000) as finished:
         running.run(command)
-    return b"".join(output).decode(), finished.args[0]
+    printed = strip_escapes(b"".join(output))
+    return printed.decode(), finished.args[0]
 
 
 @pytest.mark.parametrize("name", SHELLS)
@@ -67,7 +75,7 @@ def test_a_killed_command_stops_its_line(qtbot, home, name):
         qtbot.wait(300)
         with qtbot.waitSignal(running.command_finished, timeout=5000):
             running.kill()
-        assert b"after" not in b"".join(output)
+        assert b"after" not in strip_escapes(b"".join(output))
     finally:
         running.close()
 
@@ -134,7 +142,8 @@ def test_comments_are_ignored_and_a_command_of_only_them_ends(qtbot, home, name)
         output, status = run(qtbot, running, "echo one # two")
         assert output.replace("\r", "").splitlines()[-1] == "one" and status == 0
         run(qtbot, running, "false")
-        assert run(qtbot, running, "# only") == ("", 0)
+        output, status = run(qtbot, running, "# only")
+        assert output.strip() == "" and status == 0
         assert run(qtbot, running, "echo three")[0].strip() == "three"
     finally:
         running.close()
