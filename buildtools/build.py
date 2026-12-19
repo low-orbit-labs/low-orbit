@@ -177,6 +177,8 @@ def build(app: str):
 
         # The system package a library came from.
         def find_system_package(path: Path) -> str:
+            if sys.platform == "win32":
+                sys.exit(f"{path} isn't from a Python package, Python or Microsoft, so its license isn't known.")
             candidates = []
             for candidate in (str(path), str(path.resolve())):
                 candidates += [candidate, candidate[4:] if candidate.startswith("/usr/") else f"/usr{candidate}"]
@@ -201,9 +203,12 @@ def build(app: str):
             for file in distribution.files or []:
                 owners[Path(str(distribution.locate_file(file))).resolve()] = normalize(distribution.name)
         python = [Path(sysconfig.get_path(name)).resolve() for name in ("stdlib", "platstdlib")]
-        # On Windows, Python's own libraries are beside python.exe, and Microsoft's are there or in the Windows folder.
+        # On Windows, Python's own libraries are beside python.exe. Microsoft's are there, in the Windows folder, or come
+        # with the compiler, from Visual Studio or the Windows SDK.
         if sys.platform == "win32":
             python += [Path(sys.base_prefix).resolve(), Path(os.environ["SystemRoot"]).resolve()]
+            for folder in (os.environ["ProgramFiles"], os.environ["ProgramFiles(x86)"]):
+                python += [Path(folder, "Microsoft Visual Studio").resolve(), Path(folder, "Windows Kits").resolve()]
         packages = {
             normalize(n) for module in root.iter("module") for n in module.get("distribution", "").split(",") if n
         }
