@@ -51,7 +51,6 @@ Item {
     // The files the user gave with messages, each with a button that deletes it from them.
     RowListPopup {
         id: attachmentList
-        width: Math.min(480, statusBar.width - 16)
         rows: attachmentList.visible ? statusBar.status.attachments : []
         onActed: (row, name) => statusBar.status.act(name, row.target)
     }
