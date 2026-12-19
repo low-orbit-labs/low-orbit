@@ -34,6 +34,8 @@ Name: "{autodesktop}\{#Title}"; Filename: "{app}\{#Command}.exe"; Tasks: desktop
 
 [Run]
 Filename: "{app}\{#Command}.exe"; Description: "{cm:LaunchProgram,{#Title}}"; Flags: nowait postinstall skipifsilent
+; An update the app downloaded installs silently, then opens the app again.
+Filename: "{app}\{#Command}.exe"; Flags: nowait; Check: WizardSilent
 
 #if App != "chat"
 [Code]

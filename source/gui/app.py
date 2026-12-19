@@ -18,6 +18,7 @@ from gui.settings import Settings
 from gui.sounds import Sounds
 from gui.tabs import Tabs
 from gui.theme import Theme
+from gui.updater import Updater
 from gui.voice import Voice
 
 import sys
@@ -69,6 +70,8 @@ class App:
         PySide6.QtQml.qmlRegisterSingletonInstance(InputSpeech, "gui", 1, 0, "InputSpeech", self._speech)  # ty: ignore
         self._voice = Voice(self._speech, app)
         PySide6.QtQml.qmlRegisterSingletonInstance(Voice, "gui", 1, 0, "Voice", self._voice)  # ty: ignore
+        self._updater = Updater(app_id, folder, app)
+        PySide6.QtQml.qmlRegisterSingletonInstance(Updater, "gui", 1, 0, "Updates", self._updater)  # ty: ignore
         PySide6.QtQml.qmlRegisterType(Search, "gui", 1, 0, "Search")  # ty: ignore
         PySide6.QtQml.qmlRegisterType(SearchHighlighter, "gui", 1, 0, "SearchHighlighter")  # ty: ignore
         PySide6.QtQml.qmlRegisterType(CodeBlocks, "gui", 1, 0, "CodeBlocks")  # ty: ignore

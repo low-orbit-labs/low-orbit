@@ -76,6 +76,33 @@ Rectangle {
         anchors.verticalCenter: parent.verticalCenter
         spacing: 0
 
+        // Update, once a newer version is out: downloads it, then restarts into it
+        WindowButton {
+            id: updateButton
+            implicitWidth: implicitContentWidth + leftPadding + rightPadding
+            horizontalPadding: 10
+            topInset: 3
+            bottomInset: 3
+            Layout.rightMargin: 4
+            visible: Updates.available
+            enabled: Updates.progress === -1
+            text: Updates.downloaded ? "Restart" : Updates.progress === -1 ? "Update" : `Updating ${Updates.progress}%`
+            palette.buttonText: Theme.accent
+            onClicked: {
+                if (Updates.downloaded) {
+                    Updates.restart();
+                    titleBar.Window.window.close();
+                } else {
+                    Updates.download();
+                }
+            }
+
+            background: Rectangle {
+                color: Qt.rgba(Theme.accent.r, Theme.accent.g, Theme.accent.b, updateButton.hovered ? 0.3 : 0.15)
+                radius: height / 2
+            }
+        }
+
         // Find
         WindowButton {
             text: "\uea6d"
@@ -138,6 +165,18 @@ Rectangle {
         WindowButton {
             text: ""
             onClicked: titleBar.Window.window.close()
+        }
+    }
+
+    ErrorPopup {
+        id: updateErrorPopup
+    }
+
+    Connections {
+        target: Updates
+
+        function onDownload_failed(reason) {
+            updateErrorPopup.show(reason);
         }
     }
 }
