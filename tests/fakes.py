@@ -102,6 +102,7 @@ class BackendAccounts(QObject):
         self.picked_backend = None
         self.answers = answers
         self.auto_compact = True
+        self.context_tokens = 0
         self.search_is_allowed = True
 
     def make_tab_picked_backend(self, parent, assistant=False, settings=None):

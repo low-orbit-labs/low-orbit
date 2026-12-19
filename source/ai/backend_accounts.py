@@ -105,6 +105,27 @@ class BackendAccounts(QObject):
         self.settings.set("ai.auto_compact", on, own=True)
         self.changed.emit()
 
+    # Whether the context window has a custom size, in place of the model's. Off by default.
+    @PySide6.QtCore.Property(bool, notify=changed)
+    def custom_context(self) -> bool:
+        return self.settings.get("ai.custom_context") is True
+
+    @PySide6.QtCore.Slot(bool)
+    def set_custom_context(self, on: bool):
+        self.settings.set("ai.custom_context", on, own=True)
+        self.changed.emit()
+
+    # The context window's custom size, or 0 while that's off or empty. Turning it off keeps the size.
+    @PySide6.QtCore.Property(int, notify=changed)
+    def context_tokens(self) -> int:
+        return self.settings.get("ai.context_tokens", 0) if self.custom_context else 0
+
+    @PySide6.QtCore.Slot(str)
+    def set_context_tokens(self, text: str):
+        tokens = int(text or 0)
+        self.settings.set("ai.context_tokens", tokens or None, own=True)
+        self.changed.emit()
+
     @PySide6.QtCore.Slot(str, str)
     def set_key(self, provider: str, key: str):
 

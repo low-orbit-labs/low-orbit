@@ -40,6 +40,40 @@ SettingsSection {
 
         Label {
             Layout.fillWidth: true
+            text: "Custom window size"
+        }
+
+        SettingsSwitch {
+            checked: AI.custom_context
+            onToggled: AI.set_custom_context(checked)
+        }
+    }
+
+    RowLayout {
+        Layout.fillWidth: true
+        visible: AI.custom_context
+
+        Label {
+            Layout.fillWidth: true
+            text: "Window size"
+        }
+
+        TextField {
+            Layout.preferredWidth: 260
+            placeholderText: "128000"
+            text: AI.context_tokens ? String(AI.context_tokens) : ""
+            validator: RegularExpressionValidator {
+                regularExpression: /\d*/
+            }
+            onEditingFinished: AI.set_context_tokens(text)
+        }
+    }
+
+    RowLayout {
+        Layout.fillWidth: true
+
+        Label {
+            Layout.fillWidth: true
             text: "Main"
         }
 
