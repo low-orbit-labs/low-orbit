@@ -101,12 +101,13 @@ TextArea {
         color: Theme.muted
     }
 
-    // While stepping through history, lists the entries above the input, newest last, with the current one raised.
+    // Lists the history entries above the input, newest last: those found for the typed text, and while stepping
+    // through them, with the current one raised.
     Popup {
         id: historyBox
         readonly property bool browsing: !!inputBox.history && inputBox.history.position < inputBox.history.entries.length
         readonly property real rowHeight: Math.ceil(metrics.height) + 8
-        visible: browsing && inputBox.activeFocus
+        visible: (browsing || (!!inputBox.history && inputBox.history.suggesting)) && inputBox.activeFocus && !completionBox.visible
         closePolicy: Popup.NoAutoClose
         y: -height - 6
         width: inputBox.width
@@ -129,14 +130,25 @@ TextArea {
             anchors.fill: parent
             clip: true
             model: inputBox.history ? inputBox.history.entries : []
-            currentIndex: inputBox.history ? inputBox.history.position : -1
-            onCurrentIndexChanged: positionViewAtIndex(currentIndex, ListView.Contain)
+            currentIndex: historyBox.browsing ? inputBox.history.position : -1
+            onModelChanged: list.follow()
+            onCurrentIndexChanged: list.follow()
             ScrollBar.vertical: ScrollBar {}
+
+            // Shows the current entry, or the newest ones when not stepping through them. A new model makes its first
+            // entry current, so only browsing tells whether one is.
+            function follow() {
+                if (historyBox.browsing)
+                    list.positionViewAtIndex(list.currentIndex, ListView.Contain);
+                else
+                    list.positionViewAtEnd();
+            }
 
             delegate: Label {
                 id: row
                 required property string modelData
                 required property int index
+                readonly property bool raised: ListView.isCurrentItem && historyBox.browsing
                 width: ListView.view.width
                 height: historyBox.rowHeight
                 // Lines the text up with the input's.
@@ -146,11 +158,11 @@ TextArea {
                 text: modelData.replace(/\n/g, " ↵ ")
                 textFormat: Text.PlainText
                 elide: Text.ElideRight
-                color: ListView.isCurrentItem ? Theme.text : Theme.muted
+                color: row.raised ? Theme.text : Theme.muted
 
                 background: Rectangle {
                     radius: 8
-                    color: row.ListView.isCurrentItem ? Qt.tint(Theme.surface, Qt.rgba(Theme.border.r, Theme.border.g, Theme.border.b, 0.5)) : "transparent"
+                    color: row.raised ? Qt.tint(Theme.surface, Qt.rgba(Theme.border.r, Theme.border.g, Theme.border.b, 0.5)) : "transparent"
                 }
 
                 TapHandler {
@@ -167,8 +179,11 @@ TextArea {
         onPicked: index => inputBox.completion.pick(index)
     }
 
+    onHistoryChanged: if (inputBox.history) inputBox.history.search(inputBox.text)
     onTextChanged: {
         inputBox.rejected = false;
+        if (inputBox.history && !historyBox.browsing)
+            inputBox.history.search(inputBox.text);
         if (inputBox.completion)
             inputBox.completion.on_input_changed(inputBox.text, inputBox.cursorPosition);
     }
@@ -273,6 +288,8 @@ TextArea {
         } else if (event.key === Qt.Key_Escape) {
             if (historyBox.browsing)
                 inputBox.fill(inputBox.history.cancel());
+            else if (historyBox.visible)
+                inputBox.history.reset();
             else
                 inputBox.escaped();
             event.accepted = true;
