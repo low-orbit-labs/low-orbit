@@ -15,7 +15,7 @@ tail -n +"$skip" "$0" | tar -xz -C "$prefix/lib"
 app="$prefix/lib/$name"
 ln -sf "$app/$command" "$prefix/bin/$command"
 sed "s|^Exec=.*|Exec=$prefix/bin/$command|" "$app/assets/$name.desktop" > "$prefix/share/applications/$name.desktop"
-cp "$app/assets/icon.svg" "$prefix/share/icons/hicolor/scalable/apps/$name.svg"
+ln -sf "$app/assets/icon.svg" "$prefix/share/icons/hicolor/scalable/apps/$name.svg"
 # A running desktop notices new icons only when the icon theme's top folder changes.
 touch "$prefix/share/icons/hicolor"
 
