@@ -273,6 +273,20 @@ ApplicationWindow {
                                 onClicked: mainWindow.closeTab(tabButton.index)
                             }
                         }
+
+                        // A dragged tab shows, and moves to the slot under the pointer as it goes.
+                        DragHandler {
+                            target: null
+                            yAxis.enabled: false
+                            onActiveChanged: if (active) tabBar.currentIndex = tabButton.index
+                            onCentroidChanged: {
+                                if (!active)
+                                    return;
+                                const x = tabBar.contentItem.mapFromItem(null, centroid.scenePosition).x;
+                                const row = Math.max(0, Math.min(tabBar.count - 1, Math.floor(x / tabBar.tabWidth)));
+                                mainWindow.tabs.move(tabButton.index, row);
+                            }
+                        }
                     }
                 }
             }
