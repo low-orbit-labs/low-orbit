@@ -392,7 +392,7 @@ def test_folders_can_be_added(qtbot, places):
     with qtbot.waitSignal(session.fill_requested):
         session.answer(asked.args[0]["name"], "button")
     assert (other / "notes.txt").read_text() == "old" and not (other / "made.txt").exists()
-    session.status.act("remove_folder", session.status.folders[0]["target"])
+    session.status.click_row_button("remove_folder", session.status.folders[0]["target"])
     assert session.added == []
     session.close()
 
@@ -600,7 +600,7 @@ def test_the_scratchpad_is_the_agents_own(qtbot, places):
     assert path.parent / harness.sessions.SCRATCH_FOLDER == scratch
     session.close()
     assert scratch.exists()
-    sessions.act("delete", QUrl.fromLocalFile(str(path)).toString())
+    sessions.click_row_button("delete", QUrl.fromLocalFile(str(path)).toString())
     assert not scratch.exists()
 
 
@@ -627,7 +627,7 @@ def test_artifacts_open_in_the_browser(qtbot, places, monkeypatch, mode):
     path = Path(session.target.toLocalFile())
     assert path.parent / harness.sessions.ARTIFACTS_FOLDER == session._artifacts
     session.close()
-    sessions.act("delete", QUrl.fromLocalFile(str(path)).toString())
+    sessions.click_row_button("delete", QUrl.fromLocalFile(str(path)).toString())
     assert not page.exists()
 
 
@@ -817,12 +817,12 @@ def test_attachments_can_be_deleted(qtbot, places, tmp_path):
     folder = session._session_folder / "attachments"
     picked = folder / rows[0]["target"]
     session.attachments.attach([QUrl.fromLocalFile(str(outside))])
-    session.status.act("delete_attachment", rows[0]["target"])
+    session.status.click_row_button("delete_attachment", rows[0]["target"])
     assert [row["text"] for row in session.status.attachments] == ["AGENTS.md"]
     assert [chip["name"] for chip in session.blocks.get(0, "attachments")] == ["AGENTS.md"]
     assert picked.exists()
     session.attachments.detach(0)
-    session.status.act("delete_attachment", session.status.attachments[0]["target"])
+    session.status.click_row_button("delete_attachment", session.status.attachments[0]["target"])
     assert session.status.attachments == [] and list(folder.iterdir()) == [picked]
     with qtbot.waitSignal(session.response_finished, timeout=5000):
         session.send_input("Go on")
@@ -842,7 +842,7 @@ def test_a_file_deleted_mid_turn_isnt_sent_again(qtbot, places, tmp_path):
     session.attachments.attach([QUrl.fromLocalFile(str(outside))])
     with qtbot.waitSignal(session.permission_requested, timeout=5000):
         session.send_input("")
-    session.status.act("delete_attachment", session.status.attachments[0]["target"])
+    session.status.click_row_button("delete_attachment", session.status.attachments[0]["target"])
     with qtbot.waitSignal(session.response_finished, timeout=5000):
         session.click_block_button("approve", session.blocks.rowCount() - 1)
     assert picked_backend.asked[-1][0] == {"role": "user", "content": gui.dialogues.NO_FILES, "attachments": []}
@@ -904,7 +904,7 @@ def test_pin_and_search(qtbot, places):
     session.run_metacommand("pin", "")
     assert not gui.dialogues.is_pinned(saved) and not session.badges
     # A pin from the list shows on the tab, and the tab's own settings written after it keep it.
-    sessions.act("pin", session.target.toString())
+    sessions.click_row_button("pin", session.target.toString())
     assert session.badges
     assert session.search_is_allowed
     session.run_metacommand("search", "")
@@ -929,7 +929,7 @@ def test_running_commands_are_named_and_killed(qtbot, places):
     status.name_commands()
     qtbot.waitUntil(lambda: status.commands[0]["text"] == "A title", timeout=5000)
     with qtbot.waitSignal(session.response_finished, timeout=10000):
-        status.act("kill", status.commands[0]["target"])
+        status.click_row_button("kill", status.commands[0]["target"])
     result = picked_backend.asked[1][-1]["results"][0]["content"]
     assert "The user killed it." in result
     assert session.last_output == "Done."
@@ -1369,7 +1369,7 @@ def test_git_segment_shows_the_sessions_files(qtbot, places, monkeypatch):
     qtbot.waitUntil(lambda: get_segment() == "!1 ?1", timeout=5000)
     run_git("add", "kept.txt")
     qtbot.waitUntil(lambda: get_segment() == "+1 ?1", timeout=5000)
-    rows = [(row["kind"], row["text"], row.get("insert")) for row in session.status.changes]
+    rows = [(row["kind"], row["text"], row.get("insert")) for row in session.status.git_status.changes]
     assert rows == [
         ("item", "Review and stage", None),
         ("heading", "Staged", None),
@@ -1378,7 +1378,7 @@ def test_git_segment_shows_the_sessions_files(qtbot, places, monkeypatch):
         ("item", "made file.txt", "@[made file.txt]"),
     ]
     # The first row, Review and stage, does what /git does.
-    session.status.review_changes()
+    session.status.git_status.review_changes()
     assert len(opened) == 1
     session.close()
 

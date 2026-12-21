@@ -10,7 +10,7 @@ import PySide6.QtCore
 PAGE_TITLES = {"settings": "Settings", "keybindings": "Keybindings", "start": "New tab"}
 
 
-class Page(QObject):
+class _Page(QObject):
     def __init__(self, kind: str, parent: QObject | None = None):
         super().__init__(parent)
         self.kind: Final = kind
@@ -64,7 +64,7 @@ class Tabs(QAbstractListModel):
         if role == self.SESSION:
             return session
         if role == self.KIND:
-            return session.kind if isinstance(session, Page) else "session"
+            return session.kind if isinstance(session, _Page) else "session"
         # -1 when nothing has ended unseen.
         if role == self.UNSEEN:
             return self._unseen.get(session, -1)
@@ -133,10 +133,10 @@ class Tabs(QAbstractListModel):
     @PySide6.QtCore.Slot(str, int, result=int)
     def open_page(self, kind: str, row: int) -> int:
         for open_row, session in enumerate(self.sessions):
-            if isinstance(session, Page) and session.kind == kind:
+            if isinstance(session, _Page) and session.kind == kind:
                 return open_row
         self.beginInsertRows(QModelIndex(), row, row)
-        self.sessions.insert(row, Page(kind, self))
+        self.sessions.insert(row, _Page(kind, self))
         self.endInsertRows()
         return row
 

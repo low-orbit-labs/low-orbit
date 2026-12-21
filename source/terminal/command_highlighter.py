@@ -17,7 +17,7 @@ import terminal.shells
 
 # How the input shows one kind of span. color is the name of one of the theme's colors.
 @dataclass(frozen=True)
-class HighlightStyle:
+class _HighlightStyle:
     color: str | None = None
     bold: bool = False
     underline: bool = False
@@ -36,22 +36,23 @@ class HighlightStyle:
 # zsh-syntax-highlighting's default styles, in the theme's terminal colors. Its comments are bold black, which terminals
 # show as grey, so they take the theme's muted grey.
 HIGHLIGHT_STYLES = {
-    "unknown-token": HighlightStyle("red", bold=True),
-    "reserved-word": HighlightStyle("yellow"),
-    "precommand": HighlightStyle("green", underline=True),
-    "arg0": HighlightStyle("green"),
-    "path": HighlightStyle(underline=True),
-    "globbing": HighlightStyle("blue"),
-    "history-expansion": HighlightStyle("blue"),
-    "delimiter": HighlightStyle("purple"),  # Of `$(…)`, `<(…)`, `>(…)` and backticks.
-    "quoted": HighlightStyle("yellow"),  # '…', "…" and $'…'.
-    "dollar-double-quoted": HighlightStyle("cyan"),  # `$name` and `${…}` inside "…".
-    "back-double-quoted": HighlightStyle("cyan"),  # `\"` and the like inside "…".
-    "redirection": HighlightStyle("yellow"),
-    "comment": HighlightStyle("muted", bold=True),
+    "unknown-token": _HighlightStyle("red", bold=True),
+    "reserved-word": _HighlightStyle("yellow"),
+    "precommand": _HighlightStyle("green", underline=True),
+    "arg0": _HighlightStyle("green"),
+    "path": _HighlightStyle(underline=True),
+    "globbing": _HighlightStyle("blue"),
+    "history-expansion": _HighlightStyle("blue"),
+    "delimiter": _HighlightStyle("purple"),  # Of `$(…)`, `<(…)`, `>(…)` and backticks.
+    "quoted": _HighlightStyle("yellow"),  # '…', "…" and $'…'.
+    "dollar-double-quoted": _HighlightStyle("cyan"),  # `$name` and `${…}` inside "…".
+    "back-double-quoted": _HighlightStyle("cyan"),  # `\"` and the like inside "…".
+    "redirection": _HighlightStyle("yellow"),
+    "comment": _HighlightStyle("muted", bold=True),
 }
 
-HISTORY = re.compile(r"!(?:[!$^*]|-?\d+)")
+# A history expansion, like !! or !$, or !python for the last command that starts with python.
+HISTORY = re.compile(r"!(?:[!$^*#]|-?\d+|\?[^?\n]*\??|[^\s!=()|&;<>:'\"`$]+)")
 
 
 def find_spans(

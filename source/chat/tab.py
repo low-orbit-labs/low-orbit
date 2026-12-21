@@ -77,7 +77,7 @@ REWIND_BUTTON = {
 
 
 @dataclass
-class WaitingMessage:
+class _WaitingMessage:
     text: str
     attachments: list[Attachment]
     row: int
@@ -355,7 +355,7 @@ class ChatTab(QObject):
         attachments = self._pending_attachments.take()
         if text:
             self._history.add(text)
-        message = WaitingMessage(text, attachments, self._blocks.rowCount())
+        message = _WaitingMessage(text, attachments, self._blocks.rowCount())
         self._queue.append(message)
         self._append_non_turn_block(text, "", -2, attachments)
         if not self.busy:

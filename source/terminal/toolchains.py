@@ -1,3 +1,4 @@
+from dataclasses import dataclass
 from pathlib import Path
 from tomllib import TOMLDecodeError
 
@@ -10,6 +11,16 @@ import tomllib
 import places
 
 _listings = {}
+
+
+@dataclass(frozen=True)
+class Toolchain:
+    name: str
+    symbol: str
+    style: str
+    pattern: str | None
+    folder: Path
+    command: tuple[str, ...] | None
 
 
 @functools.cache
@@ -31,7 +42,7 @@ def load_toolchains() -> dict[str, dict]:
     return {name: entry for name, entry in table.items() if not entry.get("disabled")}
 
 
-def find_toolchains(folder: Path, root: Path | None) -> list[tuple]:
+def find_toolchains(folder: Path, root: Path | None) -> list[Toolchain]:
 
     def list_contents(folder: Path) -> tuple[set[str], set[str], set[str]]:
         changed = folder.stat().st_mtime_ns
@@ -56,15 +67,11 @@ def find_toolchains(folder: Path, root: Path | None) -> list[tuple]:
         return files, extensions, folders
 
     def is_shown(entry: dict, contents: tuple[set[str], set[str], set[str]]) -> bool:
-        shown = False
-        for key, present in zip(("files", "extensions", "folders"), contents):
-            for name in entry.get(key, ()):
-                if name.startswith("!"):
-                    if name[1:] in present:
-                        return False
-                elif name in present:
-                    shown = True
-        return shown
+        keys = ("files", "extensions", "folders")
+        names = [(name, present) for key, present in zip(keys, contents) for name in entry.get(key, ())]
+        hidden = any(name.startswith("!") and name[1:] in present for name, present in names)
+        shown = any(name in present for name, present in names)
+        return shown and not hidden
 
     chain = [folder]
     if root is not None:
@@ -80,11 +87,18 @@ def find_toolchains(folder: Path, root: Path | None) -> list[tuple]:
         where = next((place for place, contents in listings if is_shown(entry, contents)), None)
         if where is None:
             continue
-        command = list(entry["version"]) if entry.get("version") else None
-        for program in entry.get("local", ()):
-            path = next((place / program for place in chain if (place / program).is_file()), None)
-            if command and path is not None:
-                command[0] = str(path)
-                break
-        found.append((name, entry, where, command))
+        command = tuple(entry["version"]) if entry.get("version") else None
+        paths = [place / program for program in entry.get("local", ()) for place in chain]
+        local_program = next((path for path in paths if path.is_file()), None)
+        if command and local_program is not None:
+            command = (str(local_program), *command[1:])
+        toolchain = Toolchain(
+            name=name,
+            symbol=entry.get("symbol", ""),
+            style=entry.get("style", "text"),
+            pattern=entry.get("pattern"),
+            folder=where,
+            command=command,
+        )
+        found.append(toolchain)
     return found

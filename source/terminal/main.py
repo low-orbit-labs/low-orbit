@@ -1,4 +1,4 @@
-from argparse import ArgumentParser
+from argparse import ArgumentParser, ArgumentTypeError, Namespace
 from pathlib import Path
 from PySide6.QtCore import QObject, QTimer, QUrl
 from gui.app import App
@@ -16,22 +16,26 @@ import terminal.tab
 
 
 def main() -> int:
-    parser = ArgumentParser(prog="lo-terminal", description="A terminal that shows commands and their output in boxes.")
-    parser.add_argument(
-        "directory",
-        nargs="?",
-        type=Path,
-        default=Path.cwd(),
-        help="the directory to open in (default: the current one)",
-    )
-    directory = parser.parse_args().directory
-    if not directory.is_dir():
-        parser.error(f"{directory} is not a directory")
 
-    app = App("Low-Orbit Terminal", "terminal", Path(__file__).parent)
+    def parse_arguments() -> Namespace:
 
-    apps = Apps(app.settings)
-    PySide6.QtQml.qmlRegisterSingletonInstance(Apps, "terminal", 1, 0, "Apps", apps)  # ty: ignore
+        def check_directory(text: str) -> Path:
+            directory = Path(text)
+            if not directory.is_dir():
+                raise ArgumentTypeError(f"{text} is not a directory")
+            return directory
+
+        parser = ArgumentParser(prog="lo-terminal", description="Modern terminal")
+        parser.add_argument(
+            "directory",
+            nargs="?",
+            type=check_directory,
+            default=Path.cwd(),
+            help="the directory to open in (default: the current one)",
+        )
+        arguments = parser.parse_args()
+
+        return arguments
 
     def make_session(target: QUrl, parent: QObject) -> TerminalTab:
         directory = Path(target.toLocalFile()) if target.isLocalFile() else Path.home()
@@ -49,14 +53,20 @@ def main() -> int:
                 with contextlib.suppress(OSError, ValueError):
                     session.start_login(shlex.split(urllib.parse.unquote(encoded)))
             else:
-                # The start page's Open Remote: /ssh's popup asks where, once the tab is up.
                 QTimer.singleShot(0, lambda: session.popup_requested.emit("ssh", ""))
         return session
+
+    arguments = parse_arguments()
+
+    app = App("Low-Orbit Terminal", "terminal", Path(__file__).parent)
+
+    apps = Apps(app.settings)
+    PySide6.QtQml.qmlRegisterSingletonInstance(Apps, "terminal", 1, 0, "Apps", apps)  # ty: ignore
 
     exit_code = app.run(
         make_session,
         terminal.tab.METACOMMANDS,
-        targets=[QUrl.fromLocalFile(str(directory.resolve()))],
+        targets=[QUrl.fromLocalFile(str(arguments.directory.resolve()))],
         popup_keys={"toggle_files": ("Toggle file explorer", "Ctrl+O", "files")},
         popup_files={"ssh": "SshPopups.qml"},
     )

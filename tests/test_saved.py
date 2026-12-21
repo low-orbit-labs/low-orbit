@@ -41,7 +41,7 @@ def test_chats_save_pin_find_and_delete(qtbot, tmp_path):
     target = QUrl.fromLocalFile(str(first)).toString()
     # Pinning changes only the chat's settings, so its turns' file keeps its modified time.
     changed = first.stat().st_mtime_ns
-    chats.act("pin", target)
+    chats.click_row_button("pin", target)
     assert gui.dialogues.is_pinned(first) and "pinned = true" in (first.parent / "settings.toml").read_text()
     assert first.stat().st_mtime_ns == changed
     rows = chats.find_dialogues("")
@@ -60,12 +60,12 @@ def test_chats_save_pin_find_and_delete(qtbot, tmp_path):
     with qtbot.waitSignal(chats.deleted_by_user):
         chats.delete_all()
     assert not second.parent.exists() and first.exists()
-    chats.act("delete", target)
+    chats.click_row_button("delete", target)
     assert not first.parent.exists()
     # A list deletes only the chats in its folder, not a file opened from elsewhere.
     loose = tmp_path / "loose.json"
     chats.save(loose, make_chat("Loose"))
-    chats.act("delete", QUrl.fromLocalFile(str(loose)).toString())
+    chats.click_row_button("delete", QUrl.fromLocalFile(str(loose)).toString())
     assert loose.exists()
 
 
@@ -186,7 +186,7 @@ def test_sessions_are_found_by_workspace(saved_sessions):
     sessions = Workspace("/a", fakes.Settings({})).sessions
     here = sessions.make_dialogue_folder() / gui.dialogues.TURNS_FILE
     sessions.save(here, Dialogue("Here"))
-    sessions.act("pin", QUrl.fromLocalFile(str(here)).toString())
+    sessions.click_row_button("pin", QUrl.fromLocalFile(str(here)).toString())
     others = Workspace("/b", fakes.Settings({})).sessions
     others.save(others.make_dialogue_folder() / gui.dialogues.TURNS_FILE, Dialogue("There"))
     rows = sessions.find_dialogues(current=QUrl.fromLocalFile(str(here)).toString())
@@ -212,7 +212,7 @@ def test_sessions_are_deleted_with_their_scratchpads(saved_sessions):
         named[name] = store.make_dialogue_folder() / gui.dialogues.TURNS_FILE
         store.save(named[name], Dialogue(name))
         (named[name].parent / harness.sessions.SCRATCH_FOLDER).mkdir(parents=True)
-    sessions.act("pin", QUrl.fromLocalFile(str(named["Kept"])).toString())
+    sessions.click_row_button("pin", QUrl.fromLocalFile(str(named["Kept"])).toString())
     (named["Gone"].parent / "pending" / "work").mkdir(parents=True, mode=0)
     rows = sessions.find_dialogues()
     assert [row["text"] for row in rows] == ["Kept", "Gone", "Delete all"]
@@ -225,8 +225,8 @@ def test_sessions_are_deleted_with_their_scratchpads(saved_sessions):
     assert not named["Gone"].parent.exists()
     assert (named["Kept"].parent / harness.sessions.SCRATCH_FOLDER).exists() and named["Other"].exists()
     target = QUrl.fromLocalFile(str(named["Kept"])).toString()
-    sessions.act("unpin", target)
-    sessions.act("delete", target)
+    sessions.click_row_button("unpin", target)
+    sessions.click_row_button("delete", target)
     assert not named["Kept"].parent.exists()
     key = shell.ssh.make_target(["me@box"], "/home/me/my proj")
     remote = Workspace(key, fakes.Settings({})).sessions
@@ -258,7 +258,7 @@ def test_old_dialogues_are_deleted_with_the_setting_on(saved_sessions, tmp_path)
     old, pinned, new = (chats.make_dialogue_folder() / gui.dialogues.TURNS_FILE for _ in range(3))
     for path in (old, pinned, new):
         chats.save(path, make_chat(path.parent.name))
-    chats.act("pin", QUrl.fromLocalFile(str(pinned)).toString())
+    chats.click_row_button("pin", QUrl.fromLocalFile(str(pinned)).toString())
     sessions = Workspace("/a", fakes.Settings({})).sessions
     old_session = sessions.make_dialogue_folder() / gui.dialogues.TURNS_FILE
     sessions.save(old_session, Dialogue("Old"))

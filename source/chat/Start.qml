@@ -72,7 +72,7 @@ Item {
                         return SavedChats.find_dialogues(search.text);
                     }
                     onPicked: row => row.action === "delete_all" ? SavedChats.delete_all() : start.newTab(row.target)
-                    onActed: (row, name) => SavedChats.act(name, row.target)
+                    onButtonClicked: (row, name) => SavedChats.click_row_button(name, row.target)
                 }
             }
         }

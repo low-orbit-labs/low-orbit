@@ -7,7 +7,7 @@ import tomlkit
 
 # The settings file's tables, in the order of the Settings page's blocks and then the Keybindings page. Any other table,
 # like an app's own, comes after them, and the tables in it, like [chat.general], follow the same order.
-SETTINGS_TABLES = ("general", "ai", "providers", "appearance", "sound", "apps", "keys")
+SETTINGS_TABLES = ("general", "ai", "providers", "apps", "appearance", "sound", "keys")
 
 
 # Settings in a file, over the settings under them: the shared settings all the apps have, as one app reads them, then a

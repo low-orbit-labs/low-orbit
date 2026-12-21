@@ -132,7 +132,7 @@ def test_a_rewound_chat_is_pinned_where_its_saved(qtbot, chats):
     session.run_metacommand("pin", "")
     assert not gui.dialogues.is_pinned(path) and not session.badges
     # A pin from the list of chats shows on the tab too.
-    chats.act("pin", session.target.toString())
+    chats.click_row_button("pin", session.target.toString())
     assert session.badges
 
 

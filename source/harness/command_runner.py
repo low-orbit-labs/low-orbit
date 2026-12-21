@@ -34,7 +34,7 @@ DROPPED = "Its turn was dropped."
 # A running command, kept after it ends if it's in the background. turn is the turn its changes count toward. started
 # is from time.monotonic and since from time.time_ns. layered is its layer's policy, if it has a layer.
 @dataclass
-class CommandRun:
+class _CommandRun:
     step: ToolCallStep
     turn: SessionTurn | None
     started: float
@@ -133,7 +133,7 @@ class CommandRunner(QObject):
         return not self.problem and not self.unsandboxed
 
     @property
-    def running(self) -> list[CommandRun]:
+    def running(self) -> list[_CommandRun]:
         running = [run for run in self._background.values() if run.step.code is None]
         return [self._command, *running] if self._command is not None else running
 
@@ -215,7 +215,7 @@ class CommandRunner(QObject):
         # until the policy changes or /sandbox turns the sandbox on or off. A command in the scratchpad gets its own
         # zsh either way, and the tab's is set aside until it ends.
         policy, sandboxed = self._policy(), self.sandboxed
-        run = CommandRun(step, turn, time.monotonic(), time.time_ns(), scratch=scratch)
+        run = _CommandRun(step, turn, time.monotonic(), time.time_ns(), scratch=scratch)
         if scratch:
             run.tab_shell = self._shell
             self._shell = None
@@ -259,7 +259,7 @@ class CommandRunner(QObject):
             layered = self._pending_changes.make_policy(open_policy, saves=False)
         background = self._make_shell(harness.sandbox.confine_to_scratch(policy) if scratch else layered)
         step.background = name
-        run = CommandRun(step, turn, time.monotonic(), since, layered, shell=background)
+        run = _CommandRun(step, turn, time.monotonic(), since, layered, shell=background)
         self._background[name] = run
         background.output.connect(lambda data: self._take_background(run, data))
         background.command_finished.connect(lambda code: self._end_background(run, code))
@@ -374,14 +374,14 @@ class CommandRunner(QObject):
             self._end_command(1, f"It ran for {COMMAND_TIMEOUT_SECONDS // 60} minutes, so it was stopped.")
 
     # Keeps only the last megabyte printed, since a background command can run for long.
-    def _take_background(self, run: CommandRun, data: bytes):
+    def _take_background(self, run: _CommandRun, data: bytes):
         if run.step.code is None:
             run.data = (run.data + data)[-1_000_000:]
             self.printed.emit(run.step)
 
     # Ends a background command, whether it ended by itself or is being killed, which closing its shell does. Its layer
     # is applied once the shell is closed: at once if now, like when the tab closes, or else a moment later.
-    def _end_background(self, run: CommandRun, code: int, note: str = "", now: bool = False):
+    def _end_background(self, run: _CommandRun, code: int, note: str = "", now: bool = False):
         step = run.step
         if step.code is not None:
             return
@@ -418,5 +418,5 @@ class CommandRunner(QObject):
         self.changed.emit()
 
     # A background command by its name, or by the id of the call that started it, which the status bar uses.
-    def _find_background(self, key: str) -> CommandRun | None:
+    def _find_background(self, key: str) -> _CommandRun | None:
         return self._background.get(key) or next((r for r in self._background.values() if r.step.id == key), None)

@@ -35,12 +35,12 @@ Item {
             chatList.close();
             statusBar.openTab(row.target);
         }
-        onActed: (row, name) => SavedChats.act(name, row.target)
+        onButtonClicked: (row, name) => SavedChats.click_row_button(name, row.target)
     }
 
     RowListPopup {
         id: attachmentList
         rows: attachmentList.visible ? statusBar.status.attachments : []
-        onActed: (row, name) => statusBar.status.delete_attachment(row.target)
+        onButtonClicked: (row, name) => statusBar.status.delete_attachment(row.target)
     }
 }

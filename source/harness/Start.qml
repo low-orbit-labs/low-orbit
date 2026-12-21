@@ -80,7 +80,7 @@ Item {
                         return start.sessions.find_dialogues(sessionSearch.text);
                     }
                     onPicked: row => row.action === "delete_all" ? start.sessions.delete_all() : start.newTab(row.target)
-                    onActed: (row, name) => start.sessions.act(name, row.target)
+                    onButtonClicked: (row, name) => start.sessions.click_row_button(name, row.target)
                 }
             }
         }

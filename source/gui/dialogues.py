@@ -240,10 +240,9 @@ class SavedDialogues[Turn: DialogueTurn](QObject):
         if settings.get(AUTO_DELETE) is True:
             delete_outdated()
 
-    # Handles a button clicked in a list, given the button's name and its dialogue's target. A pin goes in the
-    # dialogue's settings.toml, keeping what its tab wrote there.
+    # A pin goes in the dialogue's settings.toml, keeping what its tab wrote there.
     @PySide6.QtCore.Slot(str, str)
-    def act(self, name: str, target: str):
+    def click_row_button(self, name: str, target: str):
         path = Path(QUrl(target).toLocalFile())
         if path not in self.paths:
             return

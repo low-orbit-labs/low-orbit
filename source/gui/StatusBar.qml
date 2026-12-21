@@ -5,19 +5,14 @@ import QtQuick.Layouts
 ToolBar {
     id: statusBar
     required property var status
-    // The tab's own model, which the model picker changes, and the tab's own assistant model in an app that has one,
-    // like the chat. Without one, the picker changes the app's default assistant.
     property var pickedBackend: null
     property var pickedAssistantBackend: null
-    // The app's own popups, which its segments open with open(action, segment, query). They get the bar as statusBar.
     property url popups
     signal openPage(string kind)
     signal runCommand(string command)
     signal insertText(string text)
     signal openTab(url target)
-    // A segment that runs a meta-command was clicked, like the chat's read-aloud segment, which runs /voice to stop.
     signal pressCommand(string name)
-    // One of the bar's popups closed, so the tab can give its input the keys back.
     signal popupClosed()
     position: ToolBar.Footer
     leftPadding: 8
@@ -42,11 +37,7 @@ ToolBar {
         required property string icon
         required property string text
         required property string style
-        // What clicking it opens: "model" for the model picker, "assistant" for the assistant's, any other name for one
-        // of the app's popups, like the terminal's "files", or empty for nothing. An action that starts with a slash
-        // runs that meta-command instead, like the chat's "/voice".
         required property string action
-        // style is the theme's name for a color, so it follows a change of theme, or a color itself, like a hex code.
         readonly property color tone: Theme[style] ?? Theme.get_color(style)
         signal activated()
         spacing: 6
@@ -88,8 +79,6 @@ ToolBar {
         appPopups.item?.open(segment.action, segment, query ?? "");
     }
 
-    // Acts as if the segment with this action were clicked. The chat's /resume opens the saved chats this way,
-    // searched for the query if there is one.
     function openAction(action, query) {
         for (const segments of [leftSegments, rightSegments]) {
             for (let index = 0; index < segments.count; index++) {
