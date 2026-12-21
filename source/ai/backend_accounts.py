@@ -17,7 +17,7 @@ SERVICE = "low-orbit"
 # holds what new tabs start with: the app's default models, and whether tabs search the web and compact automatically.
 class BackendAccounts(QObject):
     changed = PySide6.QtCore.Signal()
-    _listed = PySide6.QtCore.Signal(str, object, object, str)
+    _listed = PySide6.QtCore.Signal(str, object, object, object, str)
 
     # Each app keeps its default model in its own table, like [terminal.ai], and falls back to [ai]. An app with an
     # assistant has a default model for it too, and starts with a stronger main model.
@@ -28,7 +28,9 @@ class BackendAccounts(QObject):
         self._problems = {}
         self._clients = {}
         self.models = {}
-        self._listing = set()
+        # Each provider whose models are being listed, with a token for that listing. A result whose token is gone, like
+        # after the key changed, is stale.
+        self._listing = {}
         self._listed.connect(self._on_listed)
         for provider in ai.backends.router.PROVIDERS:
             try:
@@ -157,23 +159,29 @@ class BackendAccounts(QObject):
     @PySide6.QtCore.Slot()
     def refresh(self):
 
-        def work(provider: str, client):
+        # The client is made here, not on the main thread: making it imports its provider's library, which would hold up
+        # the app's start.
+        def work(provider: str, token: object, key: str, url: str):
+            client = ai.backends.router.make_client(provider, key, url)
             try:
-                self._listed.emit(provider, client, ai.backends.router.list_models(provider, client), "")
+                self._listed.emit(provider, token, client, ai.backends.router.list_models(provider, client), "")
             except AIError as error:
-                self._listed.emit(provider, client, None, str(error))
+                self._listed.emit(provider, token, client, None, str(error))
 
         for provider in ai.backends.router.PROVIDERS:
             if self.is_configured(provider) and provider not in self.models and provider not in self._listing:
-                self._listing.add(provider)
+                token = object()
+                self._listing[provider] = token
                 self._problems.pop(provider, None)
-                Thread(target=work, args=(provider, self.get_client(provider)), daemon=True).start()
+                Thread(target=work, args=(provider, token, self._keys[provider], self.url), daemon=True).start()
         self.changed.emit()
 
-    def _on_listed(self, provider: str, client, models: list[dict] | None, problem: str):
-        if self._clients.get(provider) is not client:
+    def _on_listed(self, provider: str, token: object, client, models: list[dict] | None, problem: str):
+        if self._listing.get(provider) is not token:
             return
-        self._listing.discard(provider)
+        del self._listing[provider]
+        # A request may have made the provider's client already.
+        self._clients.setdefault(provider, client)
         if models is None:
             self._problems[provider] = problem
         else:
@@ -205,7 +213,7 @@ class BackendAccounts(QObject):
         self._clients.pop(provider, None)
         self.models.pop(provider, None)
         self._problems.pop(provider, None)
-        self._listing.discard(provider)
+        self._listing.pop(provider, None)
 
     # A default whose provider isn't set up switches to the provider that just was.
     def _adopt(self, provider: str):

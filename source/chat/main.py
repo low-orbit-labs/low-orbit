@@ -17,18 +17,6 @@ import chat.tab
 
 
 def main() -> int:
-    ArgumentParser(prog="lo-chat", description="Chat with an AI model.").parse_args()  # No command-line arguments.
-
-    app = App("Low-Orbit Chat", "chat", Path(__file__).parent, assistant=True)
-
-    chats = SavedChats(chat.chats.CHATS_FOLDER, app.settings)
-    PySide6.QtQml.qmlRegisterSingletonInstance(SavedChats, "chat", 1, 0, "SavedChats", chats)  # ty: ignore
-
-    auto_delete = AutoDeleteSwitch(app.settings)
-    PySide6.QtQml.qmlRegisterSingletonInstance(AutoDeleteSwitch, "chat", 1, 0, "AutoDeleteSwitch", auto_delete)  # ty: ignore
-
-    speaker = OutputSpeech(app.settings, app.accounts, SoundPlayer())
-    PySide6.QtQml.qmlRegisterSingletonInstance(OutputSpeech, "chat", 1, 0, "OutputSpeech", speaker)  # ty: ignore
 
     def make_session(target: QUrl, parent: QObject) -> ChatTab:
         path = Path(target.toLocalFile()) if target.isLocalFile() else None
@@ -44,6 +32,19 @@ def main() -> int:
             incognito=(target.scheme() == "incognito"),
         )
         return session
+
+    ArgumentParser(prog="lo-chat", description="Chat with an AI model.").parse_args()  # No command-line arguments.
+
+    app = App("Low-Orbit Chat", "chat", Path(__file__).parent, assistant=True)
+
+    chats = SavedChats(chat.chats.CHATS_FOLDER, app.settings)
+    PySide6.QtQml.qmlRegisterSingletonInstance(SavedChats, "chat", 1, 0, "SavedChats", chats)  # ty: ignore
+
+    auto_delete = AutoDeleteSwitch(app.settings)
+    PySide6.QtQml.qmlRegisterSingletonInstance(AutoDeleteSwitch, "chat", 1, 0, "AutoDeleteSwitch", auto_delete)  # ty: ignore
+
+    speaker = OutputSpeech(app.settings, app.accounts, SoundPlayer())
+    PySide6.QtQml.qmlRegisterSingletonInstance(OutputSpeech, "chat", 1, 0, "OutputSpeech", speaker)  # ty: ignore
 
     exit_code = app.run(
         make_session,

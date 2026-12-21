@@ -28,7 +28,6 @@ SettingsSection {
             text: "Volume"
         }
 
-        // The volume is saved when the slider is let go of or moved by keys, and a sound plays at that volume.
         Slider {
             id: volume
             Layout.preferredWidth: 260

@@ -5,8 +5,6 @@ import QtQuick.Layouts
 import gui
 import terminal
 
-// The terminal's settings on the Settings page: the shell that new tabs run and the programs that /editor and /harness
-// open. Each is one of those found installed, or any program picked with Other….
 SettingsSection {
     title: "Apps"
 
@@ -33,7 +31,7 @@ SettingsSection {
             currentIndex: listed.findIndex(option => option.id === row.picked)
             onActivated: currentValue === null ? dialog.open() : row.programPicked(currentValue)
 
-            // Picking Other… left the box on that entry, so this puts it back on the program that's set.
+            // Picking Other…
             function followSetting() {
                 currentIndex = Qt.binding(() => listed.findIndex(option => option.id === row.picked));
             }
@@ -41,7 +39,7 @@ SettingsSection {
 
         FileDialog {
             id: dialog
-            title: `Pick the ${row.label.toLowerCase()}'s program`
+            title: `Pick the ${row.label.toLowerCase()}`
             onAccepted: {
                 row.programPicked(Apps.get_path(selectedFile));
                 box.followSetting();

@@ -3,7 +3,6 @@ import QtQuick.Controls
 import QtQuick.Layouts
 import gui
 
-// /ssh's list of machines and its login box.
 Item {
     id: sshPopups
     required property var tab
@@ -13,8 +12,17 @@ Item {
         connectionsPopup.open();
     }
 
-    // /ssh's list of machines. Picking "New connection" swaps it for the login box. Each popup stays open while it logs
-    // in, and closing it then cancels the login.
+    component LoginNote: Label {
+        required property var session
+        Layout.fillWidth: true
+        Layout.margins: 8
+        Layout.topMargin: 0
+        visible: text !== ""
+        text: session.connecting ? "Connecting…" : session.login_problem
+        color: session.connecting ? Theme.muted : Theme.red
+        wrapMode: Text.Wrap
+    }
+
     CenteredPopup {
         id: connectionsPopup
         onOpened: connectionList.forceActiveFocus()
@@ -39,8 +47,6 @@ Item {
         }
     }
 
-    // The login box for a new connection. The server may end with :port, and an empty password logs in with keys. Enter
-    // logs in.
     CenteredPopup {
         id: loginPopup
         width: 400
@@ -62,7 +68,6 @@ Item {
                 Layout.fillWidth: true
                 spacing: 6
 
-                // The server gets more of the row, as it's usually the longer.
                 OneLineTextField {
                     id: userField
                     Layout.fillWidth: true
@@ -97,18 +102,6 @@ Item {
         LoginNote {
             session: sshPopups.session
         }
-    }
-
-    // How a login goes: muted while it's under way, and red with why it failed.
-    component LoginNote: Label {
-        required property var session
-        Layout.fillWidth: true
-        Layout.margins: 8
-        Layout.topMargin: 0
-        visible: text !== ""
-        text: session.connecting ? "Connecting…" : session.login_problem
-        color: session.connecting ? Theme.muted : Theme.red
-        wrapMode: Text.Wrap
     }
 
     Connections {

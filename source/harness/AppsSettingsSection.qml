@@ -5,8 +5,6 @@ import QtQuick.Layouts
 import gui
 import harness
 
-// The harness's Apps block on the Settings page: the program that /git opens a session's changes in, picked from those
-// found installed, or any other with Other….
 SettingsSection {
     title: "Apps"
 
@@ -28,7 +26,7 @@ SettingsSection {
             currentIndex: options.findIndex(option => option.id === DiffApps.diff_app)
             onActivated: currentValue === null ? dialog.open() : DiffApps.set_diff_app(currentValue)
 
-            // Picking Other… moved the box off the program that's set, so this binds it to that program again.
+            // Picking Other…
             function followSetting() {
                 currentIndex = Qt.binding(() => options.findIndex(option => option.id === DiffApps.diff_app));
             }
@@ -36,7 +34,7 @@ SettingsSection {
 
         FileDialog {
             id: dialog
-            title: "Pick the diff app's program"
+            title: "Pick the diff app"
             onAccepted: {
                 DiffApps.set_diff_app(DiffApps.get_path(selectedFile));
                 box.followSetting();

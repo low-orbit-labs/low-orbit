@@ -7,7 +7,7 @@
 
 <h1 align="center">Low Orbit</h1>
 
-<p align="center">A tool should do just one thing, and one thing well.<br>These tools put you in orbit, not deep space.</p>
+<p align="center">A tool should do just one thing, and one thing well.<br>Into orbit, not deep space.</p>
 
 <p align="center">Open&nbsp;Source&nbsp;• GPU&nbsp;Accelerated&nbsp;• No&nbsp;Tracking&nbsp;• AI&nbsp;Provider&nbsp;Independent</p>
 

@@ -22,13 +22,13 @@ SettingsView {
 
     AIProvidersSettingsSection {}
 
-    AppearanceSettingsSection {}
-
-    SoundSettingsSection {}
-
     Loader {
         Layout.fillWidth: true
         visible: item !== null
         source: settings.appsSettingsSection
     }
+
+    AppearanceSettingsSection {}
+
+    SoundSettingsSection {}
 }

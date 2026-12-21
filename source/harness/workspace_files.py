@@ -65,7 +65,7 @@ class Missing(ToolError):
     pass
 
 
-# Only Linux's kernel resolves a path beneath a folder; elsewhere, PathFiles does what it can.
+# Only Linux's kernel resolves a path beneath a folder; elsewhere, _PathFiles does what it can.
 if sys.platform == "linux":
     _libc = CDLL(None, use_errno=True)
     _libc.syscall.restype = ctypes.c_long
@@ -325,7 +325,7 @@ class WorkspaceFiles:
 
 # A workspace's files where the kernel can't resolve a path beneath a folder, like on Windows. Each path is resolved
 # and checked, as WorkspaceFiles.open checks one, before it's used, so a link swapped in between isn't caught.
-class PathFiles(WorkspaceFiles):
+class _PathFiles(WorkspaceFiles):
     def get_kind(self, path: str) -> tuple[str, int]:
         real, there = self._resolve(path)
         if not there:
@@ -420,7 +420,7 @@ class PathFiles(WorkspaceFiles):
 
 # The files of a workspace on this machine.
 def make_local(policy: SandboxPolicy) -> WorkspaceFiles:
-    return WorkspaceFiles(policy) if sys.platform == "linux" else PathFiles(policy)
+    return WorkspaceFiles(policy) if sys.platform == "linux" else _PathFiles(policy)
 
 
 # The shell script RemoteFiles runs on the other machine. Its first argument names the operation.

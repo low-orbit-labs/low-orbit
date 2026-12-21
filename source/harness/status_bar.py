@@ -1,3 +1,4 @@
+from dataclasses import dataclass
 from PySide6.QtCore import QObject, QProcess, QUrl
 from gui.meta_commands import MetacommandError
 from gui.status import Segments
@@ -28,14 +29,13 @@ GIT_ICON = "\uf418"
 # Codicons' source control, for the row in the git segment's list that does what /git does.
 REVIEW_ICON = "\uea68"
 # Codicons' warning, for a sandbox that can't run, or is off.
-WARNING_ICON = ""
+WARNING_ICON = "\uea6c"
 
 
 # The harness's status bar: the session's state on the left, and the model on the right.
 class HarnessStatusBar(QObject):
     sessions_changed = PySide6.QtCore.Signal()
     left_changed = PySide6.QtCore.Signal()
-    changes_changed = PySide6.QtCore.Signal()
     # What's running changed, or a second passed while something runs. The lists of commands and subagents follow it.
     running_changed = PySide6.QtCore.Signal()
 
@@ -54,18 +54,15 @@ class HarnessStatusBar(QObject):
         self._subagents = subagents
         self._left = Segments(self)
         self._right = Segments(self)
+        self._git_status = _GitStatus(session, self)
         commands.changed.connect(self._show_left)
         subagents.changed.connect(self._show_left)
         session.reach_changed.connect(self._show_left)
         session.sent_attachments_changed.connect(self._show_left)
         session.picked_backend.changed.connect(self._show_left)
+        self._git_status.changed.connect(self._show_left)
         sessions.changed.connect(self.sessions_changed)
         session.target_changed.connect(self.sessions_changed)
-        # Git's status of the files the session changed, like the terminal's git segment but for those files only, and
-        # without the branch. _git is the segment's text, and _git_files is {group: [(code, path)]} for its list.
-        self._git = ""
-        self._git_files = {}
-        self._git_running = False
         self._show_left()
 
     @PySide6.QtCore.Property(QObject, constant=True)
@@ -76,105 +73,16 @@ class HarnessStatusBar(QObject):
     def right(self) -> Segments:
         return self._right
 
+    @PySide6.QtCore.Property(QObject, constant=True)
+    def git_status(self) -> _GitStatus:
+        return self._git_status
+
     # The status bar calls this every second, which keeps the times in the lists of what's running current.
     @PySide6.QtCore.Slot()
     def refresh(self):
-
-        # Asks git for the status of the session's files. The options keep git from reading a repository the agent could
-        # have made, and from running a program that a repository's settings name.
-        def ask_git():
-
-            def take(output: str | None):
-                counts = dict.fromkeys(("=", "!", "+", "?"), 0)
-                files = {"Conflicts": [], "Staged": [], "Changes": [], "Untracked": []}
-                records = iter((output or "").split("\0"))
-                for record in records:
-                    kind, _, rest = record.partition(" ")
-                    if kind in ("1", "2"):
-                        path = rest.split(" ", 7 if kind == "1" else 8)[-1]
-                        counts["+"] += rest[0] != "."
-                        counts["!"] += rest[1] != "."
-                        if rest[0] != ".":
-                            files["Staged"].append((rest[0], path))
-                        if rest[1] != ".":
-                            files["Changes"].append((rest[1], path))
-                        # A renamed or copied file's old path follows as its own record.
-                        if kind == "2":
-                            next(records, None)
-                    elif kind == "u":
-                        counts["="] += 1
-                        files["Conflicts"].append(("!", rest.split(" ", 9)[-1]))
-                    elif kind == "?":
-                        counts["?"] += 1
-                        files["Untracked"].append(("U", rest))
-                text = " ".join(f"{mark}{count}" for mark, count in counts.items() if count)
-                if files != self._git_files:
-                    self._git_files = files
-                    self.changes_changed.emit()
-                if text != self._git:
-                    self._git = text
-                    self._show_left()
-
-            if self._git_running:
-                return
-            paths = self._session.changed_files
-            if not paths:
-                take(None)
-                return
-            process = QProcess(self)
-            process.setWorkingDirectory(str(self._session.workspace))
-
-            # Neither does anything once the tab has closed, which deletes the process with the status bar.
-            def on_process_finished(code: int, status: QProcess.ExitStatus):
-                if not shiboken6.isValid(process) or not shiboken6.isValid(self):
-                    return
-                self._git_running = False
-                output = process.readAllStandardOutput().data().decode(errors="replace")
-                process.deleteLater()
-                take(output if status == QProcess.ExitStatus.NormalExit and code == 0 else None)
-
-            def on_process_failed(error: QProcess.ProcessError):
-                valid = shiboken6.isValid(process) and shiboken6.isValid(self)
-                if valid and error == QProcess.ProcessError.FailedToStart:
-                    self._git_running = False
-                    process.deleteLater()
-                    take(None)
-
-            process.finished.connect(on_process_finished)
-            process.errorOccurred.connect(on_process_failed)
-            self._git_running = True
-            safe = ["-c", "safe.bareRepository=explicit", "-c", "core.fsmonitor=false", "--no-optional-locks"]
-            safe.append("--literal-pathspecs")
-            process.start("git", [*safe, "status", "--porcelain=v2", "-z", "--untracked-files=all", "--", *paths])
-
         if self._commands.running or self._subagents.working:
             self.running_changed.emit()
-        ask_git()
-
-    # The files the session changed, grouped as git status groups them, for the git segment's list. Picking one puts it
-    # in the input as an @ include. git gives paths from the repository's root, which may be above the workspace.
-    @PySide6.QtCore.Property(list, notify=changes_changed)
-    def changes(self) -> list[dict]:
-        row = gui.status.make_row
-        styles = {"Conflicts": "red", "Staged": "green", "Changes": "yellow", "Untracked": "muted"}
-        paths = self._session.changed_files
-        rows = []
-        for group, files in self._git_files.items():
-            if files:
-                rows.append(row("heading", group))
-            for code, given in files:
-                path = next((path for path in paths if given == path or given.endswith(f"/{path}")), given)
-                rows.append(row("item", path, code, styles[group], insert=f"@[{path}]" if " " in path else f"@{path}"))
-        if not rows:
-            return [row("note", "No changes", style="muted")]
-        # The first row does what /git does.
-        return [row("item", "Review and stage", REVIEW_ICON, "purple", review=True), *rows]
-
-    # Opens the session's changes to review and stage, as /git does. If it can't, nothing happens.
-    @PySide6.QtCore.Slot()
-    def review_changes(self):
-        with contextlib.suppress(MetacommandError):
-            self._session.run_metacommand("git", "")
+        self._git_status.refresh()
 
     @PySide6.QtCore.Property(list, notify=left_changed)
     def sandbox(self) -> list[dict]:
@@ -187,12 +95,13 @@ class HarnessStatusBar(QObject):
             )
         else:
             text = "Commands run in a sandbox."
-        return [gui.status.make_row("note", text)]
+        rows = [gui.status.make_row("note", text)]
+        return rows
 
     # The added folders, each with a button that removes it.
     @PySide6.QtCore.Property(list, notify=left_changed)
     def folders(self) -> list[dict]:
-        return [
+        rows = [
             gui.status.make_row(
                 "item",
                 harness.workspace.describe_folder(folder),
@@ -203,11 +112,13 @@ class HarnessStatusBar(QObject):
             )
             for folder in self._session.added
         ]
+        return rows
 
     # The files the user gave with messages, each with a button that deletes it from them.
     @PySide6.QtCore.Property(list, notify=left_changed)
     def attachments(self) -> list[dict]:
-        return gui.dialogues.make_attachment_rows(self._session.sent_attachments)
+        rows = gui.dialogues.make_attachment_rows(self._session.sent_attachments)
+        return rows
 
     # The running commands, each under the name the assistant gave it, or as typed until it has one, with a button
     # that kills it.
@@ -215,7 +126,8 @@ class HarnessStatusBar(QObject):
     def commands(self) -> list[dict]:
         running = self._commands.running
         if not running:
-            return [gui.status.make_row("note", "No command is running.", style="muted")]
+            rows = [gui.status.make_row("note", "No command is running.", style="muted")]
+            return rows
         kill = {"name": "kill", "icon": "\uead7", "tip": "Kill"}
         rows = []
         for run in running:
@@ -235,7 +147,8 @@ class HarnessStatusBar(QObject):
     def subagents(self) -> list[dict]:
         working = self._subagents.working
         if not working:
-            return [gui.status.make_row("note", "No subagent is working.", style="muted")]
+            rows = [gui.status.make_row("note", "No subagent is working.", style="muted")]
+            return rows
         stop = {"name": "stop_subagent", "icon": "\uead7", "tip": "Stop"}
         rows = []
         for subagent in working:
@@ -257,30 +170,33 @@ class HarnessStatusBar(QObject):
 
     @PySide6.QtCore.Property(list, notify=sessions_changed)
     def sessions(self) -> list[dict]:
-        return self.find_sessions("")
+        sessions = self.find_sessions("")
+        return sessions
 
     @PySide6.QtCore.Slot(str, result=list)
     def find_sessions(self, query: str) -> list[dict]:
-        return self._sessions.find_dialogues(query, self._session.target.toString())
+        sessions = self._sessions.find_dialogues(query, self._session.target.toString())
+        return sessions
 
     @PySide6.QtCore.Slot()
     def delete_all_sessions(self):
         self._sessions.delete_all()
 
     @PySide6.QtCore.Slot(str, str)
-    def act(self, name: str, target: str):
-        if name == "remove_folder":
-            self._session.remove_folder(target)
-        elif name == "kill":
-            self._commands.kill(target)
-        elif name == "delete_attachment":
-            self._session.delete_attachment(target)
-        elif name == "stop_subagent":
-            subagent = harness.subagents.SUBAGENTS.get(QUrl(target).path())
-            if subagent is not None:
-                subagent.stop()
-        else:
-            self._sessions.act(name, target)
+    def click_row_button(self, name: str, target: str):
+        match name:
+            case "remove_folder":
+                self._session.remove_folder(target)
+            case "kill":
+                self._commands.kill(target)
+            case "delete_attachment":
+                self._session.delete_attachment(target)
+            case "stop_subagent":
+                subagent = harness.subagents.SUBAGENTS.get(QUrl(target).path())
+                if subagent is not None:
+                    subagent.stop()
+            case _:
+                self._sessions.click_row_button(name, target)
 
     def _show_left(self):
         segments = [gui.status.make_segment("\uea82", "Sessions", "muted", "sessions")]
@@ -333,10 +249,138 @@ class HarnessStatusBar(QObject):
             subagent_segment = gui.status.make_segment(harness.tools.SUBAGENT_ICON, count_text, style, "subagents")
             segments.append(subagent_segment)
 
-        if self._git:
-            git_segment = gui.status.make_segment(GIT_ICON, self._git, "purple", "git")
+        git_summary = self._git_status.summary
+        if git_summary:
+            git_segment = gui.status.make_segment(GIT_ICON, git_summary, "purple", "git")
             segments.append(git_segment)
 
         self._left.show(segments)
         self.left_changed.emit()
         self.running_changed.emit()
+
+
+# Git's status of the files the session changed, like the terminal's git segment but for those files only, and without
+# the branch.
+class _GitStatus(QObject):
+    changed = PySide6.QtCore.Signal()
+
+    def __init__(self, session, parent: QObject | None = None):
+        super().__init__(parent)
+        self._session = session
+        self._changed_files = []
+        self._git_running = False
+
+    # Picking a file puts it in the input as an @ include.
+    @PySide6.QtCore.Property(list, notify=changed)
+    def changes(self) -> list[dict]:
+        if not self._changed_files:
+            rows = [gui.status.make_row("note", "No changes", style="muted")]
+            return rows
+        styles = {"Conflicts": "red", "Staged": "green", "Changes": "yellow", "Untracked": "muted"}
+        paths = self._session.changed_files
+        # The first row does what /git does.
+        rows = [gui.status.make_row("item", "Review and stage", REVIEW_ICON, "purple", review=True)]
+        for group, style in styles.items():
+            files = [file for file in self._changed_files if file.group == group]
+            if files:
+                rows.append(gui.status.make_row("heading", group))
+            for file in files:
+                path = next((path for path in paths if file.path == path or file.path.endswith(f"/{path}")), file.path)
+                insert = f"@[{path}]" if " " in path else f"@{path}"
+                rows.append(gui.status.make_row("item", path, file.code, style, insert=insert))
+        return rows
+
+    # Opens the session's changes to review and stage, as /git does. If it can't, nothing happens.
+    @PySide6.QtCore.Slot()
+    def review_changes(self):
+        with contextlib.suppress(MetacommandError):
+            self._session.run_metacommand("git", "")
+
+    @property
+    def summary(self) -> str:
+        marks = (("=", "Conflicts"), ("!", "Changes"), ("+", "Staged"), ("?", "Untracked"))
+        words = []
+        for mark, group in marks:
+            count = sum(file.group == group for file in self._changed_files)
+            if count:
+                words.append(f"{mark}{count}")
+        summary = " ".join(words)
+        return summary
+
+    def refresh(self):
+
+        def parse_git_status(output: str) -> list[_ChangedFile]:
+
+            def add_tracked_file(fields: str, field_count: int):
+                staged, changed = fields[0], fields[1]
+                path = fields.split(" ", field_count)[-1]
+                if staged != ".":
+                    changed_files.append(_ChangedFile("Staged", staged, path))
+                if changed != ".":
+                    changed_files.append(_ChangedFile("Changes", changed, path))
+
+            changed_files = []
+            records = iter(output.split("\0"))
+            for record in records:
+                kind, _, rest = record.partition(" ")
+                match kind:
+                    case "1":
+                        add_tracked_file(rest, 7)
+                    case "2":
+                        add_tracked_file(rest, 8)
+                        # A renamed or copied file's old path follows as its own record.
+                        next(records, None)
+                    case "u":
+                        changed_files.append(_ChangedFile("Conflicts", "!", rest.split(" ", 9)[-1]))
+                    case "?":
+                        changed_files.append(_ChangedFile("Untracked", "U", rest))
+            return changed_files
+
+        def update_changed_files(changed_files: list[_ChangedFile]):
+            if changed_files != self._changed_files:
+                self._changed_files = changed_files
+                self.changed.emit()
+
+        if self._git_running:
+            return
+        paths = self._session.changed_files
+        if not paths:
+            update_changed_files([])
+            return
+        process = QProcess(self)
+        process.setWorkingDirectory(str(self._session.workspace))
+
+        # Neither does anything once the tab has closed, which deletes the process with the status bar.
+        def on_process_finished(code: int, status: QProcess.ExitStatus):
+            if not shiboken6.isValid(process) or not shiboken6.isValid(self):
+                return
+            self._git_running = False
+            output = process.readAllStandardOutput().data().decode(errors="replace")
+            process.deleteLater()
+            succeeded = status == QProcess.ExitStatus.NormalExit and code == 0
+            changed_files = parse_git_status(output) if succeeded else []
+            update_changed_files(changed_files)
+
+        def on_process_failed(error: QProcess.ProcessError):
+            valid = shiboken6.isValid(process) and shiboken6.isValid(self)
+            if valid and error == QProcess.ProcessError.FailedToStart:
+                self._git_running = False
+                process.deleteLater()
+                update_changed_files([])
+
+        process.finished.connect(on_process_finished)
+        process.errorOccurred.connect(on_process_failed)
+        self._git_running = True
+        # The options keep git from reading a repository the agent could have made, and from running a program that a
+        # repository's settings name.
+        safe = ["-c", "safe.bareRepository=explicit", "-c", "core.fsmonitor=false", "--no-optional-locks"]
+        safe.append("--literal-pathspecs")
+        process.start("git", [*safe, "status", "--porcelain=v2", "-z", "--untracked-files=all", "--", *paths])
+
+
+# A path is relative to the repository's root, which may be above the workspace.
+@dataclass
+class _ChangedFile:
+    group: str
+    code: str
+    path: str
