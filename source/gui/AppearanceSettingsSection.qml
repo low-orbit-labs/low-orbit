@@ -26,7 +26,7 @@ SettingsSection {
 
         Label {
             Layout.fillWidth: true
-            text: "Font"
+            text: "Monospace font"
         }
 
         ComboBox {

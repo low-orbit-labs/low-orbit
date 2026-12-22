@@ -6,6 +6,7 @@ from PySide6.QtCore import QObject, QProcess
 from PySide6.QtGui import QFont, QTextCharFormat
 from gui.meta_commands import MetacommandHighlighter
 from gui.theme import Theme
+from terminal.shells import ShellKind
 
 import itertools
 import os
@@ -51,17 +52,14 @@ HIGHLIGHT_STYLES = {
     "comment": _HighlightStyle("muted", bold=True),
 }
 
-# A history expansion, like !! or !$, or !python for the last command that starts with python.
-HISTORY = re.compile(r"!(?:[!$^*#]|-?\d+|\?[^?\n]*\??|[^\s!=()|&;<>:'\"`$]+)")
-
 
 def find_spans(
     text: str,
     command_style: Callable[[str, bool], str | None],
     is_path: Callable[[str], bool],
-    fish: bool,
+    shell_kind: ShellKind,
 ) -> list[tuple[int, int, str]]:
-    scanner = _Scanner(text, command_style, is_path, fish)
+    scanner = _Scanner(text, command_style, is_path, shell_kind)
     scanner.scan_commands(0, None)
     return scanner.spans
 
@@ -72,12 +70,13 @@ class _Scanner:
         text: str,
         command_style: Callable[[str, bool], str | None],
         is_path: Callable[[str], bool],
-        fish: bool,
+        shell_kind: ShellKind,
     ):
         self.text = text
         self.command_style: Final = command_style
         self.is_path: Final = is_path
-        self.fish: Final = fish
+        self.fish: Final = shell_kind.fish
+        self.history: Final = shell_kind.history
         self.spans = []
 
     def add(self, start: int, end: int, style: str):
@@ -216,12 +215,13 @@ class _Scanner:
             elif c in "*?":
                 self.add(i, i + 1, "globbing")
                 i += 1
-            elif match := HISTORY.match(text, i):
+            else:
+                match = self.history and self.history.match(text, i)
+                if not match:
+                    i += 1
+                    continue
                 self.add(i, match.end(), "history-expansion")
                 i = match.end()
-            else:
-                i += 1
-                continue
             plain = False
         return min(i, len(text)), plain
 
@@ -286,11 +286,13 @@ class _Scanner:
                 i = self.scan_dollar(i, quoted=True)
             elif c == "`":
                 i = self.scan_nested(i, 1, "`")
-            elif match := HISTORY.match(text, i):
-                self.add(i, match.end(), "history-expansion")
-                i = match.end()
             else:
-                i += 1
+                match = self.history and self.history.match(text, i)
+                if match:
+                    self.add(i, match.end(), "history-expansion")
+                    i = match.end()
+                else:
+                    i += 1
         i = min(i + 1, len(text))
         # The quote's span goes before the spans inside it, so that they override its color.
         self.spans.insert(index, (start, i, "quoted"))
@@ -304,13 +306,13 @@ class CommandHighlighter(MetacommandHighlighter):
         # The shell's working directory, for telling which words are files.
         self.directory = Path(directory)
         self._names = None  # Of the shell's aliases, functions, builtins and commands, once it has listed them.
-        self._fish = terminal.shells.get_kind(program).fish
+        self._shell_kind = terminal.shells.get_kind(program)
         self._text = None
         self._spans = []
         self._process = QProcess(self)
         self._process.setStandardInputFile(QProcess.nullDevice())
         self._process.finished.connect(self._on_process_finished)
-        self._process.start(program, ["-i", "-c", terminal.shells.get_kind(program).listing])
+        self._process.start(program, ["-i", "-c", self._shell_kind.listing])
 
     def _on_process_finished(self):
         output = bytes(self._process.readAllStandardOutput().data()).decode(errors="replace")
@@ -343,7 +345,7 @@ class CommandHighlighter(MetacommandHighlighter):
                     return None
             return self._get_command_style(word)
 
-        found = find_spans(text, get_command_style, lambda word: False, self._fish)
+        found = find_spans(text, get_command_style, lambda word: False, self._shell_kind)
         return bool(text.strip()) and all(style != "unknown-token" for _, _, style in found)
 
     def highlight_input(self, text: str, document: str):
@@ -360,7 +362,7 @@ class CommandHighlighter(MetacommandHighlighter):
             self._text = document
             # Qt counts positions in UTF-16 units, so a character outside the BMP, like an emoji, counts twice.
             offsets = list(itertools.accumulate((2 if ord(c) > 0xFFFF else 1 for c in document), initial=0))
-            found = find_spans(document, get_command_style, is_path, self._fish)
+            found = find_spans(document, get_command_style, is_path, self._shell_kind)
             self._spans = [(offsets[start], offsets[end], style) for start, end, style in found]
         block = self.currentBlock()
         first, last = block.position(), block.position() + block.length()

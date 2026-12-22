@@ -1,3 +1,6 @@
+import keyring
+
+import ai.backend_accounts
 import gui.settings
 
 
@@ -39,3 +42,12 @@ def test_settings_over_others_write_only_their_own(tmp_path):
     for key in ("ai.model", "ai.search", "ai.assistant.model"):
         own.set(key, None)
     assert own.get("ai.model") == "default" and not (tmp_path / "chat" / "settings.toml").exists()
+
+
+def test_a_custom_address_that_isnt_valid_says_so(qtbot, tmp_path, monkeypatch):
+    monkeypatch.setattr(keyring, "get_password", lambda service, provider: None)
+    settings = gui.settings.Settings(tmp_path / "settings.toml", "chat")
+    settings.set("providers.custom_url", "http://localhost:abc/v1")
+    accounts = ai.backend_accounts.BackendAccounts(settings)
+    qtbot.waitUntil(lambda: "custom" in accounts.problems)
+    assert accounts.problems["custom"] == "The server address isn't valid: Invalid port: 'abc'"

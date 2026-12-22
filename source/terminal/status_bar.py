@@ -34,6 +34,7 @@ class TerminalStatusBar(QObject):
         self._remote_home = None
         self._git_status.changed.connect(self._show_left)
         self._toolchains.changed.connect(self._show_left)
+        self._show_left()
 
     @PySide6.QtCore.Property(QObject, constant=True)
     def left(self) -> Segments:
@@ -207,7 +208,6 @@ class _GitStatus(QObject):
 
     def __init__(self, parent: QObject | None = None):
         super().__init__(parent)
-        self._folder = None
         self._root = None
         self._summary_segment = None
         self._changed_files = []
@@ -225,8 +225,7 @@ class _GitStatus(QObject):
             if files:
                 rows.append(gui.status.make_row("heading", group))
             for file in files:
-                relative = os.path.relpath(self._root / file.path, self._folder)
-                rows.append(gui.status.make_row("item", file.path, file.code, style, insert=shlex.quote(relative)))
+                rows.append(gui.status.make_row("item", file.path, file.code, style))
         return rows
 
     @property
@@ -324,7 +323,6 @@ class _GitStatus(QObject):
                 self._changed_files = changed_files
                 self.changed.emit()
 
-        self._folder = folder
         root = find_root()
         if root != self._root:
             self._root = root

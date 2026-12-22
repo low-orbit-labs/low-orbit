@@ -11,7 +11,9 @@ import re
 
 import PySide6.QtCore
 
+import ai.backends.gemini
 import ai.backends.kokoro
+import ai.backends.openaispeech
 import ai.backends.router
 import ai.backends.xai
 import ai.markdown
