@@ -6,6 +6,7 @@ ListView {
     id: rowList
     property var rows: []
     property bool tree: false // File explorer in terminal is a tree
+    property bool clickable: true // Git popup in terminal isn't
     readonly property real rowHeight: Math.ceil(metrics.height) + 8
     readonly property color raisedColor: Qt.tint(Theme.surface, Qt.rgba(Theme.border.r, Theme.border.g, Theme.border.b, 0.5))
     signal picked(var row)
@@ -97,7 +98,7 @@ ListView {
 
         background: Rectangle {
             radius: 8
-            color: row.isItem && (hover.hovered || row.modelData.picked || row.ListView.isCurrentItem && rowList.activeFocus) ? rowList.raisedColor : "transparent"
+            color: row.isItem && rowList.clickable && (hover.hovered || row.modelData.picked || row.ListView.isCurrentItem && rowList.activeFocus) ? rowList.raisedColor : "transparent"
         }
 
         Label {
@@ -135,12 +136,12 @@ ListView {
 
         HoverHandler {
             id: hover
-            enabled: row.isItem
+            enabled: row.isItem && rowList.clickable
             cursorShape: Qt.PointingHandCursor
         }
 
         TapHandler {
-            enabled: row.isItem
+            enabled: row.isItem && rowList.clickable
             onTapped: eventPoint => {
                 const data = row.modelData;
                 if (row.expandable && eventPoint.position.x < row.iconX)

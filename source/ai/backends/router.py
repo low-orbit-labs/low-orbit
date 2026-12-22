@@ -1,5 +1,5 @@
 from collections.abc import Callable
-from httpx2 import TransportError
+from httpx2 import InvalidURL, TransportError
 from ai.backends.exchange import AIError, ModelReply, ModelRequest
 
 import importlib
@@ -85,7 +85,11 @@ def call(provider: str, function: Callable):
 
 # A provider's client, made with its key. url is a custom server's address.
 def make_client(provider: str, key: str, url: str):
-    return BACKENDS[provider].make_client(key, BASE_URLS.get(provider, url))
+    try:
+        client = BACKENDS[provider].make_client(key, BASE_URLS.get(provider, url))
+    except InvalidURL as error:
+        raise AIError(f"The server address isn't valid: {ai.markdown.escape(str(error))}") from None
+    return client
 
 
 # A provider's models, each {id, name, efforts, adaptive, search}, with context where the provider gives it.

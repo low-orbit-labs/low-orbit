@@ -105,7 +105,7 @@ class TerminalTab(QObject):
         self._original = None
         # Shell commands and AI requests are recalled separately; switching modes starts both from the newest.
         self._commands = History(self, prefix_search=True)
-        self._requests = History(self, prefix_search=True)
+        self._requests = History(self)
         self.mode_changed.connect(self._commands.reset)
         self.mode_changed.connect(self._requests.reset)
         program = apps.shell

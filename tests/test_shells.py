@@ -8,6 +8,8 @@ import shutil
 import pytest
 
 import terminal.command_completer
+import terminal.command_highlighter
+import terminal.shells
 
 SHELLS = [
     pytest.param(name, marks=pytest.mark.skipif(not shutil.which(name), reason=f"{name} isn't installed"))
@@ -147,3 +149,15 @@ def test_comments_are_ignored_and_a_command_of_only_them_ends(qtbot, home, name)
         assert run(qtbot, running, "echo three")[0].strip() == "three"
     finally:
         running.close()
+
+
+# zsh expands even the ! of a glob like [!a].
+@pytest.mark.parametrize(
+    ("name", "expanded"), [("zsh", ["!a]", "!git", "!Next"]), ("bash", ["!git", "!Next"]), ("fish", [])]
+)
+def test_only_what_the_shell_expands_is_colored_as_history(name, expanded):
+    text = 'ls [!a] !git "Done!Next"'
+    spans = terminal.command_highlighter.find_spans(
+        text, lambda word, plain: None, lambda word: False, terminal.shells.SHELL_KINDS[name]
+    )
+    assert [text[start:end] for start, end, style in spans if style == "history-expansion"] == expanded

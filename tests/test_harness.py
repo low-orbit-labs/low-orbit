@@ -1187,7 +1187,7 @@ def test_the_agent_doesnt_sleep_on_background_work(qtbot, places):
     qtbot.waitUntil(lambda: session.last_output == "Ok.", timeout=10000)
     refused = [m for m in picked_backend.asked[-1] if m["role"] == "tool"][-1]["results"][0]
     assert refused["failed"] and refused["content"] == harness.tool_calls.WAITING
-    assert not session.stoppable
+    qtbot.waitUntil(lambda: not session.stoppable)
     session.close()
 
 

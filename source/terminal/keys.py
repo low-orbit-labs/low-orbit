@@ -1,6 +1,7 @@
 from PySide6.QtCore import Qt
 
 
+# What a key press sends to the running program like for VIM
 def encode_key(key: int, modifiers: int, text: str, application: bool = False) -> str:
     Key = Qt.Key
     shift = Qt.KeyboardModifier.ShiftModifier.value
@@ -49,7 +50,6 @@ def encode_key(key: int, modifiers: int, text: str, application: bool = False) -
         Key.Key_Question: "\x7f",
     }
 
-    # Modified cursor, function and numbered keys carry the modifiers as a number.
     modifier = 1 + bool(modifiers & shift) + 2 * bool(modifiers & alt) + 4 * bool(modifiers & control)
     if key in cursor_keys:
         if modifier > 1:

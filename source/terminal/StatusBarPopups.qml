@@ -44,9 +44,6 @@ Item {
     RowListPopup {
         id: changes
         rows: changes.visible ? statusBar.status.git_status.changes : []
-        onPicked: row => {
-            changes.close();
-            statusBar.insertText(row.insert);
-        }
+        clickable: false
     }
 }

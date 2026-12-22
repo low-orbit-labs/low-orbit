@@ -5,6 +5,7 @@ PopupBox {
     id: rowListPopup
     property alias rows: list.rows
     property alias tree: list.tree
+    property alias clickable: list.clickable
     property bool searchable: false
     property alias query: search.text
     property Item fillAbove: null

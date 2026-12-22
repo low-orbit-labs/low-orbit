@@ -2,19 +2,14 @@ import QtQuick
 import QtQuick.Controls
 import QtQuick.Layouts
 
-// Asks before something that can't be undone, like deleting a chat. Over the dimmed window it shows the question, and
-// Cancel beside a red button that does it. Enter does it too. Escape or a click outside cancels.
 Popup {
     id: confirmDialog
     property string text
     property string button
-    // What the red button does, kept until it's clicked or the dialog is cancelled.
-    property var action: null
-    // An optional button between Cancel and the red one, like Keep files beside Undo changes, and what it does.
-    property string other
+    property var action: null // What the red button does
+    property string other // Optional button
     property var otherAction: null
-    // What had focus before the dialog opened, like the field searching chats. It gets focus back on close.
-    property Item focused: null
+    property Item focused: null // Give focus back after closing
     parent: Overlay.overlay
     anchors.centerIn: parent
     width: Math.min(360, parent ? parent.width - 32 : 360)
@@ -22,7 +17,6 @@ Popup {
     modal: true
     focus: true
 
-    // Asks confirm, {text, button, other}: calls then on the red button, or otherwise on the other button.
     function ask(confirm, then, otherwise) {
         text = confirm.text;
         button = confirm.button;

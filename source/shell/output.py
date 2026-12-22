@@ -39,7 +39,8 @@ class Output(Screen):
         self._stream = ByteStream(self)
         self._colors = colors
         self._reply = reply
-        self._scrolled = []
+        # Every showing lays out all of these, so older lines are dropped.
+        self._scrolled = collections.deque(maxlen=5000)
         # The output's own lines, set aside while a program shows its own screen, and None otherwise.
         self._main = None
         self._unread = b""
@@ -91,10 +92,13 @@ class Output(Screen):
             for y in range(self.lines)
         ]
         if self._main is None:
-            lines = self._scrolled + lines
+            lines = [*self._scrolled, *lines]
             while lines and not lines[-1]:
                 lines.pop()
-        return '<div style="white-space: pre-wrap">' + "<br>".join(lines) + "</div>" if lines else ""
+        # Qt paints only the paragraphs in view, so long output is split into several.
+        paragraphs = ["<br>".join(batch) for batch in itertools.batched(lines, 500)]
+        markup = "".join(f'<div style="white-space: pre-wrap">{paragraph}</div>' for paragraph in paragraphs)
+        return markup
 
     def index(self):
         top, bottom = self.margins or (0, self.lines - 1)

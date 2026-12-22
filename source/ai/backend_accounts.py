@@ -162,11 +162,11 @@ class BackendAccounts(QObject):
         # The client is made here, not on the main thread: making it imports its provider's library, which would hold up
         # the app's start.
         def work(provider: str, token: object, key: str, url: str):
-            client = ai.backends.router.make_client(provider, key, url)
             try:
+                client = ai.backends.router.make_client(provider, key, url)
                 self._listed.emit(provider, token, client, ai.backends.router.list_models(provider, client), "")
             except AIError as error:
-                self._listed.emit(provider, token, client, None, str(error))
+                self._listed.emit(provider, token, None, None, str(error))
 
         for provider in ai.backends.router.PROVIDERS:
             if self.is_configured(provider) and provider not in self.models and provider not in self._listing:
@@ -180,12 +180,12 @@ class BackendAccounts(QObject):
         if self._listing.get(provider) is not token:
             return
         del self._listing[provider]
-        # A request may have made the provider's client already.
-        self._clients.setdefault(provider, client)
         if models is None:
             self._problems[provider] = problem
         else:
             self.models[provider] = models
+            # A request may have made the provider's client already.
+            self._clients.setdefault(provider, client)
         self.changed.emit()
 
     # A tab's model, or its assistant's, which follows the app's default until one is picked in the tab. It's picked in

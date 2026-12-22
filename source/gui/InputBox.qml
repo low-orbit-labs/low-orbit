@@ -101,13 +101,13 @@ TextArea {
         color: Theme.muted
     }
 
-    // Lists the history entries above the input, newest last: those found for the typed text, and while stepping
-    // through them, with the current one raised.
+    // Lists the history entries above the input, newest last: those found for the typed text, unless in a mode like AI,
+    // and while stepping through them, with the current one raised.
     Popup {
         id: historyBox
         readonly property bool browsing: !!inputBox.history && inputBox.history.position < inputBox.history.entries.length
         readonly property real rowHeight: Math.ceil(metrics.height) + 8
-        visible: (browsing || (!!inputBox.history && inputBox.history.suggesting)) && inputBox.activeFocus && !completionBox.visible
+        visible: (browsing || (inputBox.mode === "" && !!inputBox.history && inputBox.history.suggesting)) && inputBox.activeFocus && !completionBox.visible
         closePolicy: Popup.NoAutoClose
         y: -height - 6
         width: inputBox.width
